@@ -95,8 +95,13 @@
  }
  private async Task ExportCountLinesExcel()
  {
-     var headers = new[] { "STT", "Mã hàng", "Tên sản phẩm", "Tồn sổ lúc kiểm", "Thực tế kiểm đếm", "Chênh lệch" };
-     var rows = countLines.Select((l, idx) => new object?[] { idx + 1, l.Sku, l.Product, l.Book, l.Counted, l.Counted - l.Book });
+     var headers = new[] { "STT", "Mã hàng", "Tên sản phẩm", "Tồn sổ lúc kiểm", "Thực tế kiểm đếm", "Chênh lệch", "Ghi chú" };
+     var rows = countLines.Select((l, idx) =>
+     {
+         var diff = l.Counted - l.Book;
+         var note = diff == 0 ? "Khớp tồn sổ" : diff > 0 ? $"Thừa +{diff} so với sổ" : $"Lệch thiếu {diff} so với sổ";
+         return new object?[] { idx + 1, l.Sku, l.Product, l.Book, l.Counted, diff, note };
+     });
      await ExcelExporter.DownloadAsync(JS, $"chi-tiet-kiem-ke-{selectedCount}", $"Phiên #{selectedCount}", headers, rows);
  }
  protected override async Task OnInitializedAsync(){actor=await Gate.RequireAsync(Permissions.QuantityCountView);

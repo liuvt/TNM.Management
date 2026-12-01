@@ -361,7 +361,7 @@
     private ActivitySummary? recordSummary;
     private List<AuditVm> audits = [];
     private List<LedgerVm> ledger = [];
-    private List<(long Id, string Actor, string Action, string Resource, string At)> recentActions = [];
+    private List<(long Id, string Actor, string Action, string Resource, string At, string Details)> recentActions = [];
 
     private IReadOnlyCollection<string>? EffectiveAllowedTables =>
         showAllSystemTables ? null : (ScopedTables is { Count: > 0 } ? ScopedTables : null);
@@ -513,10 +513,10 @@
     private async Task ExportEventsExcel()
     {
         var allFiltered = Trail.Search(table, key, action, 1, 10000, actorFilter, DateFilter(fromDate), DateFilter(toDate), EffectiveAllowedTables);
-        var headers = new[] { "STT", "Thời gian", "Người thực hiện", "Thao tác", "Phân hệ dữ liệu", "Mã bản ghi", "Dữ liệu trước", "Dữ liệu sau" };
+        var headers = new[] { "STT", "Thời gian", "Người thực hiện", "Thao tác", "Phân hệ dữ liệu", "Mã bản ghi", "Dữ liệu trước", "Dữ liệu sau", "Ghi chú" };
         var rows = allFiltered.Select((r, idx) => new object?[]
         {
-            idx + 1, VnDateTimeHelper.FormatDisplay(r.At), r.Actor, VnLabels.OperationName(r.Action), VnLabels.TableName(r.Table), r.RecordKey, VnLabels.LocalizeText(r.Before), VnLabels.LocalizeText(r.After)
+            idx + 1, VnDateTimeHelper.FormatDisplay(r.At), r.Actor, VnLabels.OperationName(r.Action), VnLabels.TableName(r.Table), r.RecordKey, VnLabels.LocalizeText(r.Before), VnLabels.LocalizeText(r.After), ""
         });
         await ExcelExporter.DownloadAsync(JS, "luu-vet-thay-doi-du-lieu", "Lưu vết dữ liệu", headers, rows);
     }
@@ -524,23 +524,23 @@
     private async Task ExportAuditExcel()
     {
         var list = FilteredAudits;
-        var headers = new[] { "STT", "Mã số", "Thời gian", "Người thực hiện", "Thao tác nghiệp vụ", "Phân hệ", "Nội dung chi tiết" };
-        var rows = list.Select((a, idx) => new object?[] { idx + 1, a.Id, VnDateTimeHelper.FormatDisplay(a.At), a.Actor, VnLabels.AuditAction(a.Action), VnLabels.AuditEntity(a.Entity), VnLabels.LocalizeText(a.Details) });
+        var headers = new[] { "STT", "Mã số", "Thời gian", "Người thực hiện", "Thao tác nghiệp vụ", "Phân hệ", "Nội dung chi tiết", "Ghi chú" };
+        var rows = list.Select((a, idx) => new object?[] { idx + 1, a.Id, VnDateTimeHelper.FormatDisplay(a.At), a.Actor, VnLabels.AuditAction(a.Action), VnLabels.AuditEntity(a.Entity), VnLabels.LocalizeText(a.Details), "" });
         await ExcelExporter.DownloadAsync(JS, "nhat-ky-kiem-toan-nghiep-vu", "Nhật ký nghiệp vụ", headers, rows);
     }
 
     private async Task ExportLedgerExcel()
     {
         var list = FilteredLedger;
-        var headers = new[] { "STT", "Mã giao dịch", "Thời gian", "Nghiệp vụ kho", "Mã hàng", "Số IMEI", "Đối tượng nhận", "Người thực hiện" };
-        var rows = list.Select((r, idx) => new object?[] { idx + 1, $"#{r.Id}", VnDateTimeHelper.FormatDisplay(r.At), VnLabels.ImeiMovementType(r.Type), r.Sku, r.Imei, r.Target, r.Actor });
+        var headers = new[] { "STT", "Mã giao dịch", "Thời gian", "Nghiệp vụ kho", "Mã hàng", "Số IMEI", "Đối tượng nhận", "Người thực hiện", "Ghi chú" };
+        var rows = list.Select((r, idx) => new object?[] { idx + 1, $"#{r.Id}", VnDateTimeHelper.FormatDisplay(r.At), VnLabels.ImeiMovementType(r.Type), r.Sku, r.Imei, r.Target, r.Actor, r.Notes });
         await ExcelExporter.DownloadAsync(JS, "so-nhap-xuat-dieu-chuyen-imei", "Sổ xuất nhập IMEI", headers, rows);
     }
 
     private async Task ExportActionsExcel()
     {
-        var headers = new[] { "STT", "Thời gian", "Tài khoản", "Thao tác", "Phân hệ / Màn hình" };
-        var rows = recentActions.Select((x, idx) => new object?[] { idx + 1, VnDateTimeHelper.FormatDisplay(x.At), x.Actor, VnLabels.ActivityAction(x.Action), VnLabels.ActivityResource(x.Resource) });
+        var headers = new[] { "STT", "Thời gian", "Tài khoản", "Thao tác", "Phân hệ / Màn hình", "Ghi chú" };
+        var rows = recentActions.Select((x, idx) => new object?[] { idx + 1, VnDateTimeHelper.FormatDisplay(x.At), x.Actor, VnLabels.ActivityAction(x.Action), VnLabels.ActivityResource(x.Resource), x.Details });
         await ExcelExporter.DownloadAsync(JS, "nhat-ky-truy-cap-he-thong", "Nhật ký truy cập", headers, rows);
     }
 

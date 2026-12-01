@@ -9,7 +9,7 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
 {
     public sealed record ProductRow(long Id, string Sku, string Name, long GroupId, string GroupName,
         string Kind, string Unit, bool UsesImei, int WarrantyMonths, bool IsActive, long StockInHand = 0,
-        long StandardPriceVnd = 0, long RenewalPriceVnd = 0);
+        long StandardPriceVnd = 0, long RenewalPriceVnd = 0, string Notes = "");
     public sealed record GroupRow(long Id, string Code, string Name);
     public sealed record ProductDraft(long? Id, long GroupId, string Name, string Kind, string Unit, bool UsesImei, int WarrantyMonths, string? CustomSku = null,
         long StandardPriceVnd = 0, long RenewalPriceVnd = 0);
@@ -48,20 +48,23 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
     {
         using var c = Open();
         var hasStd = false;
+        var hasNotes = false;
         using (var q = Sql(c, "PRAGMA table_info(products)"))
         using (var r = q.ExecuteReader())
         {
             while (r.Read())
             {
-                if (string.Equals(r.GetString(1), "standard_price_vnd", StringComparison.OrdinalIgnoreCase))
-                {
+                var col = r.GetString(1);
+                if (string.Equals(col, "standard_price_vnd", StringComparison.OrdinalIgnoreCase))
                     hasStd = true;
-                    break;
-                }
+                else if (string.Equals(col, "notes", StringComparison.OrdinalIgnoreCase))
+                    hasNotes = true;
             }
         }
         if (!hasStd)
             Execute(c, "ALTER TABLE products ADD COLUMN standard_price_vnd INTEGER NOT NULL DEFAULT 0");
+        if (!hasNotes)
+            Execute(c, "ALTER TABLE products ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
     }
 
     public List<GroupRow> Groups()
@@ -76,19 +79,21 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
     {
         using var c = Open();
         var hasStd = false;
+        var hasNotes = false;
         using (var ti = Sql(c, "PRAGMA table_info(products)"))
         using (var tr = ti.ExecuteReader())
         {
             while (tr.Read())
             {
-                if (string.Equals(tr.GetString(1), "standard_price_vnd", StringComparison.OrdinalIgnoreCase))
-                {
+                var col = tr.GetString(1);
+                if (string.Equals(col, "standard_price_vnd", StringComparison.OrdinalIgnoreCase))
                     hasStd = true;
-                    break;
-                }
+                else if (string.Equals(col, "notes", StringComparison.OrdinalIgnoreCase))
+                    hasNotes = true;
             }
         }
         var stdExpr = hasStd ? "COALESCE(p.standard_price_vnd,0)" : "0";
+        var notesExpr = hasNotes ? "COALESCE(p.notes,'')" : "''";
         using var q = Sql(c, $"""
             SELECT m.id,m.sku,m.name,m.group_id,m.group_name,m.product_kind,m.unit,m.is_serialized,m.warranty_months,m.is_active,
                    CASE
@@ -100,7 +105,8 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
                        COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=m.id), 0)
                    END AS stock_in_hand,
                    {stdExpr},
-                   COALESCE(p.renewal_fee_vnd,0)
+                   COALESCE(p.renewal_fee_vnd,0),
+                   {notesExpr}
             FROM v7_product_master m
             JOIN products p ON p.id=m.id
             WHERE ($all=1 OR m.is_active=1)
@@ -109,7 +115,7 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
         using var r = q.ExecuteReader(); var rows = new List<ProductRow>();
         while (r.Read()) rows.Add(new ProductRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt64(3),
             r.GetString(4), r.GetString(5), r.GetString(6), r.GetInt64(7) == 1, (int)r.GetInt64(8), r.GetInt64(9) == 1, r.GetInt64(10),
-            r.GetInt64(11), r.GetInt64(12)));
+            r.GetInt64(11), r.GetInt64(12), r.GetString(13)));
         return rows;
     }
 

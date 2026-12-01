@@ -51,7 +51,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     public record InstallerRate(long Id, long EmployeeId, string EmployeeCode, string EmployeeName, long ProductId, string Product, long InstallRate, string EffectiveFrom);
     public record PurchasePrice(long Id, long GroupId, string Group, long ProductId, string Product, long UnitCost, string EffectiveFrom);
     public record SalePrice(long Id, long GroupId, string Group, long ProductId, string Product, long Standard, long Installed, long Renewal, string EffectiveFrom);
-    public record Campaign(long Id, long GroupId, string Group, string Name, int Discount, string From, string To, bool Active);
+    public record Campaign(long Id, long GroupId, string Group, string Name, int Discount, string From, string To, bool Active, string Description = "");
     public record PriceQuote(long GroupId, long ProductId, string ProductSku, long BasePrice, long FinalPrice, int DiscountPercent, long? CampaignId, string? CampaignName, string EffectiveDate);
 
     private SqliteConnection Open()
@@ -449,7 +449,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     }
     public List<PurchasePrice> PurchasePrices() { using var c = Open(); return Read(c, "SELECT x.id,x.supplier_group_id,g.name,x.product_id,p.sku||' · '||p.name,x.unit_cost_vnd,x.effective_from FROM v7_supplier_group_prices x JOIN supplier_groups g ON g.id=x.supplier_group_id JOIN products p ON p.id=x.product_id WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new PurchasePrice(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), r.GetInt64(3), Txt(r, 4), r.GetInt64(5), Txt(r, 6))); }
     public List<SalePrice> SalePrices() { using var c = Open(); return Read(c, "SELECT x.id,x.group_id,CASE WHEN pg.id IS NOT NULL THEN pg.name||' › '||g.name ELSE g.name END,x.product_id,p.sku||' · '||p.name,x.standard_price_vnd,x.installed_price_vnd,x.renewal_price_vnd,x.effective_from FROM v7_group_prices x JOIN customer_groups g ON g.id=x.group_id LEFT JOIN customer_groups pg ON pg.id=g.parent_id AND pg.deleted_at IS NULL JOIN products p ON p.id=x.product_id WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new SalePrice(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), r.GetInt64(3), Txt(r, 4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), Txt(r, 8))); }
-    public List<Campaign> Campaigns() { using var c = Open(); return Read(c, "SELECT x.id,x.group_id,CASE WHEN pg.id IS NOT NULL THEN pg.name||' › '||g.name ELSE g.name END,x.name,x.discount_percent,x.start_date,x.end_date,x.is_active FROM v7_group_campaigns x JOIN customer_groups g ON g.id=x.group_id LEFT JOIN customer_groups pg ON pg.id=g.parent_id AND pg.deleted_at IS NULL WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new Campaign(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), Txt(r, 3), r.GetInt32(4), Txt(r, 5), Txt(r, 6), r.GetInt64(7) == 1)); }
+    public List<Campaign> Campaigns() { using var c = Open(); return Read(c, "SELECT x.id,x.group_id,CASE WHEN pg.id IS NOT NULL THEN pg.name||' › '||g.name ELSE g.name END,x.name,x.discount_percent,x.start_date,x.end_date,x.is_active,COALESCE(x.description,'') FROM v7_group_campaigns x JOIN customer_groups g ON g.id=x.group_id LEFT JOIN customer_groups pg ON pg.id=g.parent_id AND pg.deleted_at IS NULL WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new Campaign(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), Txt(r, 3), r.GetInt32(4), Txt(r, 5), Txt(r, 6), r.GetInt64(7) == 1, Txt(r, 8))); }
 
     private static long? OptId(SqliteConnection c, string sql, params (string, object?)[] p)
     {

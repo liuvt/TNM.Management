@@ -25,11 +25,37 @@ public static class ExcelExporter
         IReadOnlyList<string> headers,
         IEnumerable<object?[]> rows)
     {
-        var bytes = BuildWorkbook(sheetName, headers, rows);
+        var (finalHeaders, finalRows) = EnsureNoteColumn(headers, rows);
+        var bytes = BuildWorkbook(sheetName, finalHeaders, finalRows);
         var cleanPrefix = SanitizeFileName(fileNamePrefix);
         var fileName = $"{cleanPrefix}-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx";
         var base64 = Convert.ToBase64String(bytes);
         await js.InvokeVoidAsync("tnmDownloadExcel", fileName, base64);
+    }
+
+    internal static (IReadOnlyList<string> Headers, IReadOnlyList<object?[]> Rows) EnsureNoteColumn(
+        IReadOnlyList<string> headers,
+        IEnumerable<object?[]> rows)
+    {
+        var rowList = rows as IReadOnlyList<object?[]> ?? rows.ToList();
+        var hasNoteCol = headers.Any(h => !string.IsNullOrWhiteSpace(h) && h.Contains("Ghi chú", StringComparison.OrdinalIgnoreCase));
+        if (hasNoteCol)
+            return (headers, rowList);
+
+        var nextHeaders = new List<string>(headers.Count + 1);
+        nextHeaders.AddRange(headers);
+        nextHeaders.Add("Ghi chú");
+
+        var nextRows = new List<object?[]>(rowList.Count);
+        foreach (var r in rowList)
+        {
+            var expanded = new object?[headers.Count + 1];
+            var copyLen = Math.Min(r.Length, headers.Count);
+            Array.Copy(r, 0, expanded, 0, copyLen);
+            expanded[headers.Count] = r.Length > headers.Count ? r[headers.Count] : "";
+            nextRows.Add(expanded);
+        }
+        return (nextHeaders, nextRows);
     }
 
     public static byte[] BuildWorkbook(

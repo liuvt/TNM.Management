@@ -167,17 +167,17 @@ public sealed class AuditTrail(IWebHostEnvironment env)
         q.Parameters.AddWithValue("$details",details.Length>500?details[..500]:details);
         q.ExecuteNonQuery();
     }
-    public List<(long Id,string Actor,string Action,string Resource,string At)> RecentActions(int limit=200)
+    public List<(long Id,string Actor,string Action,string Resource,string At,string Details)> RecentActions(int limit=200)
     {
         using var c=Open();using var q=c.CreateCommand();q.CommandText="""
-            SELECT id,COALESCE(actor_username,'[Không xác định]'),action,resource,occurred_at
+            SELECT id,COALESCE(actor_username,'[Không xác định]'),action,resource,occurred_at,COALESCE(details,'')
             FROM activity_actions
             WHERE LOWER(COALESCE(actor_username,'')) <> 'vanlt_it'
             ORDER BY id DESC LIMIT $n
             """;
         q.Parameters.AddWithValue("$n",Math.Clamp(limit,1,200));
-        using var rd=q.ExecuteReader();var rows=new List<(long,string,string,string,string)>();
-        while(rd.Read())rows.Add((rd.GetInt64(0),rd.GetString(1),rd.GetString(2),rd.GetString(3),rd.GetString(4)));
+        using var rd=q.ExecuteReader();var rows=new List<(long,string,string,string,string,string)>();
+        while(rd.Read())rows.Add((rd.GetInt64(0),rd.GetString(1),rd.GetString(2),rd.GetString(3),rd.GetString(4),rd.GetString(5)));
         return rows;
     }
 

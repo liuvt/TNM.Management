@@ -22,17 +22,17 @@ public static class CsvExports
     }
     public static byte[] Inventory(DemoDb db)
     {
-        var rows=new List<IEnumerable<string>> { new[] { "Số IMEI", "Mã sản phẩm", "Tên thiết bị", "Trạng thái", "Nơi giữ", "Cập nhật" } };
-        rows.AddRange(db.Stock().Select(x=>(IEnumerable<string>)new[] { x.Imei, x.Sku, x.Product, VnLabels.StockStatus(x.Status), x.Holder, VnDateTimeHelper.FormatDisplay(x.UpdatedAt) }));
+        var rows=new List<IEnumerable<string>> { new[] { "Số IMEI", "Mã sản phẩm", "Tên thiết bị", "Trạng thái", "Nơi giữ", "Cập nhật", "Ghi chú" } };
+        rows.AddRange(db.Stock().Select(x=>(IEnumerable<string>)new[] { x.Imei, x.Sku, x.Product, VnLabels.StockStatus(x.Status), x.Holder, VnDateTimeHelper.FormatDisplay(x.UpdatedAt), x.Notes }));
         return Encode(rows);
     }
     public static byte[] ProductCatalog(ProductMaster master)
     {
         var rows=new List<IEnumerable<string>> { new[] {
-            "Mã sản phẩm","Tên sản phẩm","Nhóm sản phẩm","Phân loại","Đơn vị tính","Quản lý IMEI","Bảo hành (tháng)","Trạng thái" } };
+            "Mã sản phẩm","Tên sản phẩm","Nhóm sản phẩm","Phân loại","Đơn vị tính","Quản lý IMEI","Bảo hành (tháng)","Trạng thái","Ghi chú" } };
         rows.AddRange(master.Products(includeInactive:true).Select(x=>(IEnumerable<string>)new [] {
             x.Sku,x.Name,x.GroupName,VnLabels.ProductKind(x.Kind),x.Unit,x.UsesImei?"Có":"Không",
-            x.WarrantyMonths.ToString(),x.IsActive?"Đang kinh doanh":"Ngừng kinh doanh" }));
+            x.WarrantyMonths.ToString(),x.IsActive?"Đang kinh doanh":"Ngừng kinh doanh",x.Notes }));
         return Encode(rows);
     }
     public static byte[] QuantityLedger(V6Ops ops,long userId)
@@ -88,7 +88,7 @@ public static class CsvExports
             new[] { "2. Quỹ Ngân hàng", summary.BankInVnd.ToString(), summary.BankOutVnd.ToString(), summary.BankBalanceVnd.ToString() },
             new[] { "TỔNG CỘNG SỔ QUỸ", summary.TotalInVnd.ToString(), summary.TotalOutVnd.ToString(), summary.TotalBalanceVnd.ToString() },
             Array.Empty<string>(),
-            new[] { "Số phiếu", "Loại giao dịch", "Hạng mục Thu/Chi", "Nguồn quỹ", "Chứng từ công nợ", "Đối tác / Khách hàng / NCC / Nhân viên bán hàng", "Số tiền Thu (+)", "Số tiền Chi (-)", "Tồn quỹ sau GD", "Ngày giao dịch", "Diễn giải" }
+            new[] { "Số phiếu", "Loại giao dịch", "Hạng mục Thu/Chi", "Nguồn quỹ", "Chứng từ công nợ", "Đối tác / Khách hàng / NCC / Nhân viên bán hàng", "Số tiền Thu (+)", "Số tiền Chi (-)", "Tồn quỹ sau GD", "Ngày giao dịch", "Ghi chú" }
         };
 
         foreach (var p in db.Payments())

@@ -1044,11 +1044,11 @@ else
         {
             case "customers":
             {
-                headers = ["STT", "Mã KH", "Tên Đơn vị / Khách hàng", "Người đại diện", "Số điện thoại", "Nhóm khách hàng", "Nhóm con của nhóm", "Nhân viên bán hàng", "Địa chỉ"];
+                headers = ["STT", "Mã KH", "Tên Đơn vị / Khách hàng", "Người đại diện", "Số điện thoại", "Nhóm khách hàng", "Nhóm con của nhóm", "Nhân viên bán hàng", "Địa chỉ", "Ghi chú"];
                 var items = customers.Where(c => rowIds.Contains(c.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.RepresentativeName, x.Phone, x.Group, x.SubGroupName, x.SourceName, x.Address
+                    idx + 1, x.Code, x.Name, x.RepresentativeName, x.Phone, x.Group, x.SubGroupName, x.SourceName, x.Address, ""
                 });
                 break;
             }
@@ -1064,70 +1064,70 @@ else
             }
             case "installers":
             {
-                headers = ["STT", "Mã KT", "Họ tên Người lắp đặt", "Số điện thoại", "Bộ phận / Phân loại", "Định mức công lắp theo sản phẩm"];
+                headers = ["STT", "Mã KT", "Họ tên Người lắp đặt", "Số điện thoại", "Bộ phận / Phân loại", "Định mức công lắp theo sản phẩm", "Ghi chú"];
                 var items = installers.Where(i => rowIds.Contains(i.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Phone, x.Department, x.RateSummary
+                    idx + 1, x.Code, x.Name, x.Phone, x.Department, x.RateSummary, ""
                 });
                 break;
             }
             case "suppliers":
             {
-                headers = ["STT", "Mã NCC", "Tên Nhà cung cấp", "Nhóm NCC", "Số điện thoại", "Mã số thuế"];
+                headers = ["STT", "Mã NCC", "Tên Nhà cung cấp", "Nhóm NCC", "Số điện thoại", "Mã số thuế", "Ghi chú"];
                 var items = suppliers.Where(s => rowIds.Contains(s.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Group, x.Phone, x.TaxCode
+                    idx + 1, x.Code, x.Name, x.Group, x.Phone, x.TaxCode, ""
                 });
                 break;
             }
             case "warehouses":
             {
-                headers = ["STT", "Mã Kho", "Tên Kho", "Khu vực", "Tổng IMEI", "IMEI trong kho", "IMEI đã kích hoạt", "Địa chỉ"];
+                headers = ["STT", "Mã Kho", "Tên Kho", "Khu vực", "Tổng IMEI", "IMEI trong kho", "IMEI đã kích hoạt", "Địa chỉ", "Ghi chú"];
                 var items = warehouses.Where(w => rowIds.Contains(w.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Area, x.ImeiCount, x.InStockCount, x.InstalledCount, x.Address
+                    idx + 1, x.Code, x.Name, x.Area, x.ImeiCount, x.InStockCount, x.InstalledCount, x.Address, ""
                 });
                 break;
             }
             case "sale-prices":
             {
-                headers = ["STT", "Sản phẩm", "Nhóm khách hàng / Nhóm con", "Giá bán chuẩn (VND)", "Giá lắp đặt (VND)", "Giá gia hạn (VND)", "Ngày hiệu lực"];
+                headers = ["STT", "Sản phẩm", "Nhóm khách hàng / Nhóm con", "Giá bán chuẩn (VND)", "Giá lắp đặt (VND)", "Giá gia hạn (VND)", "Ngày hiệu lực", "Ghi chú"];
                 var items = salePrices.Where(p => rowIds.Contains(p.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Product, x.Group, x.Standard, x.Installed, x.Renewal, x.EffectiveFrom
+                    idx + 1, x.Product, x.Group, x.Standard, x.Installed, x.Renewal, x.EffectiveFrom, ""
                 });
                 break;
             }
             case "buy-prices":
             {
-                headers = ["STT", "Sản phẩm", "Nhóm Nhà cung cấp", "Đơn giá nhập (VND)", "Ngày hiệu lực"];
+                headers = ["STT", "Sản phẩm", "Nhóm Nhà cung cấp", "Đơn giá nhập (VND)", "Ngày hiệu lực", "Ghi chú"];
                 var items = purchasePrices.Where(p => rowIds.Contains(p.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Product, x.Group, x.UnitCost, x.EffectiveFrom
+                    idx + 1, x.Product, x.Group, x.UnitCost, x.EffectiveFrom, ""
                 });
                 break;
             }
             case "campaigns":
             {
-                headers = ["STT", "Tên chương trình ưu đãi", "Nhóm khách hàng / Nhóm con", "Mức giảm (%)", "Từ ngày", "Đến ngày", "Trạng thái"];
+                headers = ["STT", "Tên chương trình ưu đãi", "Nhóm khách hàng / Nhóm con", "Mức giảm (%)", "Từ ngày", "Đến ngày", "Trạng thái", "Ghi chú"];
                 var items = campaigns.Where(c => rowIds.Contains(c.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Name, x.Group, x.Discount, x.From, x.To, x.Active ? "Đang bật" : "Đã tắt"
+                    idx + 1, x.Name, x.Group, x.Discount, x.From, x.To, x.Active ? "Đang bật" : "Đã tắt", x.Description
                 });
                 break;
             }
             default:
             {
-                headers = ["STT", "Mã định danh", "Tên / Đối tượng", "Nhóm / Khu vực", "Thông tin chi tiết"];
+                headers = ["STT", "Mã định danh", "Tên / Đối tượng", "Nhóm / Khu vực", "Thông tin chi tiết", "Ghi chú"];
                 dataRows = rows.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Group, x.Details
+                    idx + 1, x.Code, x.Name, x.Group, x.Details, ""
                 });
                 break;
             }

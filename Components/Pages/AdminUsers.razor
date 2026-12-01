@@ -129,7 +129,7 @@ var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserP
     private async Task ExportUsersExcel()
     {
         var list = FilteredUsers;
-        var headers = new[] { "STT", "Tên đăng nhập", "Họ tên nhân viên", "Vai trò mẫu", "Số quyền hiệu lực", "Trạng thái" };
+        var headers = new[] { "STT", "Tên đăng nhập", "Họ tên nhân viên", "Vai trò mẫu", "Số quyền hiệu lực", "Trạng thái", "Ghi chú" };
         var rows = list.Select((u, idx) => new object?[]
         {
             idx + 1,
@@ -137,7 +137,8 @@ var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserP
             u.DisplayName,
             u.RoleIds.Count == 0 ? "Cấp quyền trực tiếp" : string.Join(", ", roles.Where(r => u.RoleIds.Contains(r.Id)).Select(x => VnLabels.RoleName(x.Code))),
             u.IsActive ? Accounts.AllowedPermissions(u.Id).Count : 0,
-            u.IsActive ? "Hoạt động" : "Đã khóa"
+            u.IsActive ? "Hoạt động" : "Đã khóa",
+            u.IsOwner ? "Chủ sở hữu hệ thống (Toàn quyền)" : ""
         });
         await ExcelExporter.DownloadAsync(JS, "danh-sach-tai-khoan-nguoi-dung", "Tài khoản người dùng", headers, rows);
     }

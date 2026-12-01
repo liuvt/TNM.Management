@@ -983,7 +983,19 @@ public static class FlowTester
                 var prodCsv = CsvExports.ProductCatalog(productMaster);
                 var finCsv = CsvExports.Invoices(db);
                 var qtyCsv = CsvExports.QuantityLedger(ops, ownerId);
-                Assert(invCsv.Length > 50 && prodCsv.Length > 50 && finCsv.Length > 50 && qtyCsv.Length > 50, "Dữ liệu xuất CSV không được rỗng.");
+                var cashCsv = CsvExports.CashBook(db);
+                Assert(invCsv.Length > 50 && prodCsv.Length > 50 && finCsv.Length > 50 && qtyCsv.Length > 50 && cashCsv.Length > 50, "Dữ liệu xuất CSV không được rỗng.");
+                Assert(
+                    System.Text.Encoding.UTF8.GetString(invCsv).Contains("Ghi chú") &&
+                    System.Text.Encoding.UTF8.GetString(prodCsv).Contains("Ghi chú") &&
+                    System.Text.Encoding.UTF8.GetString(finCsv).Contains("Ghi chú") &&
+                    System.Text.Encoding.UTF8.GetString(qtyCsv).Contains("Ghi chú") &&
+                    System.Text.Encoding.UTF8.GetString(cashCsv).Contains("Ghi chú"),
+                    "Tất cả luồng xuất CSV bắt buộc phải có cột 'Ghi chú'.");
+
+                var (ensuredHeaders, ensuredRows) = ExcelExporter.EnsureNoteColumn(["STT", "Mã"], [[1, "A"]]);
+                Assert(ensuredHeaders.Count == 3 && ensuredHeaders[2] == "Ghi chú" && ensuredRows[0].Length == 3,
+                    "ExcelExporter.EnsureNoteColumn phải luôn đảm bảo bổ sung cột 'Ghi chú' ở mọi file Excel.");
 
                 var dash = db.Dashboard();
                 var profit = db.ApproxGrossProfit();
@@ -1020,15 +1032,15 @@ public static class FlowTester
                     [
                         "STT", "Biển số xe/Số khung", "Số EMEI Thiết bị", "Tên Thiết bị", "Tên Đại lý",
                         "Tên Khách hàng", "SĐT Khách hàng", "Trạng thái thiết bị", "Ngày kích hoạt",
-                        "Ngày hết hạn", "Ngày gia hạn gần nhất (nếu có)", "Số lần gia hạn"
+                        "Ngày hết hạn", "Ngày gia hạn gần nhất (nếu có)", "Số lần gia hạn", "Ghi chú"
                     ],
                     [
-                        // Dòng 1: Mới hoàn toàn, biển số bị lỗi khoa học 6.8E+259 -> 68E00258, IMEI có dấu phẩy, SĐT mất số 0 đầu (dùng NASAGPS khớp SP000019/DX00002 trong sandbox)
-                        [1, "6.8E+259", "12,509,999,888", "NASAGPS", renewedDev.Customer, "Trần Văn C", "912345678", "Hoạt động", "27/10/2026", "27/10/2027", "0", 0],
+                        // Dòng 1: Mới hoàn toàn, biển số bị lỗi khoa học 6.8E+259 -> 68E00258, IMEI có dấu phẩy, SĐT mất số 0 đầu + có cột Ghi chú
+                        [1, "6.8E+259", "12,509,999,888", "NASAGPS", renewedDev.Customer, "Trần Văn C", "912345678", "Hoạt động", "27/10/2026", "27/10/2027", "0", 0, "Ghi chú xe import mẫu"],
                         // Dòng 2: Trùng IMEI đang IN_STOCK trong Kho -> Phải giữ nguyên IN_STOCK (ProtectedInStockCount = 1)
-                        [2, "51F99887", inStockUnit.Imei, "NASAGPS", renewedDev.Customer, "Lê Văn D", "#REF!", "Hoạt động", "25/10/2026", "25/10/2027", "0", 0],
+                        [2, "51F99887", inStockUnit.Imei, "NASAGPS", renewedDev.Customer, "Lê Văn D", "#REF!", "Hoạt động", "25/10/2026", "25/10/2027", "0", 0, ""],
                         // Dòng 3: Trùng thiết bị đã có đơn gia hạn GH7 trong ERP nhưng file đưa hạn cũ thấp hơn -> Phải bảo vệ hạn GH7
-                        [3, renewedDev.Plate, renewedDev.Imei, "NASAGPS", renewedDev.Customer, "Chủ xe GH", "", "Hoạt động", "15/10/2026", "15/10/2027", "0", 0]
+                        [3, renewedDev.Plate, renewedDev.Imei, "NASAGPS", renewedDev.Customer, "Chủ xe GH", "", "Hoạt động", "15/10/2026", "15/10/2027", "0", 0, ""]
                     ]);
 
                 using var ms = new MemoryStream(validXlsxBytes);
@@ -1042,8 +1054,8 @@ public static class FlowTester
 
                 var allDevs = db.Devices();
                 var importedNew = allDevs.FirstOrDefault(d => d.Imei == "12509999888");
-                Assert(importedNew is not null && importedNew.Plate == "68E00258" && importedNew.OwnerPhone == "0912345678",
-                    $"Khôi phục biển số E+ / IMEI dấu phẩy / SĐT chưa chuẩn: Plate={importedNew?.Plate}, Phone={importedNew?.OwnerPhone}");
+                Assert(importedNew is not null && importedNew.Plate == "68E00258" && importedNew.OwnerPhone == "0912345678" && importedNew.Notes == "Ghi chú xe import mẫu",
+                    $"Khôi phục biển số E+ / IMEI dấu phẩy / SĐT / Ghi chú chưa chuẩn: Plate={importedNew?.Plate}, Phone={importedNew?.OwnerPhone}, Notes={importedNew?.Notes}");
 
                 Assert(db.Stock().First(s => s.Imei == inStockUnit.Imei).Status == "IN_STOCK", "IMEI đang tồn kho phải được giữ nguyên IN_STOCK.");
                 Assert(allDevs.First(d => d.Imei == renewedDev.Imei).ExpiresAt == expectedProtectedExp, "Không được hạ ngày hết hạn thấp hơn phiếu gia hạn GH7 trong ERP.");

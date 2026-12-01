@@ -2958,11 +2958,12 @@ else
     var headers = new[]
     {
       "STT", "Số chứng từ", "Đối tác", "Thời gian phát sinh", "Mã sản phẩm",
-      "Diễn giải / Hạng mục chi tiết", "Số lượng", "Đơn giá (VND)", "Thành tiền (VND)"
+      "Diễn giải / Hạng mục chi tiết", "Số lượng", "Đơn giá (VND)", "Thành tiền (VND)", "Ghi chú"
     };
     var rows = lines.Select((l, idx) =>
     {
       var ldt = VnDateTimeHelper.TryExtractLineTimestamp(l.Description, inv.TimestampDt);
+      var lineNote = !string.IsNullOrWhiteSpace(l.Parsed.DetailNote) ? l.Parsed.DetailNote : inv.Notes;
       return new object?[]
       {
         idx + 1,
@@ -2973,7 +2974,8 @@ else
         l.Description,
         l.Quantity,
         l.UnitPrice,
-        l.LineTotal
+        l.LineTotal,
+        lineNote
       };
     });
     await ExcelExporter.DownloadAsync(JS, $"chi-tiet-{inv.Code.ToLowerInvariant()}", "Chi tiết chứng từ", headers, rows);
@@ -2987,7 +2989,7 @@ else
       "STT", "Kỳ Tháng/Năm", "Phân loại tuổi nợ", "Nhóm công nợ", "Tính chất",
       "Đối tác (NCC / Khách hàng / NV bán hàng)", "Thông tin chi tiết", "Số chứng từ",
       "Nợ cũ chuyển sang (VND)", "Phát sinh trong kỳ (VND)", "Đã thanh toán (VND)",
-      "Còn nợ trong kỳ (VND)", "Lũy kế còn nợ (VND)", "Trạng thái"
+      "Còn nợ trong kỳ (VND)", "Lũy kế còn nợ (VND)", "Trạng thái", "Ghi chú"
     };
     var rows = list.Select((d, idx) => new object?[]
     {
@@ -3004,7 +3006,8 @@ else
       d.TotalPaidVnd,
       d.RemainingDebtVnd,
       d.CumulativeRemainingVnd,
-      d.RemainingDebtVnd == 0 ? "Đã tất toán" : d.TotalPaidVnd > 0 ? "Thanh toán 1 phần" : "Còn nợ"
+      d.RemainingDebtVnd == 0 ? "Đã tất toán" : d.TotalPaidVnd > 0 ? "Thanh toán 1 phần" : "Còn nợ",
+      d.CarryOverOldDebtVnd > 0 ? $"Có nợ kỳ trước chuyển sang: {d.CarryOverOldDebtVnd:N0} ₫" : ""
     });
     await ExcelExporter.DownloadAsync(JS, "tong-hop-cong-no-theo-thang", "Công nợ theo tháng", headers, rows);
   }
@@ -3044,7 +3047,7 @@ else
       "STT", "Mã NV bán hàng", "Nhân viên bán hàng", "Bộ phận / Kênh",
       "Số đơn hoàn thành", "Số SP hoàn thành", "Doanh thu bán hàng (VND)",
       "Lợi nhuận gộp (VND)", "Số lượt gia hạn", "Doanh thu gia hạn (VND)",
-      "Định mức HH đơn (VND)", "Định mức HH gia hạn (VND)", "Công nợ Hoa hồng (VND)", "Đã lập chứng từ HH (VND)"
+      "Định mức HH đơn (VND)", "Định mức HH gia hạn (VND)", "Công nợ Hoa hồng (VND)", "Đã lập chứng từ HH (VND)", "Ghi chú"
     };
     var rows = list.Select((s, idx) => new object?[]
     {
@@ -3061,7 +3064,8 @@ else
       s.OrderCommissionRateVnd,
       s.RenewalCommissionRateVnd,
       s.TotalEstimatedCommissionVnd,
-      s.InvoicedCommissionVnd
+      s.InvoicedCommissionVnd,
+      s.Notes
     });
     await ExcelExporter.DownloadAsync(JS, "thong-ke-hoa-hong-nv-ban-hang", "Hoa hồng NV bán hàng", headers, rows);
   }
@@ -3073,7 +3077,7 @@ else
     {
       "STT", "Mã đơn / Chứng từ", "Trạng thái", "Mã KH", "Khách hàng", "Khách lắp / Chủ xe",
       "Nhân viên bán hàng", "Sản phẩm & Đơn giá", "Số lượng SP", "Doanh thu (VND)",
-      "Giá vốn (VND)", "Công lắp (VND)", "Lợi nhuận gộp (VND)", "Thời gian hoàn thành / Kích hoạt"
+      "Giá vốn (VND)", "Công lắp (VND)", "Lợi nhuận gộp (VND)", "Thời gian hoàn thành / Kích hoạt", "Ghi chú"
     };
     var rows = list.Select((o, idx) => new object?[]
     {
@@ -3090,7 +3094,8 @@ else
       o.CostSnapshotVnd,
       o.InstallerFeeSnapshotVnd,
       o.GrossProfitSnapshotVnd,
-      o.DisplayTimestamp
+      o.DisplayTimestamp,
+      o.Notes
     });
     await ExcelExporter.DownloadAsync(JS, "so-chi-tiet-don-hang-doanh-thu", "Chi tiết doanh thu", headers, rows);
   }
@@ -3102,26 +3107,33 @@ else
     {
       "STT", "Kỳ Tháng/Năm", "Phân loại tuổi nợ", "Thời gian lập (dd/MM/yyyy HH:mm:ss)", "Số chứng từ",
       "Phân mục công nợ", "Đối tác (NCC / Khách hàng / NV bán hàng)",
-      "Mã tham chiếu gốc", "Chi tiết mặt hàng / Ghi chú", "Phát sinh (VND)",
-      "Đã thu / Đã chi (VND)", "Còn nợ (VND)", "Đến hạn", "Trạng thái", "Chốt số KT"
+      "Mã tham chiếu gốc", "Chi tiết mặt hàng / Nội dung", "Phát sinh (VND)",
+      "Đã thu / Đã chi (VND)", "Còn nợ (VND)", "Đến hạn", "Trạng thái", "Chốt số KT", "Ghi chú"
     };
-    var rows = list.Select((x, idx) => new object?[]
+    var rows = list.Select((x, idx) =>
     {
-      idx + 1,
-      x.PeriodLabel,
-      x.PeriodKey == CurrentPeriodKey ? "Công nợ mới" : "Công nợ cũ",
-      x.DisplayTimestamp,
-      x.Code,
-      TypeLabel(x.Type),
-      x.Customer,
-      x.RefCode,
-      x.Notes,
-      x.Total,
-      x.Paid,
-      x.Balance,
-      x.DisplayDueDate,
-      StatusLabel(x.Status),
-      x.IsLocked ? "Đã chốt số KT" : "Chưa chốt số"
+      var itemContent = x.Lines is { Count: > 0 }
+        ? string.Join(" | ", x.Lines.Select(l => $"{(string.IsNullOrWhiteSpace(l.ProductSku) ? "" : $"[{l.ProductSku}] ")}{l.Description} (x{l.Quantity})"))
+        : x.Notes;
+      return new object?[]
+      {
+        idx + 1,
+        x.PeriodLabel,
+        x.PeriodKey == CurrentPeriodKey ? "Công nợ mới" : "Công nợ cũ",
+        x.DisplayTimestamp,
+        x.Code,
+        TypeLabel(x.Type),
+        x.Customer,
+        x.RefCode,
+        itemContent,
+        x.Total,
+        x.Paid,
+        x.Balance,
+        x.DisplayDueDate,
+        StatusLabel(x.Status),
+        x.IsLocked ? "Đã chốt số KT" : "Chưa chốt số",
+        x.Notes
+      };
     });
     await ExcelExporter.DownloadAsync(JS, $"chung-tu-cong-no-{activeTab.ToLowerInvariant()}", "Chứng từ công nợ", headers, rows);
   }

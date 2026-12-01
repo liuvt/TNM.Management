@@ -7,6 +7,7 @@
 <div class="page-head"><div><div class="eyebrow">BÁO CÁO KẾ TOÁN &amp; TỔNG HỢP</div><h1>Báo cáo Kế toán &amp; Tổng hợp</h1><p>Tổng hợp báo cáo Công nợ (Nhà cung cấp, Khách hàng, Nhân viên bán hàng) và Sổ quỹ (Thu / Chi / Tồn: Tiền mặt &amp; Ngân hàng).</p></div>
 <div class="button-group">
     @if(canViewLog){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button>}
+    @if(canFinanceView){<button type="button" class="btn secondary" data-confirm="none" @onclick="ExportSummaryReportExcel">📥 Xuất Excel Tổng hợp Báo cáo</button>}
     @if(canViewLog){<a class="btn secondary" data-confirm="none" href="/export/inventory.csv">↓ Tải báo cáo kho (.csv)</a>}
     @if(canFinanceExport){<a class="btn secondary" href="/export/invoices.csv">↓ Tải báo cáo công nợ (.csv)</a><a class="btn secondary" href="/export/cashbook.csv">↓ Tải sổ quỹ Thu/Chi (.csv)</a>}
 </div></div>
@@ -156,6 +157,21 @@
    sellTechTotal = invs.Where(x => x.Type == "SERVICE").Sum(x => x.Total) +
      (includeEstComm ? Math.Max(invs.Where(x => x.Type == "COMMISSION").Sum(x => x.Total), allReportSellers.Sum(x => x.TotalEstimatedCommissionVnd)) : invs.Where(x => x.Type == "COMMISSION").Sum(x => x.Total));
    sellTechPaid = invs.Where(x => x.Type is "SERVICE" or "COMMISSION").Sum(x => x.Paid);
+ }
+ private async Task ExportSummaryReportExcel()
+ {
+   var periodText = string.IsNullOrWhiteSpace(reportPeriodKey) ? "Tất cả các kỳ" : reportPeriods.FirstOrDefault(p => p.Key == reportPeriodKey).Label ?? reportPeriodKey;
+   var headers = new[] { "STT", "Phân mục báo cáo", "Chỉ tiêu / Nhóm", "Phát sinh / Khoản Thu (VND)", "Đã thanh toán / Khoản Chi (VND)", "Còn nợ / Tồn quỹ (VND)", "Kỳ báo cáo", "Ghi chú" };
+   var rows = new object?[][]
+   {
+     [1, "1. Báo cáo Công nợ", "Nhà cung cấp (Nhập hàng)", supTotal, supPaid, supTotal - supPaid, periodText, "Công nợ phải trả NCC"],
+     [2, "1. Báo cáo Công nợ", "Khách hàng (Thu khách / Công nợ)", custTotal, custPaid, custTotal - custPaid, periodText, string.IsNullOrWhiteSpace(reportPeriodKey) ? $"Tháng mới: {custCurrentRem:N0} ₫ · Nợ cũ: {custOldRem:N0} ₫" : "Công nợ phải thu Khách hàng"],
+     [3, "1. Báo cáo Công nợ", "Nhân viên bán hàng (Hoa hồng) & Kỹ thuật", sellTechTotal, sellTechPaid, Math.Max(0, sellTechTotal - sellTechPaid), periodText, "Công nợ hoa hồng & công lắp đặt"],
+     [4, "2. Báo cáo Sổ quỹ", "Quỹ Tiền mặt", cashBook.CashInVnd, cashBook.CashOutVnd, cashBook.CashBalanceVnd, "Lũy kế hiện tại", "Tồn quỹ tiền mặt = Thu - Chi"],
+     [5, "2. Báo cáo Sổ quỹ", "Quỹ Ngân hàng", cashBook.BankInVnd, cashBook.BankOutVnd, cashBook.BankBalanceVnd, "Lũy kế hiện tại", "Tồn quỹ ngân hàng = Thu - Chi"],
+     [6, "2. Báo cáo Sổ quỹ", "TỔNG CỘNG SỔ QUỸ", cashBook.TotalInVnd, cashBook.TotalOutVnd, cashBook.TotalBalanceVnd, "Lũy kế hiện tại", "Tổng tồn quỹ toàn công ty"]
+   };
+   await ExcelExporter.DownloadAsync(JS, "bao-cao-ke-toan-tong-hop", "Báo cáo Tổng hợp", headers, rows);
  }
  private static string Money(long v) => v.ToString("N0") + " ₫";
 }

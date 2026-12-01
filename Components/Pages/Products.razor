@@ -164,7 +164,7 @@
     private async Task ExportCsv()
     {
         var rows=(selected.Count>0?products.Where(p=>selected.Contains(p.Id)):Filtered).ToList();
-        var headers = new[] { "STT", "Mã sản phẩm", "Tên sản phẩm", "Nhóm sản phẩm", "Phân loại", "Đơn vị tính", "Quản lý IMEI", "Tồn kho hiện tại", "Bảo hành (tháng)", "Trạng thái" };
+        var headers = new[] { "STT", "Mã sản phẩm", "Tên sản phẩm", "Nhóm sản phẩm", "Phân loại", "Đơn vị tính", "Quản lý IMEI", "Tồn kho hiện tại", "Bảo hành (tháng)", "Trạng thái", "Ghi chú" };
         var dataRows = rows.Select((p, idx) => new object?[]
         {
             idx + 1,
@@ -176,7 +176,8 @@
             p.UsesImei ? "Có IMEI" : "Theo số lượng",
             p.Kind == "GOODS" ? p.StockInHand : 0L,
             p.WarrantyMonths,
-            p.IsActive ? "Đang bán" : "Ngừng bán"
+            p.IsActive ? "Đang bán" : "Ngừng bán",
+            p.Notes
         });
         var actor = await Gate.RequireAsync(Permissions.ProductsView);
         Trail.RecordAction(actor,"EXPORT","products",$"{rows.Count} bản ghi");

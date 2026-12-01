@@ -140,6 +140,7 @@ public sealed class DeviceImportService
         public DateTime ExpiresDate { get; set; }
         public DateTime? LastRenewedDate { get; set; }
         public long RenewalCount { get; set; }
+        public string Notes { get; set; } = "";
     }
 
     public DeviceImportReport ImportFromFile(string filePath, bool dryRun, long actorId = 0)
@@ -350,6 +351,8 @@ public sealed class DeviceImportService
                 if (lastRenDate.HasValue && renCount == 0)
                     renCount = 1;
 
+                var rowNotes = cells.Length > 12 ? CleanCellText(cells[12].Value) : "";
+
                 var candidate = new NormalizedDeviceRow
                 {
                     SheetName = sh.Name,
@@ -366,7 +369,8 @@ public sealed class DeviceImportService
                     ActivatedDate = actDate,
                     ExpiresDate = expDate,
                     LastRenewedDate = lastRenDate,
-                    RenewalCount = renCount
+                    RenewalCount = renCount,
+                    Notes = rowNotes
                 };
 
                 if (mergedByImei.TryGetValue(normImei, out var prev))
@@ -494,6 +498,7 @@ public sealed class DeviceImportService
 
                 var finalOwner = !string.IsNullOrWhiteSpace(effOwnerName) ? effOwnerName : existingAct.OwnerName;
                 var finalPhone = !string.IsNullOrWhiteSpace(row.OwnerPhone) ? row.OwnerPhone : existingAct.OwnerPhone;
+                var finalNotes = !string.IsNullOrWhiteSpace(row.Notes) ? row.Notes : existingAct.Notes;
 
                 // Bảo toàn Khách hàng nếu thiết bị đã gắn Đơn hàng ERP hoặc đã được Owner chuyển đơn vị Cách 1
                 long finalCustId = resolvedCustId;
@@ -524,6 +529,7 @@ public sealed class DeviceImportService
                     !string.Equals(finalAgencyLabel, existingAct.AgencyName, StringComparison.Ordinal) ||
                     !string.Equals(finalOwner, existingAct.OwnerName, StringComparison.Ordinal) ||
                     !string.Equals(finalPhone, existingAct.OwnerPhone, StringComparison.Ordinal) ||
+                    !string.Equals(finalNotes, existingAct.Notes, StringComparison.Ordinal) ||
                     !string.Equals(finalStatus, existingAct.Status, StringComparison.Ordinal);
 
                 if (changed)
@@ -539,6 +545,7 @@ public sealed class DeviceImportService
                         agency_name=$ag,
                         owner_name=$ow,
                         owner_phone=$ph,
+                        notes=$notes,
                         last_renewed_at=$lren,
                         renewal_count=$rcnt,
                         updated_at=datetime('now'),
@@ -547,7 +554,7 @@ public sealed class DeviceImportService
                         ("$c", finalCustId), ("$plate", finalPlate), ("$vin", finalVin),
                         ("$act", actStr), ("$exp", finalExpStr), ("$st", finalStatus),
                         ("$dlbl", row.DeviceTypeLabel), ("$ag", finalAgencyLabel),
-                        ("$ow", finalOwner), ("$ph", finalPhone),
+                        ("$ow", finalOwner), ("$ph", finalPhone), ("$notes", finalNotes),
                         ("$lren", finalLastRenStr), ("$rcnt", finalRenCount),
                         ("$actor", effActor), ("$id", existingAct.ActId));
 
@@ -616,14 +623,14 @@ public sealed class DeviceImportService
                 Exec(conn, tx, @"INSERT INTO activations(
                         stock_unit_id,customer_id,product_id,v7_order_id,seller_id,plate_no,vin_no,
                         activated_at,expires_at,is_pre_declared,status,device_type_label,agency_name,
-                        owner_name,owner_phone,last_renewed_at,renewal_count,created_at,updated_at)
-                    VALUES($u,$c,$p,$ord,$sel,$plate,$vin,$act,$exp,0,'ACTIVE',$dlbl,$ag,$ow,$ph,$lren,$rcnt,datetime('now'),datetime('now'))",
+                        owner_name,owner_phone,notes,last_renewed_at,renewal_count,created_at,updated_at)
+                    VALUES($u,$c,$p,$ord,$sel,$plate,$vin,$act,$exp,0,'ACTIVE',$dlbl,$ag,$ow,$ph,$notes,$lren,$rcnt,datetime('now'),datetime('now'))",
                     ("$u", existingUnit.UnitId), ("$c", linkCustId), ("$p", linkProdId),
                     ("$ord", compOrd.OrderId > 0 ? compOrd.OrderId : null),
                     ("$sel", compOrd.SellerRecordId > 0 ? compOrd.SellerRecordId : null),
                     ("$plate", row.PlateNo), ("$vin", linkVin),
                     ("$act", actStr), ("$exp", expStr), ("$dlbl", row.DeviceTypeLabel),
-                    ("$ag", linkAgencyName), ("$ow", effOwnerName), ("$ph", row.OwnerPhone),
+                    ("$ag", linkAgencyName), ("$ow", effOwnerName), ("$ph", row.OwnerPhone), ("$notes", row.Notes),
                     ("$lren", lastRenStr), ("$rcnt", row.RenewalCount));
                 var newLinkedActId = ScalarLong(conn, tx, "SELECT last_insert_rowid()");
 
@@ -668,12 +675,12 @@ public sealed class DeviceImportService
             Exec(conn, tx, @"INSERT INTO activations(
                     stock_unit_id,customer_id,product_id,v7_order_id,seller_id,plate_no,vin_no,
                     activated_at,expires_at,is_pre_declared,status,device_type_label,agency_name,
-                    owner_name,owner_phone,last_renewed_at,renewal_count,created_at,updated_at)
-                VALUES($u,$c,$p,NULL,NULL,$plate,$vin,$act,$exp,0,'ACTIVE',$dlbl,$ag,$ow,$ph,$lren,$rcnt,datetime('now'),datetime('now'))",
+                    owner_name,owner_phone,notes,last_renewed_at,renewal_count,created_at,updated_at)
+                VALUES($u,$c,$p,NULL,NULL,$plate,$vin,$act,$exp,0,'ACTIVE',$dlbl,$ag,$ow,$ph,$notes,$lren,$rcnt,datetime('now'),datetime('now'))",
                 ("$u", newUnitId), ("$c", resolvedCustId), ("$p", targetProd.Id),
                 ("$plate", row.PlateNo), ("$vin", newVin),
                 ("$act", actStr), ("$exp", expStr), ("$dlbl", row.DeviceTypeLabel),
-                ("$ag", newAgencyLabel), ("$ow", effOwnerName), ("$ph", row.OwnerPhone),
+                ("$ag", newAgencyLabel), ("$ow", effOwnerName), ("$ph", row.OwnerPhone), ("$notes", row.Notes),
                 ("$lren", lastRenStr), ("$rcnt", row.RenewalCount));
 
             insertedNew++;
@@ -822,14 +829,14 @@ public sealed class DeviceImportService
             foreach (var rowEl in wsDoc.Descendants(mainNs + "row"))
             {
                 int rNum = int.TryParse(rowEl.Attribute("r")?.Value, out var parsedR) ? parsedR : 0;
-                var cells = new RawCell[12];
-                for (int i = 0; i < 12; i++) cells[i] = new RawCell();
+                var cells = new RawCell[13];
+                for (int i = 0; i < 13; i++) cells[i] = new RawCell();
 
                 foreach (var cEl in rowEl.Elements(mainNs + "c"))
                 {
                     var cellRef = cEl.Attribute("r")?.Value ?? "";
                     int colIdx = CellRefToColIndex(cellRef);
-                    if (colIdx < 0 || colIdx >= 12) continue;
+                    if (colIdx < 0 || colIdx >= 13) continue;
 
                     var cType = cEl.Attribute("t")?.Value ?? "";
                     string val = "";
@@ -889,8 +896,8 @@ public sealed class DeviceImportService
             var (lineNo, fields) = allRecords[i];
             if (fields.All(string.IsNullOrWhiteSpace)) continue;
 
-            var padded = new RawCell[12];
-            for (int c = 0; c < 12; c++)
+            var padded = new RawCell[13];
+            for (int c = 0; c < 13; c++)
             {
                 var v = c < fields.Count ? fields[c].Trim() : "";
                 padded[c] = ClassifyCsvCell(v);
@@ -1373,6 +1380,7 @@ public sealed class DeviceImportService
         if (!string.IsNullOrWhiteSpace(newer.AgencyRaw)) target.AgencyRaw = newer.AgencyRaw;
         if (!string.IsNullOrWhiteSpace(newer.OwnerName)) target.OwnerName = newer.OwnerName;
         if (!string.IsNullOrWhiteSpace(newer.OwnerPhone)) target.OwnerPhone = newer.OwnerPhone;
+        if (!string.IsNullOrWhiteSpace(newer.Notes)) target.Notes = newer.Notes;
         target.DeviceTypeLabel = newer.DeviceTypeLabel;
         target.PrimarySku = newer.PrimarySku;
         target.ActivatedDate = newer.ActivatedDate;
@@ -1680,7 +1688,7 @@ public sealed class DeviceImportService
         long ProdId, string ProdSku, long V7OrderId,
         string PlateNo, string VinNo, string ActivatedAt, string ExpiresAt,
         string Status, string DeviceTypeLabel, string AgencyName,
-        string OwnerName, string OwnerPhone, string LastRenewedAt, long RenewalCount)
+        string OwnerName, string OwnerPhone, string LastRenewedAt, long RenewalCount, string Notes)
         FindActiveActivationByImei(SqliteConnection c, SqliteTransaction tx, string normImei)
     {
         using var cmd = c.CreateCommand();
@@ -1690,7 +1698,7 @@ public sealed class DeviceImportService
                    a.product_id, p.sku, COALESCE(a.v7_order_id,0),
                    COALESCE(a.plate_no,''), COALESCE(a.vin_no,''), COALESCE(a.activated_at,''), COALESCE(a.expires_at,''),
                    COALESCE(a.status,'ACTIVE'), COALESCE(a.device_type_label,''), COALESCE(a.agency_name,''),
-                   COALESCE(a.owner_name,''), COALESCE(a.owner_phone,''), COALESCE(a.last_renewed_at,''), COALESCE(a.renewal_count,0)
+                   COALESCE(a.owner_name,''), COALESCE(a.owner_phone,''), COALESCE(a.last_renewed_at,''), COALESCE(a.renewal_count,0), COALESCE(a.notes,'')
             FROM activations a
             JOIN stock_units u ON u.id = a.stock_unit_id
             JOIN products p ON p.id = a.product_id
@@ -1705,7 +1713,7 @@ public sealed class DeviceImportService
             r.GetInt64(5), r.GetString(6), r.GetInt64(7),
             r.GetString(8), r.GetString(9), r.GetString(10), r.GetString(11),
             r.GetString(12), r.GetString(13), r.GetString(14),
-            r.GetString(15), r.GetString(16), r.GetString(17), r.GetInt64(18));
+            r.GetString(15), r.GetString(16), r.GetString(17), r.GetInt64(18), r.GetString(19));
     }
 
     private static (long Count, string MaxNewExpiry, string MaxRenewedAt) GetErpRenewalStats(SqliteConnection c, SqliteTransaction tx, long activationId)
@@ -1826,6 +1834,7 @@ public sealed class DeviceImportService
             ("agency_name", "TEXT NOT NULL DEFAULT ''"),
             ("owner_name", "TEXT NOT NULL DEFAULT ''"),
             ("owner_phone", "TEXT NOT NULL DEFAULT ''"),
+            ("notes", "TEXT NOT NULL DEFAULT ''"),
             ("last_renewed_at", "TEXT NOT NULL DEFAULT ''"),
             ("renewal_count", "INTEGER NOT NULL DEFAULT 0"),
             ("seller_id", "INTEGER"),

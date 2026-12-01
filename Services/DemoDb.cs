@@ -133,6 +133,10 @@ public sealed class DemoDb
         if (!custCols.Any(x => string.Equals(x, "sub_group_id", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE customers ADD COLUMN sub_group_id INTEGER REFERENCES customer_groups(id)");
 
+        var actSchemaCols = Query(c, "PRAGMA table_info(activations)", r => S(r, 1));
+        if (!actSchemaCols.Any(x => string.Equals(x, "notes", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE activations ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
+
         var renCols = Query(c, "PRAGMA table_info(renewals)", r => S(r, 1));
         if (!renCols.Any(x => string.Equals(x, "v7_order_id", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE renewals ADD COLUMN v7_order_id INTEGER REFERENCES v7_orders(id)");
@@ -1012,14 +1016,16 @@ public sealed class DemoDb
          CASE WHEN u.status='IN_STOCK' THEN COALESCE(w.name,'-')
               WHEN u.status IN ('CONSIGNED','INSTALLED','WARRANTY') THEN COALESCE(cw.name,c.name,'-')
               WHEN u.status='TECHNICIAN' THEN COALESCE(e.full_name,'-') ELSE 'NCC' END,
-         u.updated_at,u.product_id,u.warehouse_id
+         u.updated_at,u.product_id,u.warehouse_id,
+         COALESCE((SELECT tx.notes FROM inventory_transaction_lines tl JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                   WHERE tl.stock_unit_id=u.id AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL ORDER BY tl.id DESC LIMIT 1), '')
          FROM stock_units u JOIN products p ON p.id=u.product_id
          LEFT JOIN warehouses w ON w.id=u.warehouse_id LEFT JOIN customers c ON c.id=u.customer_id
          LEFT JOIN warehouses cw ON cw.name=c.name AND cw.deleted_at IS NULL
          LEFT JOIN employees e ON e.id=u.employee_id
          WHERE u.deleted_at IS NULL
          ORDER BY CASE WHEN u.status='IN_STOCK' THEN 0 ELSE 1 END, u.id DESC",
-          r => new StockVm(L(r,0),S(r,1),S(r,2),S(r,3),S(r,4),S(r,5),S(r,6),L(r,7),r.IsDBNull(8) ? null : L(r,8)));
+          r => new StockVm(L(r,0),S(r,1),S(r,2),S(r,3),S(r,4),S(r,5),S(r,6),L(r,7),r.IsDBNull(8) ? null : L(r,8),S(r,9)));
     }
 
     public (long ResolvedSupplierId, string ResolvedSupplierName, bool IsReturnSupplier, long UnitCostVnd) QuoteSupplierProductCost(long? supplierId, long productId)
@@ -1381,7 +1387,8 @@ public sealed class DemoDb
           MAX(COALESCE(a.renewal_count,0), (SELECT COUNT(*) FROM renewals r3 WHERE r3.activation_id=a.id AND r3.deleted_at IS NULL)),
           COALESCE(a.is_pre_declared, 0),
           COALESCE((SELECT ro.code FROM renewals r4 JOIN v7_orders ro ON ro.id=r4.v7_order_id WHERE r4.activation_id=a.id AND r4.deleted_at IS NULL AND ro.deleted_at IS NULL ORDER BY r4.id DESC LIMIT 1), ''),
-          a.v7_order_id
+          a.v7_order_id,
+          COALESCE(NULLIF(a.notes,''), o.notes, '')
           FROM activations a JOIN stock_units u ON u.id=a.stock_unit_id
           JOIN products p ON p.id=a.product_id
           JOIN customers c ON c.id=a.customer_id
@@ -1396,7 +1403,8 @@ public sealed class DemoDb
               SellerId: r.IsDBNull(12) ? (long?)null : L(r,12), SellerName: S(r,13),
               DevLabel: S(r,14), Agency: S(r,15), Owner: S(r,16), Phone: S(r,17),
               Status: S(r,18), LastRen: S(r,19), RenCnt: L(r,20),
-              PreDec: L(r,21) == 1, LastRenOrd: S(r,22), OrdId: r.IsDBNull(23) ? (long?)null : L(r,23)));
+              PreDec: L(r,21) == 1, LastRenOrd: S(r,22), OrdId: r.IsDBNull(23) ? (long?)null : L(r,23),
+              Notes: S(r,24)));
 
         var result = new List<DeviceVm>(rawRows.Count);
         foreach (var x in rawRows)
@@ -1405,7 +1413,7 @@ public sealed class DemoDb
                 x.ActId, x.Imei, x.Sku, x.CustName, x.Plate, x.ActAt, x.ExpAt, x.CustId, x.ProdId,
                 x.Vin, x.OrdCode, x.Contact, x.SellerId, x.SellerName,
                 x.DevLabel, x.Agency, x.Owner, x.Phone, x.Status, x.LastRen, x.RenCnt,
-                LookupRenewal(x.CustId, x.ProdId), x.PreDec, x.LastRenOrd, x.OrdId));
+                LookupRenewal(x.CustId, x.ProdId), x.PreDec, x.LastRenOrd, x.OrdId, x.Notes));
         }
         return result;
     }
@@ -1477,7 +1485,8 @@ public sealed class DemoDb
         string? ownerPhone = null,
         long? newCustomerId = null,
         long actorId = 0,
-        bool syncUnpaidOrdersAndInvoices = true)
+        bool syncUnpaidOrdersAndInvoices = true,
+        string? notes = null)
     {
         string[] formats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"];
         if (!DateTime.TryParseExact((activatedAt ?? "").Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var actDate))
@@ -1511,7 +1520,7 @@ public sealed class DemoDb
                                  ELSE p.sku END),
                         COALESCE(a.activated_at,''), COALESCE(a.vin_no,''), COALESCE(a.owner_name,''),
                         COALESCE(a.owner_phone,''), COALESCE(a.status,'ACTIVE'), COALESCE(a.seller_id,0),
-                        COALESCE(sl.code||' — '||sl.full_name, ''), COALESCE(a.is_pre_declared,0)
+                        COALESCE(sl.code||' — '||sl.full_name, ''), COALESCE(a.is_pre_declared,0), COALESCE(a.notes,'')
                     FROM activations a
                     JOIN stock_units u ON u.id=a.stock_unit_id
                     JOIN products p ON p.id=a.product_id
@@ -1523,7 +1532,7 @@ public sealed class DemoDb
                           ExpiresAt: S(r, 8), Imei: S(r, 9), OldPlate: S(r, 10), DevLabel: S(r, 11),
                           OldActAt: S(r, 12), OldVin: S(r, 13), OldOwner: S(r, 14),
                           OldPhone: S(r, 15), OldStatus: S(r, 16), OldSellerId: L(r, 17),
-                          OldSellerLabel: S(r, 18), IsPreDeclared: L(r, 19) == 1),
+                          OldSellerLabel: S(r, 18), IsPreDeclared: L(r, 19) == 1, OldNotes: S(r, 20)),
                     ("$id", activationId)).SingleOrDefault();
 
                 if (cur.Id == 0)
@@ -1560,6 +1569,7 @@ public sealed class DemoDb
                 var effVin = vinNo is not null ? vinNo.Trim() : cur.OldVin;
                 var effOwner = ownerName is not null ? ownerName.Trim() : cur.OldOwner;
                 var effPhone = ownerPhone is not null ? ownerPhone.Trim() : cur.OldPhone;
+                var effNotes = notes is not null ? notes.Trim() : cur.OldNotes;
                 var effStatus = normStatus ?? cur.OldStatus;
                 long? resolvedSellerId = isTransferring
                     ? (sellerId is > 0 ? sellerId.Value : (targetCust.SellerId > 0 ? targetCust.SellerId : null))
@@ -1580,6 +1590,7 @@ public sealed class DemoDb
                     status=COALESCE($st, status),
                     owner_name=COALESCE($owner, owner_name),
                     owner_phone=COALESCE($phone, owner_phone),
+                    notes=COALESCE($notes, notes),
                     updated_at=datetime('now'),
                     updated_by=$actor
                     WHERE id=$id",
@@ -1594,6 +1605,7 @@ public sealed class DemoDb
                     ("$st", normStatus),
                     ("$owner", ownerName is not null ? effOwner : null),
                     ("$phone", ownerPhone is not null ? effPhone : null),
+                    ("$notes", notes is not null ? effNotes : null),
                     ("$actor", effActor > 0 ? effActor : null),
                     ("$id", activationId));
 
@@ -1972,6 +1984,8 @@ public sealed class DemoDb
                 }
                 if (!cur.IsPreDeclared && normStatus is not null && !string.Equals(cur.OldStatus, effStatus, StringComparison.OrdinalIgnoreCase))
                     diffParts.Add($"Trạng thái: {(cur.OldStatus == "DISABLED" ? "Khoá" : "Hoạt động")} → {(effStatus == "DISABLED" ? "Khoá" : "Hoạt động")}");
+                if (notes is not null && !string.Equals(cur.OldNotes, effNotes, StringComparison.Ordinal))
+                    diffParts.Add($"Ghi chú: {(string.IsNullOrWhiteSpace(cur.OldNotes) ? "—" : cur.OldNotes)} → {(string.IsNullOrWhiteSpace(effNotes) ? "—" : effNotes)}");
 
                 var diffSummary = diffParts.Count > 0
                     ? string.Join(" · ", diffParts)
@@ -2120,7 +2134,8 @@ public sealed class DemoDb
         long? sellerId,
         string? deviceTypeLabel,
         string? status,
-        string? vinNo = null)
+        string? vinNo = null,
+        string? notes = null)
     {
         var normImei = (imei ?? "").Trim().Replace(",", "").Replace(" ", "").ToUpperInvariant();
         var rawStatusUpper = (status ?? "").Trim().ToUpperInvariant();
@@ -2137,6 +2152,7 @@ public sealed class DemoDb
         var cleanVin = (vinNo ?? "").Trim();
         var cleanOwner = (ownerName ?? "").Trim();
         var cleanPhone = (ownerPhone ?? "").Trim();
+        var cleanNotes = (notes ?? "").Trim();
 
         if (isPreDeclared && string.IsNullOrWhiteSpace(cleanPlate) && string.IsNullOrWhiteSpace(cleanVin) && string.IsNullOrWhiteSpace(cleanOwner))
             throw new InvalidOperationException("Khi khai báo xe trước khi có mã IMEI / Đơn lắp đặt, vui lòng nhập ít nhất Biển số xe, Số khung hoặc Tên chủ xe.");
@@ -2258,11 +2274,11 @@ public sealed class DemoDb
                     : (isPreDeclared ? "" : normImei));
 
             long? resolvedManualSeller = sellerId is > 0 ? sellerId.Value : null;
-            Exec(c, t, @"INSERT INTO activations(stock_unit_id,customer_id,product_id,seller_id,plate_no,vin_no,activated_at,expires_at,is_pre_declared,status,device_type_label,agency_name,owner_name,owner_phone,last_renewed_at,renewal_count,created_at,updated_at)
-                VALUES($u,$c,$p,$seller,$plate,$vin,$act,$exp,$pre,$st,$dtype,$agency,$owner,$phone,'',0,datetime('now'),datetime('now'))",
+            Exec(c, t, @"INSERT INTO activations(stock_unit_id,customer_id,product_id,seller_id,plate_no,vin_no,activated_at,expires_at,is_pre_declared,status,device_type_label,agency_name,owner_name,owner_phone,notes,last_renewed_at,renewal_count,created_at,updated_at)
+                VALUES($u,$c,$p,$seller,$plate,$vin,$act,$exp,$pre,$st,$dtype,$agency,$owner,$phone,$notes,'',0,datetime('now'),datetime('now'))",
                 ("$u", unitId), ("$c", cust.Id), ("$p", prod.Id), ("$seller", resolvedManualSeller), ("$plate", cleanPlate), ("$vin", vin),
                 ("$act", actStr), ("$exp", expStr), ("$pre", isPreDeclared ? 1 : 0), ("$st", dbStatus),
-                ("$dtype", resolvedLabel), ("$agency", cust.Name), ("$owner", cleanOwner), ("$phone", cleanPhone));
+                ("$dtype", resolvedLabel), ("$agency", cust.Name), ("$owner", cleanOwner), ("$phone", cleanPhone), ("$notes", cleanNotes));
             var actId = N(c, t, "SELECT last_insert_rowid()");
 
             if (sellerId is > 0)
@@ -2932,7 +2948,8 @@ public sealed class DemoDb
           COALESCE(p.sku, ''),
           COALESCE(ro.code, ''),
           r.v7_order_id,
-          COALESCE(r.duration_months, 12)
+          COALESCE(r.duration_months, 12),
+          COALESCE(NULLIF(ro.notes,''), inv.notes, '')
           FROM renewals r
           JOIN activations a ON a.id=r.activation_id
           JOIN stock_units u ON u.id=a.stock_unit_id
@@ -2947,7 +2964,7 @@ public sealed class DemoDb
               L(r,0), S(r,1), S(r,2), S(r,3), S(r,4), L(r,5), S(r,6),
               r.IsDBNull(7) ? null : L(r,7), S(r,8), S(r,9), S(r,10),
               L(r,11), S(r,12), L(r,13) == 1, S(r,14), S(r,15), r.IsDBNull(16) ? null : L(r,16),
-              S(r,17), S(r,18), S(r,19), r.IsDBNull(20) ? null : L(r,20), (int)L(r,21)));
+              S(r,17), S(r,18), S(r,19), r.IsDBNull(20) ? null : L(r,20), (int)L(r,21), S(r,22)));
     }
 
     public void Renew(
@@ -4150,13 +4167,14 @@ public sealed class DemoDb
     {
         using var c = Open();
         return Query(c, @"SELECT tx.id,tx.occurred_at,tx.movement_type,p.sku,u.imei,
-          COALESCE(c.name,e.full_name,w.name,'-'),CASE WHEN LOWER(COALESCE(user.username,''))='vanlt_it' THEN 'Hệ thống' ELSE COALESCE(user.display_name,'-') END
+          COALESCE(c.name,e.full_name,w.name,'-'),CASE WHEN LOWER(COALESCE(user.username,''))='vanlt_it' THEN 'Hệ thống' ELSE COALESCE(user.display_name,'-') END,
+          COALESCE(tx.notes,'')
           FROM inventory_transaction_lines l JOIN inventory_transactions tx ON tx.id=l.transaction_id
           JOIN stock_units u ON u.id=l.stock_unit_id JOIN products p ON p.id=l.product_id
           LEFT JOIN customers c ON c.id=tx.customer_id LEFT JOIN employees e ON e.id=tx.employee_id
           LEFT JOIN warehouses w ON w.id=tx.warehouse_id LEFT JOIN app_users user ON user.id=tx.actor_user_id
           ORDER BY tx.id DESC,l.id DESC LIMIT 200",
-          r => new LedgerVm(L(r,0),S(r,1),S(r,2),S(r,3),S(r,4),S(r,5),S(r,6)));
+          r => new LedgerVm(L(r,0),S(r,1),S(r,2),S(r,3),S(r,4),S(r,5),S(r,6),S(r,7)));
     }
 
     public List<AuditVm> Audits()
@@ -4560,7 +4578,8 @@ public sealed class DemoDb
                    COALESCE((SELECT i.status FROM invoices i WHERE i.v7_order_id=o.id AND i.invoice_type IN ('SALE','RENEWAL') AND i.deleted_at IS NULL ORDER BY i.id DESC LIMIT 1), 'OPEN'),
                    o.status,
                    COALESCE(p.sku,''),
-                   COALESCE(p.name,'')
+                   COALESCE(p.name,''),
+                   COALESCE(o.notes,'')
             FROM v7_orders o
             JOIN customers cu ON cu.id = o.customer_id
             JOIN products p ON p.id = o.product_id
@@ -4578,7 +4597,7 @@ public sealed class DemoDb
                 return new CompletedOrderSnapshotVm(
                     ordId, S(r, 1), S(r, 2), S(r, 3), S(r, 4), S(r, 5), S(r, 6),
                     r.IsDBNull(7) ? null : L(r, 7),
-                    S(r, 8), S(r, 9), qty, totalRev, L(r, 12), L(r, 13), S(r, 14), L(r, 15) == 1, S(r, 16), S(r, 17), S(r, 18), lines);
+                    S(r, 8), S(r, 9), qty, totalRev, L(r, 12), L(r, 13), S(r, 14), L(r, 15) == 1, S(r, 16), S(r, 17), S(r, 18), lines, S(r, 21));
             });
 
         var batchLinesMap = new Dictionary<long, List<OrderSnapshotLineVm>>();
@@ -4649,7 +4668,7 @@ public sealed class DemoDb
                 return new CompletedOrderSnapshotVm(
                     -invId, S(r, 1), S(r, 2), S(r, 3), S(r, 4), S(r, 5), S(r, 6),
                     r.IsDBNull(7) ? null : L(r, 7),
-                    S(r, 8), S(r, 9), qty, amt, L(r, 12), L(r, 13), S(r, 14), L(r, 15) == 1, S(r, 16), S(r, 17), "ACTIVATION_BATCH", lines);
+                    S(r, 8), S(r, 9), qty, amt, L(r, 12), L(r, 13), S(r, 14), L(r, 15) == 1, S(r, 16), S(r, 17), "ACTIVATION_BATCH", lines, S(r, 18));
             });
 
         orders.AddRange(actBatches);
@@ -4704,13 +4723,14 @@ public sealed class DemoDb
                       AND (r.seller_id=s.id OR (r.seller_id IS NULL AND (r.seller_name LIKE '%'||s.code||'%' OR r.seller_name LIKE '%'||s.full_name||'%')))),
                    (SELECT COALESCE(SUM(i.amount_vnd),0) FROM invoices i
                     WHERE i.deleted_at IS NULL AND i.invoice_type='COMMISSION' AND i.status<>'VOID' {invRangeCond}
-                      AND (i.notes LIKE '%'||s.code||'%' OR i.notes LIKE '%'||s.full_name||'%'))
+                      AND (i.notes LIKE '%'||s.code||'%' OR i.notes LIKE '%'||s.full_name||'%')),
+                   COALESCE(s.notes,'')
             FROM v7_sellers s
             WHERE s.deleted_at IS NULL
             ORDER BY s.id ASC",
             r => new SellerPeriodStatVm(
                 L(r,0), S(r,1), S(r,2), S(r,3), S(r,4), L(r,5), L(r,6),
-                L(r,7), L(r,8), L(r,9), L(r,10), L(r,11), L(r,12), L(r,13), L(r,14)),
+                L(r,7), L(r,8), L(r,9), L(r,10), L(r,11), L(r,12), L(r,13), L(r,14), S(r,15)),
             ("$from", fromSql), ("$to", toSql));
     }
 

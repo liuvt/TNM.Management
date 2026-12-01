@@ -626,10 +626,11 @@ else if (activeTab == "QUANTITY" && canQtyView)
 
   private async Task ExportSummariesExcel()
   {
-    var headers = new[] { "STT", "Mã hàng", "Tên sản phẩm", "Loại quản lý", "Tồn trong kho (Khả dụng)", "Ký gửi / Kỹ thuật giữ", "Đã lắp đặt / Kích hoạt" };
+    var headers = new[] { "STT", "Mã hàng", "Tên sản phẩm", "Loại quản lý", "Tồn trong kho (Khả dụng)", "Ký gửi / Kỹ thuật giữ", "Đã lắp đặt / Kích hoạt", "Ghi chú" };
     var rows = summaries.Select((s, idx) => new object?[]
     {
-      idx + 1, s.Sku, s.ProductName, s.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng", s.InStockQty, s.ConsignedOrTechQty, s.InstalledQty
+      idx + 1, s.Sku, s.ProductName, s.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng", s.InStockQty, s.ConsignedOrTechQty, s.InstalledQty,
+      s.Kind != "GOODS" ? "Mặt hàng dịch vụ" : ""
     });
     await ExcelExporter.DownloadAsync(JS, "tong-hop-ton-kho-san-pham", "Tổng hợp tồn kho", headers, rows);
   }
@@ -637,10 +638,10 @@ else if (activeTab == "QUANTITY" && canQtyView)
   private async Task ExportStockExcel()
   {
     var list = FilteredStock.ToList();
-    var headers = new[] { "STT", "Số IMEI / Sê-ri", "Mã hàng", "Tên thiết bị", "Trạng thái", "Vị trí / Đơn vị giữ", "Cập nhật gần nhất" };
+    var headers = new[] { "STT", "Số IMEI / Sê-ri", "Mã hàng", "Tên thiết bị", "Trạng thái", "Vị trí / Đơn vị giữ", "Cập nhật gần nhất", "Ghi chú" };
     var rows = list.Select((x, idx) => new object?[]
     {
-      idx + 1, x.Imei, x.Sku, x.Product, StatusText(x.Status), x.Holder, VnDateTimeHelper.FormatDisplay(x.UpdatedAt)
+      idx + 1, x.Imei, x.Sku, x.Product, StatusText(x.Status), x.Holder, VnDateTimeHelper.FormatDisplay(x.UpdatedAt), x.Notes
     });
     await ExcelExporter.DownloadAsync(JS, "danh-sach-thiet-bi-imei", "Thiết bị IMEI", headers, rows);
   }
@@ -648,10 +649,11 @@ else if (activeTab == "QUANTITY" && canQtyView)
   private async Task ExportBalancesExcel()
   {
     var list = FilteredBalances;
-    var headers = new[] { "STT", "Mã hàng", "Tên hàng", "Kho", "Vị trí / Trạng thái", "Số lượng tồn" };
+    var headers = new[] { "STT", "Mã hàng", "Tên hàng", "Kho", "Vị trí / Trạng thái", "Số lượng tồn", "Ghi chú" };
     var rows = list.Select((x, idx) => new object?[]
     {
-      idx + 1, x.Sku, x.Product, x.Warehouse, x.Location, x.Quantity
+      idx + 1, x.Sku, x.Product, x.Warehouse, x.Location, x.Quantity,
+      x.Quantity <= 0 ? "Hết tồn kho" : ""
     });
     await ExcelExporter.DownloadAsync(JS, "ton-kho-so-luong", "Tồn kho số lượng", headers, rows);
   }

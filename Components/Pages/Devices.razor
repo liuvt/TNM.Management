@@ -276,6 +276,9 @@
                     <label>Giá gia hạn chuẩn 12 tháng (theo Nhóm KH)
                         <input readonly value="@($"{createPreviewRenewalVnd:N0} ₫")" style="background:#f1f5f9;font-weight:700;color:#15803d" />
                     </label>
+                    <label style="grid-column:1 / -1">Ghi chú thiết bị / phương tiện
+                        <input @bind="createNotes" placeholder="Nhập ghi chú nội bộ cho thiết bị / xe (hiển thị khi tra cứu & xuất Excel)..." />
+                    </label>
                 </div>
                 @if (!string.IsNullOrWhiteSpace(createMessage))
                 {
@@ -385,6 +388,9 @@
                         </select>
                     </label>
                     }
+                    <label style="grid-column:1 / -1">Ghi chú thiết bị / phương tiện
+                        <input @bind="editNotes" placeholder="Nhập ghi chú cho thiết bị / xe (sẽ lưu vết lịch sử và xuất ra cột Ghi chú trong file Excel)..." />
+                    </label>
                 </div>
                 @if(isChangingCustomerMethod1 && selectedEditDevice is not null)
                 {
@@ -691,6 +697,7 @@
                     <div><small style="color:#64748b">Liên kết Đơn lắp đặt</small><div><strong>@(dDev.IsPreDeclared ? "🆕 Chưa tạo đơn lắp đặt" : dDev.HasInstallOrder ? $"✅ Đã có đơn lắp ({dDev.OrderCode})" : "Hồ sơ có sẵn (Chưa gắn đơn lắp)")</strong></div></div>
                     <div><small style="color:#64748b">Ngày kích hoạt → Ngày hết hạn</small><div><strong style="color:#0284c7">@(dDev.IsPreDeclared ? "Chờ kích hoạt" : $"{dDev.ActivatedAt} → {dDev.ExpiresAt}")</strong></div></div>
                     <div><small style="color:#64748b">Giá gia hạn chuẩn 12T (Nhóm KH)</small><div><strong style="color:#15803d">@dDev.RenewalPriceVnd.ToString("N0") ₫</strong></div></div>
+                    <div style="grid-column:1 / -1"><small style="color:#64748b">Ghi chú</small><div><strong>@(string.IsNullOrWhiteSpace(dDev.Notes) ? "—" : dDev.Notes)</strong></div></div>
                 </div>
 
                 @if(editingRenewalId > 0 && dRens.Any(x => x.Id == editingRenewalId))
@@ -1116,12 +1123,12 @@
   {
    "STT", "Biển số xe/Số khung", "Số EMEI Thiết bị", "Tên Thiết bị", "Tên Đại lý",
    "Tên Khách hàng", "SĐT Khách hàng", "Trạng thái thiết bị", "Ngày kích hoạt",
-   "Ngày hết hạn", "Ngày gia hạn gần nhất (nếu có)", "Số lần gia hạn"
+   "Ngày hết hạn", "Ngày gia hạn gần nhất (nếu có)", "Số lần gia hạn", "Ghi chú"
   };
   var sampleRows = new object?[][]
   {
-   [1, "51H12345", "09B919C2CX", "XANHGPS", "HTX Tân Đại Thành", "Nguyễn Văn A", "0909123456", "Hoạt động", "27/10/2026", "27/10/2027", "", 0],
-   [2, "68E00258", "1200010533", "NASAGPS", "ĐL CTY TRƯỜNG NHẬT MINH - CẦN THƠ", "50F23448", "", "Hoạt động", "27/10/2026", "26/11/2027", "", 0]
+   [1, "51H12345", "09B919C2CX", "XANHGPS", "HTX Tân Đại Thành", "Nguyễn Văn A", "0909123456", "Hoạt động", "27/10/2026", "27/10/2027", "", 0, ""],
+   [2, "68E00258", "1200010533", "NASAGPS", "ĐL CTY TRƯỜNG NHẬT MINH - CẦN THƠ", "50F23448", "", "Hoạt động", "27/10/2026", "26/11/2027", "", 0, ""]
   };
   await ExcelExporter.DownloadAsync(JS, "mau-import-thiet-bi-12-cot", "Tổng hợp thiết bị", headers, sampleRows);
  }
@@ -1235,7 +1242,7 @@
  private int createDurationMonths = 12;
  private DateTime createActivatedDate = DateTime.Today;
  private DateTime createExpiresDate = DateTime.Today.AddYears(1);
- private string createDeviceMode = "PRE_DECLARE", createDeviceTypeLabel = "XANHGPS", createImei = "", pickedStockImei = "", createPlate = "", createVin = "", pickedAgencyOwnerKey = "", createOwnerName = "", createOwnerPhone = "", createDeviceStatus = "ACTIVE", createMessage = "";
+ private string createDeviceMode = "PRE_DECLARE", createDeviceTypeLabel = "XANHGPS", createImei = "", pickedStockImei = "", createPlate = "", createVin = "", pickedAgencyOwnerKey = "", createOwnerName = "", createOwnerPhone = "", createNotes = "", createDeviceStatus = "ACTIVE", createMessage = "";
 
  private long editActivationId=1, editDeviceSellerId, currentActorId;
  private long editCustomerId, editPreviewRenewalVnd, editPreviewInstalledVnd, editPreviewStandardVnd, editOldRenewalVnd, editOldInstalledVnd, editOldStandardVnd;
@@ -1243,7 +1250,7 @@
  private int editDurationMonths=12;
  private DateTime editActivatedDate = DateTime.Today;
  private DateTime editExpiresDate = DateTime.Today.AddYears(1);
- private string editMessage="",listMessage="",historyMessage="",deletedHistoryMessage="",deletedSearch="",editPlate="",editVin="",editOwnerName="",editOwnerPhone="",editDeviceStatus="ACTIVE",search="",filter="ACTIVE",historySellerFilter="",historySearch="";
+ private string editMessage="",listMessage="",historyMessage="",deletedHistoryMessage="",deletedSearch="",editPlate="",editVin="",editOwnerName="",editOwnerPhone="",editNotes="",editDeviceStatus="ACTIVE",search="",filter="ACTIVE",historySellerFilter="",historySearch="";
  private bool canRenew,canUpdateDevice,canFinanceLock,canViewLog,canViewRowLog,canActive,canOverdue,canDue10,canDue30,canDue60,canSoftDeleteDevice,canTransferMethod1,canTransferOnRenew,isMainRole,showLogModal;
  private string? logInitialTable;
  private long? logInitialRecordId;
@@ -1290,7 +1297,7 @@
 
  private IEnumerable<RenewalVm> FilteredRenewals => renewals.Where(r =>
   (string.IsNullOrWhiteSpace(historySellerFilter) || r.SellerName.Contains(historySellerFilter, StringComparison.OrdinalIgnoreCase)) &&
-  (string.IsNullOrWhiteSpace(historySearch) || ($"{r.Imei} {r.OrderCode} {r.DeviceName} {r.ProductSku} {r.CustomerName} {r.PlateNo} {r.SellerName} {r.Source} {r.StartDate} {r.EndDate}").Contains(historySearch.Trim(), StringComparison.OrdinalIgnoreCase)));
+  (string.IsNullOrWhiteSpace(historySearch) || ($"{r.Imei} {r.OrderCode} {r.DeviceName} {r.ProductSku} {r.CustomerName} {r.PlateNo} {r.SellerName} {r.Source} {r.StartDate} {r.EndDate} {r.Notes}").Contains(historySearch.Trim(), StringComparison.OrdinalIgnoreCase)));
 
  private async Task ExportDevicesExcel()
  {
@@ -1300,7 +1307,7 @@
    "STT", "Biển số xe", "Số khung / TT phụ", "Số IMEI Thiết bị", "Tên Thiết bị", "Mã sản phẩm",
    "Đơn lắp đặt", "Tên Đại lý / HTX", "Tên Chủ xe", "SĐT Chủ xe", "Nhân viên bán hàng",
    "Trạng thái thiết bị", "Ngày kích hoạt", "Ngày hết hạn", "Số ngày còn hạn",
-   "Đơn gia hạn gần nhất", "Ngày gia hạn gần nhất", "Số lần gia hạn", "Giá gia hạn 12T (VND)"
+   "Đơn gia hạn gần nhất", "Ngày gia hạn gần nhất", "Số lần gia hạn", "Giá gia hạn 12T (VND)", "Ghi chú"
   };
   var rows = list.Select((x, idx) =>
   {
@@ -1329,7 +1336,8 @@
     x.LastRenewalOrderCode,
     x.LastRenewedAt,
     x.RenewalCount,
-    x.RenewalPriceVnd
+    x.RenewalPriceVnd,
+    x.Notes
    };
   });
   await ExcelExporter.DownloadAsync(JS, $"thiet-bi-phuong-tien-{filter.ToLowerInvariant()}", "Thiết bị & Phương tiện", headers, rows);
@@ -1342,7 +1350,7 @@
   {
    "STT", "Mã Đơn gia hạn", "Số IMEI", "Tên thiết bị", "Mã sản phẩm", "Khách hàng / Đại lý", "Biển số xe",
    "Nhân viên bán hàng gia hạn", "Nguồn gia hạn", "Ngày gia hạn", "Hạn cũ", "Hạn mới",
-   "Số tiền gia hạn (VND)", "Hình thức thanh toán", "Trạng thái Kế toán"
+   "Số tiền gia hạn (VND)", "Hình thức thanh toán", "Trạng thái Kế toán", "Ghi chú"
   };
   var rows = list.Select((x, idx) => new object?[]
   {
@@ -1360,7 +1368,8 @@
    x.EndDate,
    x.Price,
    x.PaymentMethod == "DEBT" ? "Công nợ" : "Thanh toán ngay",
-   x.IsLocked ? "Đã chốt số KT" : "Chưa chốt số"
+   x.IsLocked ? "Đã chốt số KT" : "Chưa chốt số",
+   x.Notes
   });
   await ExcelExporter.DownloadAsync(JS, "lich-su-gia-han-thiet-bi", "Lịch sử gia hạn", headers, rows);
  }
@@ -1517,12 +1526,14 @@
     createSellerId > 0 ? createSellerId : null,
     createDeviceTypeLabel,
     isPre ? "PENDING_INSTALL" : createDeviceStatus,
-    createVin);
+    createVin,
+    createNotes);
    var savedPlate = createPlate;
    createImei = "";
    pickedStockImei = "";
    createPlate = "";
    createVin = "";
+   createNotes = "";
    Reload();
    showCreateDevice = false;
    createMessage = "";
@@ -1586,6 +1597,7 @@
    editOwnerName = !string.IsNullOrWhiteSpace(d.OwnerName) ? d.OwnerName : (d.ContactName ?? "");
    editOwnerPhone = d.OwnerPhone ?? "";
    editVin = d.VinNo ?? "";
+   editNotes = d.Notes ?? "";
    editDeviceStatus = IsLocked(d) ? "DISABLED" : "ACTIVE";
   }
  }
@@ -1702,7 +1714,7 @@
  private bool MatchSearch(DeviceVm x)
  {
   if (string.IsNullOrWhiteSpace(search)) return true;
-  return (x.DisplayImei + " " + x.Sku + " " + x.DeviceTypeLabel + " " + x.Customer + " " + x.AgencyName + " " + x.OwnerName + " " + x.OwnerPhone + " " + x.Plate + " " + x.ContactName + " " + x.VinNo + " " + x.SellerName + " " + x.OrderCode + " " + x.LastRenewalOrderCode).Contains(search, StringComparison.OrdinalIgnoreCase);
+  return (x.DisplayImei + " " + x.Sku + " " + x.DeviceTypeLabel + " " + x.Customer + " " + x.AgencyName + " " + x.OwnerName + " " + x.OwnerPhone + " " + x.Plate + " " + x.ContactName + " " + x.VinNo + " " + x.SellerName + " " + x.OrderCode + " " + x.LastRenewalOrderCode + " " + x.Notes).Contains(search, StringComparison.OrdinalIgnoreCase);
  }
  private bool MatchFilter(DeviceVm x)
  {
@@ -1760,7 +1772,8 @@
     editOwnerPhone,
     nextCust,
     actor,
-    editSyncTransferOrders);
+    editSyncTransferOrders,
+    editNotes);
    Reload();
    showEditAct = false;
    editMessage = "";

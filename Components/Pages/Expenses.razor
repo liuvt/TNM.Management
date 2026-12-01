@@ -841,7 +841,7 @@
         var headers = new[]
         {
             "STT", "Phân loại", "Mã khoản", "Tên loại khoản Thu/Chi", "Nhóm phân loại",
-            "Đối tượng map mặc định", "Diễn giải gợi ý", "Số phiếu đã map", "Tổng tiền đã map (VND)", "Trạng thái"
+            "Đối tượng map mặc định", "Diễn giải gợi ý", "Số phiếu đã map", "Tổng tiền đã map (VND)", "Trạng thái", "Ghi chú"
         };
         var rows = list.Select((c, idx) => new object?[]
         {
@@ -854,7 +854,8 @@
             c.DefaultNote,
             c.VoucherCount,
             c.IsIncome ? c.TotalAmountVnd : -c.TotalAmountVnd,
-            c.IsActive ? "Đang dùng" : "Đã ẩn"
+            c.IsActive ? "Đang dùng" : "Đã ẩn",
+            c.IsSystem ? (string.IsNullOrWhiteSpace(c.DefaultNote) ? "Danh mục mặc định hệ thống" : $"{c.DefaultNote} (Mặc định hệ thống)") : c.DefaultNote
         });
         await ExcelExporter.DownloadAsync(JS, "danh-muc-loai-khoan-thu-chi", "Khoản Thu Chi", headers, rows);
         message = $"Đã xuất file Excel (.xlsx) gồm {list.Count} loại khoản Thu/Chi.";
