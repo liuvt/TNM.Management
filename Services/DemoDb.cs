@@ -3677,6 +3677,22 @@ public sealed class DemoDb
         }
     }
 
+    private static string FormatSingleImeiAndPlate(string? imei, string? plate, bool isSerialized = true)
+    {
+        var im = (imei ?? "").Trim();
+        if (im is "KHÔNG-IMEI") im = "";
+        var pl = (plate ?? "").Trim();
+        if (im == "CHỜ-NHẬP-IMEI")
+            return !string.IsNullOrWhiteSpace(pl) ? $"Chưa nhập IMEI · BS: {pl}" : "Chưa nhập IMEI";
+        if (!string.IsNullOrWhiteSpace(im) && !string.IsNullOrWhiteSpace(pl))
+            return $"{im} · BS: {pl}";
+        if (!string.IsNullOrWhiteSpace(im))
+            return im;
+        if (!string.IsNullOrWhiteSpace(pl))
+            return isSerialized ? $"Chưa nhập IMEI · BS: {pl}" : $"BS: {pl}";
+        return isSerialized ? "Chưa nhập IMEI" : "";
+    }
+
     public List<InvoiceVm> Invoices()
     {
         using var c = Open();
@@ -3685,6 +3701,27 @@ public sealed class DemoDb
             WHERE l.deleted_at IS NULL ORDER BY l.id",
             r => new InvoiceLineVm(L(r,0),L(r,1),S(r,2),S(r,3),L(r,4),L(r,5)))
             .GroupBy(x => x.InvoiceId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var orderLinesByOrder = Query(c, @"SELECT l.order_id, COALESCE(p.sku,''), COALESCE(p.is_serialized,0),
+                COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,''),
+                COALESCE(a.activated_at,''), COALESCE(a.expires_at,''), COALESCE(a.notes,'')
+            FROM v7_order_lines l
+            JOIN products p ON p.id=l.product_id
+            LEFT JOIN activations a ON a.id=l.activation_id AND a.deleted_at IS NULL
+            WHERE l.deleted_at IS NULL
+            ORDER BY l.order_id ASC, l.id ASC",
+            r => (
+                OrderId: L(r, 0),
+                Sku: S(r, 1),
+                IsSerialized: L(r, 2) == 1,
+                Imei: S(r, 3),
+                Plate: S(r, 4),
+                Vin: S(r, 5),
+                ActAt: S(r, 6),
+                ExpAt: S(r, 7),
+                DevNotes: S(r, 8)))
+            .GroupBy(x => x.OrderId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         return Query(c, @"SELECT i.id,i.invoice_no,i.invoice_type,
@@ -3718,11 +3755,23 @@ public sealed class DemoDb
             ''),
           CASE WHEN i.is_locked=1 OR COALESCE(r.is_locked,0)=1 THEN 1 ELSE 0 END,
           COALESCE(i.locked_at, r.locked_at, ''),
-          i.renewal_id
+          i.renewal_id,
+          COALESCE(o.id, 0),
+          COALESCE(o.imei, ''),
+          COALESCE(o.plate_no, ''),
+          COALESCE(o.contact_name, ''),
+          COALESCE(o.install_address, ''),
+          COALESCE(o.notes, ''),
+          COALESCE(osl.code||' — '||osl.full_name, NULLIF(o.sale_source,''), NULLIF(c.source_name,''), ''),
+          COALESCE(o.activated_at, ''),
+          COALESCE(o.duration_months, 12),
+          COALESCE(ru.imei, ''),
+          COALESCE(ra.plate_no, '')
           FROM invoices i
           LEFT JOIN customers c ON c.id=i.customer_id
           LEFT JOIN suppliers s ON s.id=i.supplier_id
           LEFT JOIN v7_orders o ON o.id=i.v7_order_id
+          LEFT JOIN v7_sellers osl ON osl.id=COALESCE(o.seller_record_id, c.seller_id)
           LEFT JOIN renewals r ON r.id=i.renewal_id AND r.deleted_at IS NULL
           LEFT JOIN activations ra ON ra.id=r.activation_id
           LEFT JOIN stock_units ru ON ru.id=ra.stock_unit_id
@@ -3731,9 +3780,144 @@ public sealed class DemoDb
           WHERE i.deleted_at IS NULL
           ORDER BY resolved_issued_at DESC, i.id DESC",
           r => {
-              var id = L(r,0);
-              var lines = allLines.TryGetValue(id, out var list) ? list : [];
-              return new InvoiceVm(id,S(r,1),S(r,2),S(r,3),L(r,4),L(r,5),S(r,6),S(r,7),S(r,8),S(r,9),S(r,10),lines,L(r,11)==1,S(r,12),r.IsDBNull(13)?null:L(r,13));
+              var id = L(r, 0);
+              var invCode = S(r, 1);
+              var invType = S(r, 2);
+              var partner = S(r, 3);
+              var amt = L(r, 4);
+              var paid = L(r, 5);
+              var status = S(r, 6);
+              var issuedAt = S(r, 7);
+              var dueAt = S(r, 8);
+              var baseNotes = S(r, 9);
+              var refCode = S(r, 10);
+              var isLocked = L(r, 11) == 1;
+              var lockedAt = S(r, 12);
+              long? renewalId = r.IsDBNull(13) ? null : L(r, 13);
+              var ordId = L(r, 14);
+              var ordImei = S(r, 15);
+              var ordPlate = S(r, 16);
+              var ordContact = S(r, 17);
+              var ordAddress = S(r, 18);
+              var ordNotes = S(r, 19);
+              var ordSeller = S(r, 20);
+              var ordActAt = S(r, 21);
+              var ordDur = (int)L(r, 22);
+              var renImei = S(r, 23);
+              var renPlate = S(r, 24);
+
+              var lines = allLines.TryGetValue(id, out var list) ? list.ToList() : [];
+              string combinedImeiPlate = "";
+
+              if (ordId > 0 && orderLinesByOrder.TryGetValue(ordId, out var oLines))
+              {
+                  var vehLines = oLines
+                      .Where(x => x.IsSerialized || !string.IsNullOrWhiteSpace(x.Imei) || !string.IsNullOrWhiteSpace(x.Plate))
+                      .ToList();
+                  if (vehLines.Count == 1)
+                      combinedImeiPlate = FormatSingleImeiAndPlate(vehLines[0].Imei, vehLines[0].Plate, vehLines[0].IsSerialized);
+                  else if (vehLines.Count > 1)
+                      combinedImeiPlate = string.Join("\n", vehLines.Select((v, idx) => $"{idx + 1}. {FormatSingleImeiAndPlate(v.Imei, v.Plate, v.IsSerialized)}"));
+                  else if (!string.IsNullOrWhiteSpace(ordImei) || !string.IsNullOrWhiteSpace(ordPlate))
+                      combinedImeiPlate = FormatSingleImeiAndPlate(ordImei, ordPlate, false);
+
+                  // Bổ sung thông tin IMEI & Biển số vào dòng Chi tiết mặt hàng của hóa đơn Đơn lắp đặt / Thương mại (SALE) đồng nhất với Đơn gia hạn (GH7)
+                  if (invType == "SALE" && vehLines.Count > 0 && lines.Count > 0)
+                  {
+                      for (var li = 0; li < lines.Count; li++)
+                      {
+                          var curLn = lines[li];
+                          if (curLn.Description.Contains("IMEI:", StringComparison.OrdinalIgnoreCase)
+                              || curLn.Description.Contains(" · BS:", StringComparison.OrdinalIgnoreCase)
+                              || curLn.Description.Contains(" — ", StringComparison.Ordinal))
+                              continue;
+
+                          var matchedVeh = !string.IsNullOrWhiteSpace(curLn.ProductSku)
+                              ? vehLines.Where(v => string.Equals(v.Sku, curLn.ProductSku, StringComparison.OrdinalIgnoreCase)).ToList()
+                              : [];
+                          if (matchedVeh.Count == 0 && lines.Count == 1)
+                              matchedVeh = vehLines;
+
+                          if (matchedVeh.Count > 0)
+                          {
+                              var vehText = string.Join("; ", matchedVeh.Select(v =>
+                              {
+                                  var im = v.Imei.Trim();
+                                  var pl = v.Plate.Trim();
+                                  if (!string.IsNullOrWhiteSpace(im) && !string.IsNullOrWhiteSpace(pl))
+                                      return $"IMEI: {im} · BS: {pl}";
+                                  if (!string.IsNullOrWhiteSpace(im))
+                                      return $"IMEI: {im}";
+                                  if (!string.IsNullOrWhiteSpace(pl))
+                                      return $"Chưa nhập IMEI · BS: {pl}";
+                                  return "Chưa nhập IMEI";
+                              }));
+                              lines[li] = curLn with { Description = $"{curLn.Description} — {vehText}" };
+                          }
+                      }
+                  }
+
+                  // Bổ sung đầy đủ Thiết bị (IMEI & Biển số), Hạn, Chủ xe, Địa chỉ, NV bán hàng và đặc biệt là Ghi chú đơn lắp đặt (o.notes) vào cột Ghi chú của chứng từ
+                  if (invType is "SALE" or "SERVICE")
+                  {
+                      var segs = new List<string>();
+                      if (!string.IsNullOrWhiteSpace(baseNotes))
+                          segs.Add(baseNotes.Trim());
+
+                      if (vehLines.Count > 0)
+                      {
+                          var inlineVeh = string.Join("; ", vehLines.Select(v => FormatSingleImeiAndPlate(v.Imei, v.Plate, v.IsSerialized)));
+                          var firstAct = vehLines.Select(v => v.ActAt).FirstOrDefault(a => !string.IsNullOrWhiteSpace(a));
+                          if (string.IsNullOrWhiteSpace(firstAct)) firstAct = ordActAt;
+                          var firstExp = vehLines.Select(v => v.ExpAt).FirstOrDefault(e => !string.IsNullOrWhiteSpace(e));
+                          if (string.IsNullOrWhiteSpace(firstExp) && DateTime.TryParse(firstAct, out var pAct))
+                              firstExp = pAct.AddMonths(ordDur > 0 ? ordDur : 12).ToString("yyyy-MM-dd");
+                          var expSeg = !string.IsNullOrWhiteSpace(firstAct) && !string.IsNullOrWhiteSpace(firstExp)
+                              ? $" (Hạn: {firstAct} → {firstExp})"
+                              : "";
+                          if (!string.IsNullOrWhiteSpace(inlineVeh) && !baseNotes.Contains(inlineVeh, StringComparison.OrdinalIgnoreCase))
+                              segs.Add($"Thiết bị: {inlineVeh}{expSeg}");
+                      }
+
+                      if (!string.IsNullOrWhiteSpace(ordContact) && !baseNotes.Contains(ordContact, StringComparison.OrdinalIgnoreCase))
+                          segs.Add($"Chủ xe/KH: {ordContact.Trim()}");
+                      if (!string.IsNullOrWhiteSpace(ordAddress) && !baseNotes.Contains(ordAddress, StringComparison.OrdinalIgnoreCase))
+                          segs.Add($"Đ/c: {ordAddress.Trim()}");
+                      if (!string.IsNullOrWhiteSpace(ordSeller) && !baseNotes.Contains(ordSeller, StringComparison.OrdinalIgnoreCase))
+                          segs.Add($"NV bán hàng: {ordSeller.Trim()}");
+                      if (!string.IsNullOrWhiteSpace(ordNotes) && !baseNotes.Contains(ordNotes, StringComparison.OrdinalIgnoreCase))
+                          segs.Add($"Ghi chú: {ordNotes.Trim()}");
+
+                      foreach (var dvNote in vehLines.Select(v => v.DevNotes).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.OrdinalIgnoreCase))
+                      {
+                          if (!segs.Any(s => s.Contains(dvNote, StringComparison.OrdinalIgnoreCase)))
+                              segs.Add($"Ghi chú TB: {dvNote.Trim()}");
+                      }
+
+                      baseNotes = string.Join(" · ", segs);
+                  }
+                  else if (invType == "RENEWAL" && !string.IsNullOrWhiteSpace(ordNotes) && !baseNotes.Contains(ordNotes, StringComparison.OrdinalIgnoreCase))
+                  {
+                      baseNotes = string.IsNullOrWhiteSpace(baseNotes) ? ordNotes.Trim() : $"{baseNotes.Trim()} · Ghi chú: {ordNotes.Trim()}";
+                  }
+              }
+              else if (!string.IsNullOrWhiteSpace(renImei) || !string.IsNullOrWhiteSpace(renPlate))
+              {
+                  combinedImeiPlate = FormatSingleImeiAndPlate(renImei, renPlate, true);
+              }
+              else if (lines.Count > 0)
+              {
+                  var parsedDetails = lines
+                      .Select(l => l.Parsed.DetailNote.Replace("IMEI: ", "", StringComparison.OrdinalIgnoreCase).Replace("BSX:", "BS:", StringComparison.OrdinalIgnoreCase).Trim())
+                      .Where(s => !string.IsNullOrWhiteSpace(s))
+                      .ToList();
+                  if (parsedDetails.Count == 1)
+                      combinedImeiPlate = parsedDetails[0];
+                  else if (parsedDetails.Count > 1)
+                      combinedImeiPlate = string.Join("\n", parsedDetails.Select((d, idx) => $"{idx + 1}. {d}"));
+              }
+
+              return new InvoiceVm(id, invCode, invType, partner, amt, paid, status, issuedAt, dueAt, baseNotes, refCode, lines, isLocked, lockedAt, renewalId, combinedImeiPlate);
           });
     }
 

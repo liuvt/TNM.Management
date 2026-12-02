@@ -2304,8 +2304,8 @@ else
     })
     .Where(x => string.IsNullOrWhiteSpace(statusFilter) ||
       (statusFilter == "UNPAID" ? x.Balance > 0 && x.Status != "VOID" : x.Status == statusFilter))
-    .Where(x => string.IsNullOrWhiteSpace(search) ||
-      (x.PeriodLabel + " " + x.DisplayTimestamp + " " + x.Code + " " + x.Customer + " " + x.Notes + " " + x.RefCode + " " + TypeLabel(x.Type) + " " +
+      .Where(x => string.IsNullOrWhiteSpace(search) ||
+      (x.PeriodLabel + " " + x.DisplayTimestamp + " " + x.Code + " " + x.Customer + " " + x.Notes + " " + x.RefCode + " " + x.CombinedImeiAndPlate + " " + TypeLabel(x.Type) + " " +
        (x.Lines is { Count: > 0 } ? string.Join(" ", x.Lines.Select(l => l.ProductSku + " " + l.Description)) : ""))
         .Contains(search, StringComparison.OrdinalIgnoreCase));
 
@@ -2958,12 +2958,14 @@ else
     var headers = new[]
     {
       "STT", "Số chứng từ", "Đối tác", "Thời gian phát sinh", "Mã sản phẩm",
-      "Diễn giải / Hạng mục chi tiết", "Số lượng", "Đơn giá (VND)", "Thành tiền (VND)", "Ghi chú"
+      "Diễn giải / Hạng mục chi tiết", "Số EMEI & Biển số", "Số lượng", "Đơn giá (VND)", "Thành tiền (VND)", "Ghi chú"
     };
     var rows = lines.Select((l, idx) =>
     {
       var ldt = VnDateTimeHelper.TryExtractLineTimestamp(l.Description, inv.TimestampDt);
-      var lineNote = !string.IsNullOrWhiteSpace(l.Parsed.DetailNote) ? l.Parsed.DetailNote : inv.Notes;
+      var parsedNote = l.Parsed.DetailNote.Replace("IMEI: ", "", StringComparison.OrdinalIgnoreCase).Replace("BSX:", "BS:", StringComparison.OrdinalIgnoreCase).Trim();
+      var lineImeiPlate = !string.IsNullOrWhiteSpace(parsedNote) ? parsedNote : (lines.Count == 1 ? inv.CombinedImeiAndPlate : "");
+      var lineNote = !string.IsNullOrWhiteSpace(l.Parsed.DetailNote) ? $"{l.Parsed.DetailNote}{(string.IsNullOrWhiteSpace(inv.Notes) ? "" : $" · {inv.Notes}")}" : inv.Notes;
       return new object?[]
       {
         idx + 1,
@@ -2972,6 +2974,7 @@ else
         ldt.HasValue ? VnDateTimeHelper.FormatDisplay(ldt.Value) : inv.DisplayTimestamp,
         string.IsNullOrWhiteSpace(l.ProductSku) ? "—" : l.ProductSku,
         l.Description,
+        lineImeiPlate,
         l.Quantity,
         l.UnitPrice,
         l.LineTotal,
@@ -3120,7 +3123,7 @@ else
     {
       "STT", "Kỳ Tháng/Năm", "Phân loại tuổi nợ", "Thời gian lập (dd/MM/yyyy HH:mm:ss)", "Số chứng từ",
       "Phân mục công nợ", "Đối tác (NCC / Khách hàng / NV bán hàng)",
-      "Mã tham chiếu gốc", "Chi tiết mặt hàng / Nội dung", "Phát sinh (VND)",
+      "Mã tham chiếu gốc", "Chi tiết mặt hàng / Nội dung", "Số EMEI & Biển số", "Phát sinh (VND)",
       "Đã thu / Đã chi (VND)", "Còn nợ (VND)", "Đến hạn", "Trạng thái", "Chốt số KT", "Ghi chú"
     };
     var rows = list.Select((x, idx) =>
@@ -3139,6 +3142,7 @@ else
         x.Customer,
         x.RefCode,
         itemContent,
+        x.CombinedImeiAndPlate,
         x.Total,
         x.Paid,
         x.Balance,

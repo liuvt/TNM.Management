@@ -2206,11 +2206,12 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 throw new InvalidOperationException("Đơn hàng đã hoàn thành hoặc đã hủy.");
 
             using var q = Cmd(c, @"SELECT customer_id,warehouse_id,source,unit_price_vnd,COALESCE(installer_fee_vnd,0),
-                COALESCE(installer,''),COALESCE(code,''),COALESCE(duration_months,12),COALESCE(deduct_stock,1),COALESCE(activated_at,''),COALESCE(no_install_fee,0)
+                COALESCE(installer,''),COALESCE(code,''),COALESCE(duration_months,12),COALESCE(deduct_stock,1),COALESCE(activated_at,''),COALESCE(no_install_fee,0),
+                COALESCE(notes,''),COALESCE(contact_name,''),COALESCE(install_address,''),COALESCE(sale_source,'')
                 FROM v7_orders WHERE id=$id", ("$id", id));
             long customer, warehouse, totalPrice, totalInstallerFee, durationMonths;
             bool deductStock, noInstallFee;
-            string source, installerName, orderCode, existingActivatedAt;
+            string source, installerName, orderCode, existingActivatedAt, orderNotes, orderContact, orderAddress, orderSaleSource;
             using (var r = q.ExecuteReader())
             {
                 if (!r.Read()) throw new InvalidOperationException("Không thấy đơn.");
@@ -2225,6 +2226,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 deductStock = r.GetInt64(8) == 1 && source != "PARTNER" ? true : (r.GetInt64(8) == 1);
                 existingActivatedAt = r.GetString(9);
                 noInstallFee = r.GetInt64(10) == 1;
+                orderNotes = r.GetString(11);
+                orderContact = r.GetString(12);
+                orderAddress = r.GetString(13);
+                orderSaleSource = r.GetString(14);
             }
             if (noInstallFee)
             {
@@ -2515,9 +2520,30 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 }
             }
 
-            // Tự động tạo hóa đơn công nợ SALE gồm đầy đủ các dòng sản phẩm (lưu chuẩn yyyy-MM-dd HH:mm:ss giờ VN)
+            // Tự động tạo hóa đơn công nợ SALE gồm đầy đủ các dòng sản phẩm, thông tin IMEI/Biển số và Ghi chú đơn lắp đặt
             var invoiceNo = "HD-" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
-            var invNotes = noInstallFee ? $"Đơn hàng {orderCode} (Không tính công lắp — Giá chưa lắp)" : $"Đơn hàng lắp đặt {orderCode}";
+            var baseInvNote = noInstallFee ? $"Đơn hàng {orderCode} (Không tính công lắp — Giá chưa lắp)" : $"Đơn hàng lắp đặt {orderCode}";
+            var invNoteSegs = new List<string> { baseInvNote };
+            var serializedLines = lines.Where(x => x.IsSerialized).ToList();
+            if (serializedLines.Count > 0)
+            {
+                var vehSummary = string.Join("; ", serializedLines.Select(v =>
+                {
+                    var im = v.Imei.Trim();
+                    var pl = v.PlateNo.Trim();
+                    if (!string.IsNullOrWhiteSpace(im) && !string.IsNullOrWhiteSpace(pl)) return $"IMEI: {im} · Biển số: {pl}";
+                    if (!string.IsNullOrWhiteSpace(im)) return $"IMEI: {im}";
+                    if (!string.IsNullOrWhiteSpace(pl)) return $"Chưa nhập IMEI · Biển số: {pl}";
+                    return "Chưa nhập IMEI";
+                }));
+                invNoteSegs.Add($"Thiết bị: {vehSummary} (Hạn: {actDateStr} → {expDateStr})");
+            }
+            if (!string.IsNullOrWhiteSpace(orderContact)) invNoteSegs.Add($"Chủ xe/KH: {orderContact.Trim()}");
+            if (!string.IsNullOrWhiteSpace(orderAddress)) invNoteSegs.Add($"Đ/c: {orderAddress.Trim()}");
+            if (!string.IsNullOrWhiteSpace(orderSaleSource)) invNoteSegs.Add($"NV bán hàng: {orderSaleSource.Trim()}");
+            if (!string.IsNullOrWhiteSpace(orderNotes)) invNoteSegs.Add($"Ghi chú: {orderNotes.Trim()}");
+            var invNotes = string.Join(" · ", invNoteSegs);
+
             var lineDescPrefix = noInstallFee ? "Thiết bị (Không tính công lắp)" : "Thiết bị & lắp đặt";
             Run(c, @"INSERT INTO invoices(invoice_no,invoice_type,customer_id,v7_order_id,issued_at,due_at,amount_vnd,notes)
                 VALUES($no,'SALE',$c,$o,datetime('now','+7 hours'),date('now','+7 hours','+30 days'),$price,$notes)",
@@ -2525,8 +2551,20 @@ public sealed class V7Orders(IWebHostEnvironment env)
             var invoiceId = Scalar(c, "SELECT last_insert_rowid()");
             foreach (var grp in lines.GroupBy(x => (x.ProductId, x.ProductName, x.UnitPrice)))
             {
+                var grpVeh = grp.Where(x => x.IsSerialized).Select(v =>
+                {
+                    var im = v.Imei.Trim();
+                    var pl = v.PlateNo.Trim();
+                    if (!string.IsNullOrWhiteSpace(im) && !string.IsNullOrWhiteSpace(pl)) return $"IMEI: {im} · BS: {pl}";
+                    if (!string.IsNullOrWhiteSpace(im)) return $"IMEI: {im}";
+                    if (!string.IsNullOrWhiteSpace(pl)) return $"Chưa nhập IMEI · BS: {pl}";
+                    return "";
+                }).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                var lineDesc = grpVeh.Count > 0
+                    ? $"{lineDescPrefix}: {grp.Key.ProductName} — {string.Join("; ", grpVeh)}"
+                    : $"{lineDescPrefix}: {grp.Key.ProductName}";
                 Run(c, "INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd) VALUES($i,$desc,$p,$q,$price)",
-                    ("$i", invoiceId), ("$desc", $"{lineDescPrefix}: {grp.Key.ProductName}"), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.UnitPrice));
+                    ("$i", invoiceId), ("$desc", lineDesc), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.UnitPrice));
             }
 
             // Tự động tạo chứng từ công nợ chi phí công kỹ thuật lắp đặt (SERVICE) nếu đơn có công lắp > 0

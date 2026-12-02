@@ -740,6 +740,13 @@ public static class FlowTester
                     reuseOrdLoaded.ActivatedAt, null, "Ghi chú đơn lắp đặt đã cập nhật");
                 Assert(v7Orders.List().First(o => o.Id == reuseOrdId).ExportNotesDisplay == "Ghi chú đơn lắp đặt đã cập nhật",
                     "Cho phép cập nhật Ghi chú trên Đơn lắp đặt đã hoàn thành.");
+                var reuseInvCheck = db.Invoices().First(i => i.RefCode == reuseOrdLoaded.Code && i.Type == "SALE");
+                Assert(reuseInvCheck.CombinedImeiAndPlate == "860000000000092 · BS: 51H-222.92"
+                       && reuseInvCheck.Notes.Contains("Ghi chú đơn lắp đặt đã cập nhật")
+                       && reuseInvCheck.Lines is { Count: > 0 }
+                       && reuseInvCheck.Lines[0].Description.Contains("860000000000092")
+                       && reuseInvCheck.Lines[0].Description.Contains("51H-222.92"),
+                    $"Chứng từ Công nợ SALE của Đơn lắp đặt phải có đầy đủ Số EMEI & Biển số và Ghi chú đơn: Combined='{reuseInvCheck.CombinedImeiAndPlate}', Notes='{reuseInvCheck.Notes}'");
                 AssertThrows(() => v7Orders.CreateMulti(ownerId, customerId, [new V7OrderLineDraft(imeiProdId, 1, Imei: "860000000000092")],
                     "Kho Q7", "Trùng IMEI đã kích hoạt", false), "Cảnh báo trùng khi IMEI đang kích hoạt thực tế");
 

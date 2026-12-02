@@ -59,7 +59,7 @@ public static class CsvExports
         }
         var rows = new List<IEnumerable<string>> { new[] {
             "Kỳ Tháng/Năm", "Số chứng từ", "Loại công nợ", "Tính chất", "Đối tác / Thụ hưởng", "Tham chiếu",
-            "Chi tiết mặt hàng / Nội dung", "Phát sinh (VND)", "Đã thanh toán (VND)", "Còn nợ (VND)",
+            "Chi tiết mặt hàng / Nội dung", "Số EMEI & Biển số", "Phát sinh (VND)", "Đã thanh toán (VND)", "Còn nợ (VND)",
             "Trạng thái", "Ngày lập", "Đến hạn", "Ghi chú"
         } };
         foreach (var x in list)
@@ -69,7 +69,7 @@ public static class CsvExports
                 : x.Notes;
             var nature = x.IsReceivable ? "Khoản phải thu" : "Khoản phải trả";
             rows.Add(new[] {
-                x.PeriodLabel, x.Code, VnLabels.InvoiceType(x.Type), nature, x.Customer, x.RefCode, lineSummary,
+                x.PeriodLabel, x.Code, VnLabels.InvoiceType(x.Type), nature, x.Customer, x.RefCode, lineSummary, x.CombinedImeiAndPlate,
                 x.Total.ToString(), x.Paid.ToString(), x.Balance.ToString(),
                 VnLabels.InvoiceStatus(x.Status), VnDateTimeHelper.FormatDisplay(x.CreatedAt), VnDateTimeHelper.FormatDisplay(x.DueAt, false), x.Notes
             });

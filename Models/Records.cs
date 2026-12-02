@@ -71,11 +71,17 @@ public record OrderSnapshotLineVm(
             itemName = desc[..dashIdx].Trim();
             detailNote = desc[(dashIdx + 3)..].Trim();
         }
-        else if (desc.StartsWith("Gia hạn ", StringComparison.OrdinalIgnoreCase) && desc.Contains("(IMEI:", StringComparison.OrdinalIgnoreCase))
+        else if (desc.StartsWith("Gia hạn", StringComparison.OrdinalIgnoreCase) && desc.Contains("(IMEI:", StringComparison.OrdinalIgnoreCase))
         {
             var parenIdx = desc.IndexOf("(IMEI:", StringComparison.OrdinalIgnoreCase);
             itemName = desc[..parenIdx].Trim().TrimEnd('·', ' ');
             detailNote = desc[parenIdx..].Trim();
+        }
+        else if (desc.Contains(" · IMEI:", StringComparison.OrdinalIgnoreCase))
+        {
+            var imeiIdx = desc.IndexOf(" · IMEI:", StringComparison.OrdinalIgnoreCase);
+            itemName = desc[..imeiIdx].Trim();
+            detailNote = desc[(imeiIdx + 3)..].Trim();
         }
         else
         {
@@ -218,7 +224,7 @@ public record PartnerDebtSummaryVm(
 }
 public record InvoiceVm(long Id, string Code, string Type, string Customer, long Total, long Paid,
     string Status, string CreatedAt, string DueAt, string Notes = "", string RefCode = "", List<InvoiceLineVm>? Lines = null,
-    bool IsLocked = false, string LockedAt = "", long? RenewalId = null)
+    bool IsLocked = false, string LockedAt = "", long? RenewalId = null, string CombinedImeiAndPlate = "")
 {
     public long Balance => Total - Paid;
     public bool IsReceivable => Type is "SALE" or "RENEWAL";
