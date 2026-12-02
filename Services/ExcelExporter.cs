@@ -337,6 +337,7 @@ public static class ExcelExporter
             var rowEl = new XElement(MainNs + "row",
                 new XAttribute("r", excelRowNum.ToString(CultureInfo.InvariantCulture)));
 
+            var maxLinesInRow = 1;
             var limit = Math.Min(colCount, rowValues.Length);
             for (var c = 0; c < limit; c++)
             {
@@ -353,8 +354,19 @@ public static class ExcelExporter
                 else
                 {
                     var text = SanitizeXmlString(val?.ToString() ?? "");
+                    if (text.Contains('\n'))
+                    {
+                        var lineCnt = text.Count(ch => ch == '\n') + 1;
+                        if (lineCnt > maxLinesInRow) maxLinesInRow = lineCnt;
+                    }
                     rowEl.Add(CreateInlineStringCell(cellRef, text, styleIndex: 2));
                 }
+            }
+            if (maxLinesInRow > 1)
+            {
+                var rowHeight = Math.Min(260, maxLinesInRow * 16 + 6);
+                rowEl.SetAttributeValue("ht", rowHeight.ToString(CultureInfo.InvariantCulture));
+                rowEl.SetAttributeValue("customHeight", "1");
             }
             sheetData.Add(rowEl);
         }

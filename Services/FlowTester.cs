@@ -732,6 +732,14 @@ public static class FlowTester
                     deductStock: true, sellerRecordId: createdSeller.Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: true);
                 Assert(reuseOrdId > 0 && db.Devices().Any(d => d.Imei == "860000000000092" && d.Plate == "51H-222.92"),
                     "IMEI sau khi hoàn kho từ đơn xóa mềm phải xuất lại và kích hoạt ở đơn khác trơn tru.");
+                var reuseOrdLoaded = v7Orders.List().First(o => o.Id == reuseOrdId);
+                Assert(reuseOrdLoaded.CombinedImeiAndPlateDisplay == "860000000000092 · BS: 51H-222.92" && reuseOrdLoaded.ExportNotesDisplay.Contains("Đơn xuất lại IMEI sau xóa mềm"),
+                    $"Đơn lắp đặt phải ghép chuẩn cột Số EMEI & Biển số và Ghi chú: '{reuseOrdLoaded.CombinedImeiAndPlateDisplay}' | '{reuseOrdLoaded.ExportNotesDisplay}'");
+                v7Orders.SupplementCompletedOrderImeis(ownerId, reuseOrdId,
+                    reuseOrdLoaded.Lines.Select(l => new V7OrderLineReport(l.Id, l.Imei ?? "", l.PlateNo, l.VinNo)).ToList(),
+                    reuseOrdLoaded.ActivatedAt, null, "Ghi chú đơn lắp đặt đã cập nhật");
+                Assert(v7Orders.List().First(o => o.Id == reuseOrdId).ExportNotesDisplay == "Ghi chú đơn lắp đặt đã cập nhật",
+                    "Cho phép cập nhật Ghi chú trên Đơn lắp đặt đã hoàn thành.");
                 AssertThrows(() => v7Orders.CreateMulti(ownerId, customerId, [new V7OrderLineDraft(imeiProdId, 1, Imei: "860000000000092")],
                     "Kho Q7", "Trùng IMEI đã kích hoạt", false), "Cảnh báo trùng khi IMEI đang kích hoạt thực tế");
 

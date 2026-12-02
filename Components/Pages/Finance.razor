@@ -3076,26 +3076,39 @@ else
     var headers = new[]
     {
       "STT", "Mã đơn / Chứng từ", "Trạng thái", "Mã KH", "Khách hàng", "Khách lắp / Chủ xe",
-      "Nhân viên bán hàng", "Sản phẩm & Đơn giá", "Số lượng SP", "Doanh thu (VND)",
+      "Nhân viên bán hàng", "Sản phẩm & Đơn giá", "Số EMEI & Biển số", "Số lượng SP", "Doanh thu (VND)",
       "Giá vốn (VND)", "Công lắp (VND)", "Lợi nhuận gộp (VND)", "Thời gian hoàn thành / Kích hoạt", "Ghi chú"
     };
-    var rows = list.Select((o, idx) => new object?[]
+    var rows = list.Select((o, idx) =>
     {
-      idx + 1,
-      o.OrderCode,
-      VnLabels.OrderStatus(o.OrderStatus),
-      o.CustomerCode,
-      o.CustomerName,
-      o.ContactName,
-      o.SellerDisplay,
-      o.ProductSummary,
-      o.TotalQty,
-      o.RevenueSnapshotVnd,
-      o.CostSnapshotVnd,
-      o.InstallerFeeSnapshotVnd,
-      o.GrossProfitSnapshotVnd,
-      o.DisplayTimestamp,
-      o.Notes
+      var lineNotes = (o.Lines ?? [])
+        .Where(ln => !string.IsNullOrWhiteSpace(ln.DetailNote))
+        .Select(ln => ln.DetailNote.Replace("IMEI: ", "", StringComparison.OrdinalIgnoreCase).Trim())
+        .ToList();
+      var combinedImeiPlate = lineNotes.Count == 1
+        ? lineNotes[0]
+        : lineNotes.Count > 1
+          ? string.Join("\n", lineNotes.Select((x, i) => $"{i + 1}. {x}"))
+          : "";
+      return new object?[]
+      {
+        idx + 1,
+        o.OrderCode,
+        VnLabels.OrderStatus(o.OrderStatus),
+        o.CustomerCode,
+        o.CustomerName,
+        o.ContactName,
+        o.SellerDisplay,
+        o.ProductSummary,
+        combinedImeiPlate,
+        o.TotalQty,
+        o.RevenueSnapshotVnd,
+        o.CostSnapshotVnd,
+        o.InstallerFeeSnapshotVnd,
+        o.GrossProfitSnapshotVnd,
+        o.DisplayTimestamp,
+        o.Notes
+      };
     });
     await ExcelExporter.DownloadAsync(JS, "so-chi-tiet-don-hang-doanh-thu", "Chi tiết doanh thu", headers, rows);
   }

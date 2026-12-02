@@ -778,7 +778,9 @@
         </div>
         <div class="button-group">
             <button type="button" class="btn" data-confirm="none" @onclick='() => OpenCreateModalWithKind("INSTALL")'>+ Tạo đơn hàng</button>
-            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportOrdersExcel">📥 Xuất Excel (@FilteredOrders.Count)</button>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportOrdersExcel">
+                📥 Xuất Excel @(soKindFilter == "INSTALL" ? "Đơn lắp đặt" : soKindFilter == "COMMERCIAL" ? "Đơn thương mại" : soKindFilter == "RENEWAL" ? "Đơn gia hạn" : "Đơn hàng") (@FilteredOrders.Count)
+            </button>
         </div>
     </div>
 
@@ -1187,7 +1189,10 @@
                             : "Cập nhật thông tin, điều phối kho / ĐV lắp đặt, chỉnh đơn giá bán thực tế, nhập Số IMEI & xác nhận Hoàn thành đơn.")
                     </p>
                 </div>
-                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseOrderModal">✕ Đóng</button>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ExportSingleOrderExcel(SelectedOrder)">📥 Xuất Excel đơn này</button>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseOrderModal">✕ Đóng</button>
+                </div>
             </div>
 
             <div class="so-modal-body">
@@ -1484,7 +1489,7 @@
                                 <input @bind="editAddress" disabled="@IsOrderFieldsLocked" />
                             </label>
                             <label>Ghi chú đơn hàng
-                                <input @bind="editNotes" disabled="@IsOrderFieldsLocked" />
+                                <input @bind="editNotes" disabled="@(SelectedOrder.Status == "CANCELLED" || (SelectedOrder.IsAccountingLocked && !isMainDev))" placeholder="Ghi chú lắp đặt / giao hàng / đối soát (xuất kèm ra file Excel)..." />
                             </label>
                         </div>
                     </div>
@@ -1664,8 +1669,8 @@
                         }
                         else
                         {
-                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật IMEI đơn đã hoàn thành" data-confirm-msg="@($"Lưu cập nhật / bổ sung IMEI và biển số cho đơn {SelectedOrder.Code}?")" @onclick="SaveCompletedOrderImeis">
-                                💾 @(SelectedOrder.HasMissingImei ? $"Lưu & Kích hoạt IMEI bổ sung ({SelectedOrder.MissingImeiCount} thiết bị)" : "Lưu cập nhật IMEI / Biển số / Ngày kích hoạt")
+                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật thông tin đơn đã hoàn thành" data-confirm-msg="@($"Lưu cập nhật / bổ sung IMEI, biển số, hạn và ghi chú cho đơn {SelectedOrder.Code}?")" @onclick="SaveCompletedOrderImeis">
+                                💾 @(SelectedOrder.HasMissingImei ? $"Lưu & Kích hoạt IMEI bổ sung ({SelectedOrder.MissingImeiCount} thiết bị)" : "Lưu cập nhật IMEI / Biển số / Hạn / Ghi chú")
                             </button>
                         }
                         @if(isMainDev)
@@ -2529,12 +2534,20 @@
     private async Task ExportOrdersExcel()
     {
         var list = FilteredOrders;
+        var (filePrefix, sheetTitle) = soKindFilter switch
+        {
+            "INSTALL" => ("danh-sach-don-lap-dat", "Đơn lắp đặt"),
+            "COMMERCIAL" => ("danh-sach-don-thuong-mai", "Đơn thương mại"),
+            "RENEWAL" => ("danh-sach-don-gia-han", "Đơn gia hạn"),
+            _ => ("danh-sach-don-hang", "Đơn hàng")
+        };
         var headers = new[]
         {
             "STT", "Mã đơn", "Phân loại đơn", "Trạng thái", "Mã KH", "Đơn vị / Khách hàng", "Nhóm KH",
             "Khách lắp / Chủ xe", "SĐT", "Nhân viên bán hàng", "Chi tiết sản phẩm",
+            "Số EMEI & Biển số", "Số EMEI", "Biển số xe",
             "Số lượng", "Thời hạn", "Chế độ giá", "Tổng tiền (VND)", "Giá vốn (VND)", "Công lắp (VND)",
-            "Thời gian", "Địa chỉ", "Số IMEI", "Biển số xe",
+            "Thời gian lắp / Giao", "Địa chỉ lắp đặt",
             "Kho xuất", "Chế độ tồn kho", "Đơn vị / Hãng lắp đặt", "Ngày kích hoạt / GH", "Ghi chú"
         };
         var rows = list.Select((o, idx) =>
@@ -2546,13 +2559,62 @@
             {
                 idx + 1, o.Code, o.OrderKindDisplay, o.StatusDisplay, o.CustomerCode, o.CustomerB2BDisplay, o.CustomerGroup,
                 o.ContactName, o.CustomerPhone, o.SaleSource, o.Product,
+                o.CombinedImeiAndPlateDisplay, imeis, plates,
                 totalQty, o.DurationDisplay, o.InstallPriceModeDisplay, o.Price, o.CostSnapshot, o.InstallerFee,
-                o.InstallAt, o.InstallAddress, imeis, plates,
-                o.Warehouse ?? "—", o.StockEffectDisplay, o.Installer ?? "", o.ActivatedAt, o.Notes
+                o.InstallAt, o.InstallAddress,
+                o.Warehouse ?? "—", o.StockEffectDisplay, o.Installer ?? "", o.ActivatedAt, o.ExportNotesDisplay
             };
         });
-        await ExcelExporter.DownloadAsync(JS, "danh-sach-don-hang", "Đơn hàng", headers, rows);
-        message = $"Đã xuất file Excel (.xlsx) gồm {list.Count} đơn hàng.";
+        await ExcelExporter.DownloadAsync(JS, filePrefix, sheetTitle, headers, rows);
+        message = $"Đã xuất file Excel (.xlsx) gồm {list.Count} {sheetTitle.ToLowerInvariant()} (kèm cột ghép Số EMEI & Biển số và Ghi chú).";
+    }
+
+    private async Task ExportSingleOrderExcel(V7Order o)
+    {
+        var headers = new[]
+        {
+            "STT", "Mã đơn", "Phân loại đơn", "Trạng thái", "Mã KH", "Đơn vị / Khách hàng",
+            "Khách lắp / Chủ xe", "SĐT", "Nhân viên bán hàng",
+            "Mã SP", "Tên sản phẩm", "Số EMEI & Biển số", "Số EMEI", "Biển số xe", "Số khung / TT phụ",
+            "Số lượng", "Đơn giá (VND)", "Thành tiền (VND)", "Công lắp (VND)",
+            "Thời gian lắp / Giao", "Địa chỉ lắp đặt", "Đơn vị lắp đặt", "Ngày kích hoạt / GH", "Hạn cũ → Hạn mới", "Ghi chú"
+        };
+        var baseOrderNote = !string.IsNullOrWhiteSpace(editNotes) && o.Id == selected ? editNotes.Trim() : (o.Notes ?? "").Trim();
+        IEnumerable<object?[]> rows;
+        if (o.Lines.Count > 0)
+        {
+            rows = o.Lines.Select((ln, idx) =>
+            {
+                var expRange = o.OrderKind == "RENEWAL"
+                    ? $"{(string.IsNullOrWhiteSpace(ln.PrevExpiry) ? "—" : ln.PrevExpiry)} → {(string.IsNullOrWhiteSpace(ln.NewExpiry) ? "—" : ln.NewExpiry)}"
+                    : "";
+                var lineNote = !string.IsNullOrWhiteSpace(baseOrderNote) && !string.IsNullOrWhiteSpace(ln.DeviceNotes) && !baseOrderNote.Contains(ln.DeviceNotes, StringComparison.OrdinalIgnoreCase)
+                    ? $"{baseOrderNote} · {ln.DeviceNotes}"
+                    : (!string.IsNullOrWhiteSpace(baseOrderNote) ? baseOrderNote : ln.DeviceNotes);
+                return new object?[]
+                {
+                    idx + 1, o.Code, o.OrderKindDisplay, o.StatusDisplay, o.CustomerCode, o.CustomerB2BDisplay,
+                    o.ContactName, o.CustomerPhone, o.SaleSource,
+                    ln.ProductSku, ln.ProductName, ln.ImeiAndPlateDisplay, ln.Imei ?? "", ln.PlateNo, ln.VinNo,
+                    ln.Quantity, ln.UnitPrice, ln.Quantity * ln.UnitPrice, ln.InstallerFee,
+                    o.InstallAt, o.InstallAddress, o.Installer ?? "", o.ActivatedAt, expRange, lineNote
+                };
+            });
+        }
+        else
+        {
+            rows =
+            [
+                [
+                    1, o.Code, o.OrderKindDisplay, o.StatusDisplay, o.CustomerCode, o.CustomerB2BDisplay,
+                    o.ContactName, o.CustomerPhone, o.SaleSource,
+                    "", o.Product, o.CombinedImeiAndPlateDisplay, o.Imei ?? "", o.PlateNo, "",
+                    1L, o.Price, o.Price, o.InstallerFee,
+                    o.InstallAt, o.InstallAddress, o.Installer ?? "", o.ActivatedAt, "", baseOrderNote
+                ]
+            ];
+        }
+        await ExcelExporter.DownloadAsync(JS, $"chi-tiet-{o.Code.ToLowerInvariant()}", o.Code, headers, rows);
     }
 
     private void OpenOrderModal(long id)
@@ -3024,16 +3086,17 @@
         if (selected <= 0) throw new InvalidOperationException("Vui lòng chọn đơn hàng.");
         var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy đơn hàng.");
         var payload = lineReports.Select(kv => new V7OrderLineReport(kv.Key, kv.Value.Imei, kv.Value.PlateNo, kv.Value.VinNo)).ToList();
-        if (payload.All(x => string.IsNullOrWhiteSpace(x.Imei)))
-            throw new InvalidOperationException("Vui lòng nhập ít nhất 1 mã IMEI để lưu và kích hoạt.");
+        var notesChanged = !string.Equals((o.Notes ?? "").Trim(), (editNotes ?? "").Trim(), StringComparison.Ordinal);
+        if (payload.All(x => string.IsNullOrWhiteSpace(x.Imei)) && !notesChanged)
+            throw new InvalidOperationException("Vui lòng nhập ít nhất 1 mã IMEI hoặc cập nhật Ghi chú đơn hàng để lưu.");
         var actDateStr = activationDateInput.ToString("yyyy-MM-dd");
         var customExpIso = completedOrderExpiresInput.ToString("yyyy-MM-dd");
-        var newlyActivated = Orders.SupplementCompletedOrderImeis(actor, selected, payload, actDateStr, customExpIso);
+        var newlyActivated = Orders.SupplementCompletedOrderImeis(actor, selected, payload, actDateStr, customExpIso, editNotes);
         showOrderModal = false;
         var expDateStr = completedOrderExpiresInput.ToString("dd/MM/yyyy");
         return newlyActivated > 0
             ? $"Đã bổ sung & kích hoạt {newlyActivated} IMEI cho đơn {o.Code} (Hết hạn: {expDateStr}, không trừ tồn kho lần 2) — Đã lưu Log."
-            : $"Đã cập nhật thông tin IMEI / Biển số / Ngày hết hạn ({expDateStr}) cho đơn {o.Code} — Đã lưu Log.";
+            : $"Đã cập nhật thông tin IMEI / Biển số / Ngày hết hạn ({expDateStr}) / Ghi chú cho đơn {o.Code} — Đã lưu Log.";
     });
 
     private Task Complete() => Act(actor =>

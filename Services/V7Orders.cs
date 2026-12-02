@@ -39,7 +39,25 @@ public record V7OrderLine(
     long? ActivationId = null,
     long? RenewalId = null,
     string PrevExpiry = "",
-    string NewExpiry = "");
+    string NewExpiry = "",
+    string DeviceNotes = "")
+{
+    public string ImeiAndPlateDisplay
+    {
+        get
+        {
+            var im = (Imei ?? "").Trim();
+            var pl = (PlateNo ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(im) && !string.IsNullOrWhiteSpace(pl))
+                return $"{im} · BS: {pl}";
+            if (!string.IsNullOrWhiteSpace(im))
+                return im;
+            if (!string.IsNullOrWhiteSpace(pl))
+                return IsSerialized ? $"Chưa nhập IMEI · BS: {pl}" : $"BS: {pl}";
+            return IsSerialized ? "Chưa nhập IMEI" : "";
+        }
+    }
+}
 
 public record V7Order(
     long Id,
@@ -93,6 +111,51 @@ public record V7Order(
     public bool IsImmutable => Status == "COMPLETED";
     public bool HasMissingImei => OrderKind != "RENEWAL" && Lines.Any(l => l.IsSerialized && string.IsNullOrWhiteSpace(l.Imei));
     public int MissingImeiCount => OrderKind == "RENEWAL" ? 0 : Lines.Count(l => l.IsSerialized && string.IsNullOrWhiteSpace(l.Imei));
+    public string CombinedImeiAndPlateDisplay
+    {
+        get
+        {
+            var vehicleLines = Lines
+                .Where(l => l.IsSerialized || !string.IsNullOrWhiteSpace(l.Imei) || !string.IsNullOrWhiteSpace(l.PlateNo))
+                .ToList();
+            if (vehicleLines.Count == 1)
+                return vehicleLines[0].ImeiAndPlateDisplay;
+            if (vehicleLines.Count > 1)
+                return string.Join("\n", vehicleLines.Select((l, idx) => $"{idx + 1}. {l.ImeiAndPlateDisplay}"));
+
+            var hdrImei = (Imei ?? "").Trim();
+            if (hdrImei is "KHÔNG-IMEI") hdrImei = "";
+            var hdrPlate = (PlateNo ?? "").Trim();
+            if (hdrImei == "CHỜ-NHẬP-IMEI")
+                return !string.IsNullOrWhiteSpace(hdrPlate) ? $"Chưa nhập IMEI · BS: {hdrPlate}" : "Chưa nhập IMEI";
+            if (!string.IsNullOrWhiteSpace(hdrImei) && !string.IsNullOrWhiteSpace(hdrPlate))
+                return $"{hdrImei} · BS: {hdrPlate}";
+            if (!string.IsNullOrWhiteSpace(hdrImei))
+                return hdrImei;
+            if (!string.IsNullOrWhiteSpace(hdrPlate))
+                return $"BS: {hdrPlate}";
+            return "";
+        }
+    }
+    public string ExportNotesDisplay
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(Notes))
+                parts.Add(Notes.Trim());
+            foreach (var ln in Lines)
+            {
+                if (!string.IsNullOrWhiteSpace(ln.DeviceNotes))
+                {
+                    var dn = ln.DeviceNotes.Trim();
+                    if (!parts.Any(p => p.Contains(dn, StringComparison.OrdinalIgnoreCase)))
+                        parts.Add(Lines.Count > 1 && !string.IsNullOrWhiteSpace(ln.Imei) ? $"[{ln.Imei}] {dn}" : dn);
+                }
+            }
+            return string.Join(" · ", parts);
+        }
+    }
     public string StatusDisplay => Status switch
     {
         "PENDING" => OrderKind == "COMMERCIAL" ? "Chờ xuất hàng" : "Chờ điều phối",
@@ -892,8 +955,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
         using var c = Open();
         var linesByOrder = new Dictionary<long, List<V7OrderLine>>();
         using (var lq = Cmd(c, @"SELECT l.id,l.order_id,l.product_id,p.sku,p.name,p.is_serialized,l.quantity,l.unit_price_vnd,l.unit_cost_snapshot_vnd,COALESCE(l.installer_fee_vnd,0),l.imei,COALESCE(l.plate_no,''),COALESCE(l.vin_no,''),
-            l.activation_id,l.renewal_id,COALESCE(l.prev_expiry,''),COALESCE(l.new_expiry,'')
+            l.activation_id,l.renewal_id,COALESCE(l.prev_expiry,''),COALESCE(l.new_expiry,''),COALESCE(a.notes,'')
             FROM v7_order_lines l JOIN products p ON p.id=l.product_id
+            LEFT JOIN activations a ON a.id=l.activation_id AND a.deleted_at IS NULL
             WHERE l.deleted_at IS NULL ORDER BY l.order_id DESC, l.id ASC"))
         using (var lr = lq.ExecuteReader())
         {
@@ -916,7 +980,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     lr.IsDBNull(13) ? null : lr.GetInt64(13),
                     lr.IsDBNull(14) ? null : lr.GetInt64(14),
                     lr.GetString(15),
-                    lr.GetString(16));
+                    lr.GetString(16),
+                    lr.GetString(17));
                 if (!linesByOrder.TryGetValue(line.OrderId, out var bucket))
                 {
                     bucket = [];
@@ -2488,18 +2553,19 @@ public sealed class V7Orders(IWebHostEnvironment env)
         DemoDb.NotifyDevicesChanged();
     }
 
-    public int SupplementCompletedOrderImeis(long actor, long id, IReadOnlyList<V7OrderLineReport> reports, string? activatedDate = null, string? customExpiresDate = null)
+    public int SupplementCompletedOrderImeis(long actor, long id, IReadOnlyList<V7OrderLineReport> reports, string? activatedDate = null, string? customExpiresDate = null, string? notes = null)
     {
         var newlyActivated = Tx(actor, c => {
-            Role(c, actor, "ADMIN", "MANAGER", "CSKH", "TECH", "INSTALLER", "WAREHOUSE", "ACCOUNTANT");
+            Role(c, actor, "ADMIN", "MANAGER", "CSKH", "TECH", "INSTALLER", "WAREHOUSE", "ACCOUNTANT", "SELLER");
             if (Status(c, id) != "COMPLETED")
-                throw new InvalidOperationException("Chức năng bổ sung IMEI sau chỉ áp dụng cho đơn hàng đã hoàn thành.");
+                throw new InvalidOperationException("Chức năng bổ sung IMEI / cập nhật ghi chú sau chỉ áp dụng cho đơn hàng đã hoàn thành.");
 
-            using var q = Cmd(c, @"SELECT customer_id, COALESCE(warehouse_id, 0), source, COALESCE(duration_months, 12), COALESCE(deduct_stock, 1), COALESCE(activated_at, ''), COALESCE(code, '')
+            using var q = Cmd(c, @"SELECT customer_id, COALESCE(warehouse_id, 0), source, COALESCE(duration_months, 12), COALESCE(deduct_stock, 1), COALESCE(activated_at, ''), COALESCE(code, ''), COALESCE(notes, ''),
+                CASE WHEN EXISTS(SELECT 1 FROM invoices iv WHERE iv.v7_order_id=v7_orders.id AND iv.deleted_at IS NULL AND COALESCE(iv.is_locked,0)=1) THEN 1 ELSE 0 END
                 FROM v7_orders WHERE id=$id", ("$id", id));
             long customer, warehouse, durationMonths;
-            bool deductStock;
-            string source, existingActivatedAt, orderCode;
+            bool deductStock, isAccLocked;
+            string source, existingActivatedAt, orderCode, oldOrderNotes;
             using (var r = q.ExecuteReader())
             {
                 if (!r.Read()) throw new InvalidOperationException("Không thấy đơn.");
@@ -2510,6 +2576,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 deductStock = r.GetInt64(4) == 1 && source != "PARTNER" ? true : (r.GetInt64(4) == 1);
                 existingActivatedAt = r.GetString(5);
                 orderCode = r.GetString(6);
+                oldOrderNotes = r.GetString(7);
+                isAccLocked = r.GetInt64(8) == 1;
             }
 
             string[] actFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy HH:mm:ss"];
@@ -2690,19 +2758,31 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 if (!string.IsNullOrWhiteSpace(cleanVin)) allVins.Add(cleanVin);
             }
 
-            Run(c, "UPDATE v7_orders SET imei=$imei, plate_no=$plate, vin_no=$vin, activated_at=$act WHERE id=$id",
-                ("$imei", allImeis.Count > 0 ? string.Join(", ", allImeis) : "CHỜ-NHẬP-IMEI"),
-                ("$plate", string.Join(", ", allPlates.Distinct())),
-                ("$vin", string.Join(", ", allVins.Distinct())),
-                ("$act", actDateStr),
-                ("$id", id));
+            var effNewNotes = notes is not null && (!isAccLocked || IsMainDeveloper(c, actor))
+                ? notes.Trim()
+                : oldOrderNotes;
+            var notesChanged = !string.Equals(oldOrderNotes, effNewNotes, StringComparison.Ordinal);
+
+            using (AuditRuntime.AllowCompletedOrderSync())
+            {
+                Run(c, "UPDATE v7_orders SET imei=$imei, plate_no=$plate, vin_no=$vin, activated_at=$act, notes=$notes WHERE id=$id",
+                    ("$imei", allImeis.Count > 0 ? string.Join(", ", allImeis) : "CHỜ-NHẬP-IMEI"),
+                    ("$plate", string.Join(", ", allPlates.Distinct())),
+                    ("$vin", string.Join(", ", allVins.Distinct())),
+                    ("$act", actDateStr),
+                    ("$notes", effNewNotes),
+                    ("$id", id));
+            }
             Event(c, id, actor, "SUPPLEMENTED_IMEI");
             if (!IsMainDeveloper(c, actor))
             {
                 var actorLbl = Str(c, "SELECT CASE WHEN COALESCE(TRIM(display_name),'')<>'' THEN TRIM(display_name) || ' (' || username || ')' ELSE username END FROM app_users WHERE id=$u", ("$u", actor));
+                var noteDiffSeg = notesChanged
+                    ? $" · Ghi chú: {(string.IsNullOrWhiteSpace(oldOrderNotes) ? "—" : oldOrderNotes)} → {(string.IsNullOrWhiteSpace(effNewNotes) ? "—" : effNewNotes)}"
+                    : "";
                 Run(c, "INSERT INTO audit_logs(actor_user_id,action,entity,entity_id,details) VALUES($actor,'UPDATE_COMPLETED_ORDER_IMEI','V7_ORDER',$id,$d)",
                     ("$actor", actor > 0 ? actor : null), ("$id", id),
-                    ("$d", $"[{actorLbl}] Cập nhật IMEI / Biển số / Thời hạn đơn {orderCode}: Kích hoạt {actDateStr} → Hết hạn {expDateStr} · IMEI: {(allImeis.Count > 0 ? string.Join(", ", allImeis) : "CHỜ-NHẬP-IMEI")}"));
+                    ("$d", $"[{actorLbl}] Cập nhật IMEI / Biển số / Thời hạn / Ghi chú đơn {orderCode}: Kích hoạt {actDateStr} → Hết hạn {expDateStr} · IMEI: {(allImeis.Count > 0 ? string.Join(", ", allImeis) : "CHỜ-NHẬP-IMEI")}{noteDiffSeg}"));
             }
             return activatedCount;
         });
