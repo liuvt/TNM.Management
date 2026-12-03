@@ -428,6 +428,7 @@ window.tnmOpenDateTimePicker = function (inputId) {
         const parent = tr.parentElement;
         if (!parent || parent.tagName !== 'TBODY') return false;
         if (tr.hidden || tr.style.display === 'none') return false;
+        if (tr.dataset.customDblclick === '1' || tr.closest('[data-custom-dblclick="1"]')) return false;
         if (tr.closest('#tnm-row-detail-overlay, #tnm-confirm-overlay, .erp-picker-popover')) return false;
         const cells = tr.cells;
         if (!cells || cells.length <= 1) return false;

@@ -12,6 +12,35 @@ public record CustomerVm(long Id, string Code, string Name, string Group, string
 }
 public record StockVm(long Id, string Imei, string Sku, string Product, string Status, string Holder, string UpdatedAt, long ProductId, long? WarehouseId = null, string Notes = "");
 public record ProductStockSummaryVm(long ProductId, string Sku, string ProductName, bool IsSerialized, string Kind, long InStockQty, long ConsignedOrTechQty, long InstalledQty);
+public record ProductImeiDetailVm(
+    long StockUnitId,
+    string Imei,
+    string Status,
+    string Holder,
+    string PlateNo,
+    string OrderCode,
+    string ReceiveCode,
+    string ActivatedAt,
+    string ExpiresAt,
+    string UpdatedAt,
+    bool IsPendingImeiSlot,
+    string Notes);
+public record ProductQtyLocationVm(
+    string WarehouseCode,
+    string WarehouseName,
+    string LocationCode,
+    string LocationName,
+    long Quantity);
+public record ProductQtyMovementVm(
+    long Id,
+    string OccurredAt,
+    string DocumentNo,
+    string WarehouseName,
+    string LocationName,
+    long DeltaQty,
+    string MovementType,
+    string OrderCode,
+    string Note);
 public record DeviceVm(long ActivationId, string Imei, string Sku, string Customer, string Plate,
     string ActivatedAt, string ExpiresAt, long CustomerId, long ProductId, string VinNo = "", string OrderCode = "", string ContactName = "", long? SellerId = null, string SellerName = "",
     string DeviceTypeLabel = "", string AgencyName = "", string OwnerName = "", string OwnerPhone = "", string Status = "ACTIVE", string LastRenewedAt = "", long RenewalCount = 0, long RenewalPriceVnd = 0,

@@ -962,6 +962,98 @@ public sealed class DemoDb
             ("$w", w));
     }
 
+    public List<ProductImeiDetailVm> ProductImeiDetails(long productId)
+    {
+        if (productId <= 0) return [];
+        using var c = Open();
+        return Query(c, @"
+            SELECT u.id,
+                   u.imei,
+                   u.status,
+                   CASE WHEN u.status='IN_STOCK' THEN COALESCE(w.name,'Kho mặc định')
+                        WHEN u.status IN ('CONSIGNED','INSTALLED','WARRANTY') THEN COALESCE(cw.name, c.name, '-')
+                        WHEN u.status='TECHNICIAN' THEN COALESCE(e.full_name, '-')
+                        ELSE 'NCC' END AS holder,
+                   COALESCE(NULLIF(a.plate_no,''),
+                            (SELECT COALESCE(l2.plate_no,'') FROM v7_order_lines l2 JOIN v7_orders o2 ON o2.id=l2.order_id
+                             WHERE l2.stock_unit_id=u.id AND l2.deleted_at IS NULL AND o2.deleted_at IS NULL AND o2.status<>'CANCELLED'
+                             ORDER BY l2.id DESC LIMIT 1), '') AS plate_no,
+                   COALESCE((SELECT o3.code FROM v7_orders o3 WHERE o3.id=a.v7_order_id AND o3.deleted_at IS NULL LIMIT 1),
+                            (SELECT o2.code FROM v7_order_lines l2 JOIN v7_orders o2 ON o2.id=l2.order_id
+                             WHERE l2.stock_unit_id=u.id AND l2.deleted_at IS NULL AND o2.deleted_at IS NULL AND o2.status<>'CANCELLED'
+                             ORDER BY l2.id DESC LIMIT 1), '') AS order_code,
+                   COALESCE((SELECT tx.code FROM inventory_transaction_lines tl JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                             WHERE tl.stock_unit_id=u.id AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL AND tx.movement_type='RECEIVE'
+                             ORDER BY tl.id DESC LIMIT 1), '') AS recv_code,
+                   COALESCE(a.activated_at, ''),
+                   COALESCE(a.expires_at, ''),
+                   COALESCE(u.updated_at, ''),
+                   CASE WHEN u.status='INSTALLED' AND a.id IS NULL
+                             AND EXISTS (SELECT 1 FROM v7_order_lines l3 JOIN v7_orders o3 ON o3.id=l3.order_id
+                                         WHERE l3.stock_unit_id=u.id AND (l3.imei IS NULL OR TRIM(l3.imei)='')
+                                           AND l3.deleted_at IS NULL AND o3.deleted_at IS NULL AND o3.status='COMPLETED')
+                        THEN 1 ELSE 0 END AS is_pending_slot,
+                   COALESCE(NULLIF(a.notes,''),
+                            (SELECT COALESCE(o4.notes,'') FROM v7_order_lines l4 JOIN v7_orders o4 ON o4.id=l4.order_id
+                             WHERE l4.stock_unit_id=u.id AND l4.deleted_at IS NULL AND o4.deleted_at IS NULL AND o4.status<>'CANCELLED'
+                             ORDER BY l4.id DESC LIMIT 1),
+                            (SELECT tx2.notes FROM inventory_transaction_lines tl2 JOIN inventory_transactions tx2 ON tx2.id=tl2.transaction_id
+                             WHERE tl2.stock_unit_id=u.id AND tl2.deleted_at IS NULL AND tx2.deleted_at IS NULL
+                             ORDER BY tl2.id DESC LIMIT 1), '') AS notes
+            FROM stock_units u
+            LEFT JOIN warehouses w ON w.id=u.warehouse_id
+            LEFT JOIN customers c ON c.id=u.customer_id
+            LEFT JOIN warehouses cw ON cw.name=c.name AND cw.deleted_at IS NULL
+            LEFT JOIN employees e ON e.id=u.employee_id
+            LEFT JOIN activations a ON a.stock_unit_id=u.id AND a.deleted_at IS NULL
+            WHERE u.product_id=$p AND u.deleted_at IS NULL
+            ORDER BY CASE u.status WHEN 'IN_STOCK' THEN 0 WHEN 'CONSIGNED' THEN 1 WHEN 'TECHNICIAN' THEN 2 ELSE 3 END,
+                     u.id DESC",
+            r => new ProductImeiDetailVm(
+                L(r, 0), S(r, 1), S(r, 2), S(r, 3), S(r, 4), S(r, 5),
+                S(r, 6), S(r, 7), S(r, 8), S(r, 9), L(r, 10) == 1, S(r, 11)),
+            ("$p", productId));
+    }
+
+    public (List<ProductQtyLocationVm> Locations, List<ProductQtyMovementVm> Movements) ProductQuantityDetails(long productId)
+    {
+        if (productId <= 0) return ([], []);
+        using var c = Open();
+        var locs = Query(c, @"
+            SELECT COALESCE(w.code,''), COALESCE(w.name,'Kho'), COALESCE(l.code,''), COALESCE(l.name,'Vị trí'),
+                   COALESCE(SUM(q.delta_qty), 0) AS qty
+            FROM quantity_movements q
+            JOIN warehouses w ON w.id=q.warehouse_id
+            JOIN warehouse_locations l ON l.id=q.location_id
+            WHERE q.product_id=$p AND q.deleted_at IS NULL AND w.deleted_at IS NULL
+            GROUP BY w.id, l.id
+            ORDER BY qty DESC, w.name, l.code",
+            r => new ProductQtyLocationVm(S(r, 0), S(r, 1), S(r, 2), S(r, 3), L(r, 4)),
+            ("$p", productId));
+
+        var moves = Query(c, @"
+            SELECT q.id,
+                   COALESCE(q.occurred_at,''),
+                   COALESCE(q.document_no,''),
+                   COALESCE(w.name,'Kho'),
+                   COALESCE(l.name,'Vị trí'),
+                   q.delta_qty,
+                   COALESCE(q.movement_type,''),
+                   CASE WHEN q.ref_type IN ('V7_ORDER','V7_ORDER_CANCEL') AND q.ref_id IS NOT NULL
+                        THEN COALESCE((SELECT o.code FROM v7_orders o WHERE o.id=q.ref_id LIMIT 1), '')
+                        ELSE '' END AS order_code,
+                   COALESCE(q.note,'')
+            FROM quantity_movements q
+            LEFT JOIN warehouses w ON w.id=q.warehouse_id
+            LEFT JOIN warehouse_locations l ON l.id=q.location_id
+            WHERE q.product_id=$p AND q.deleted_at IS NULL
+            ORDER BY q.id DESC",
+            r => new ProductQtyMovementVm(L(r, 0), S(r, 1), S(r, 2), S(r, 3), S(r, 4), L(r, 5), S(r, 6), S(r, 7), S(r, 8)),
+            ("$p", productId));
+
+        return (locs, moves);
+    }
+
     public List<(long Id, string Name)> Warehouses()
     {
         using var c = Open();

@@ -1035,6 +1035,14 @@ public static class FlowTester
                 Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == nasaStockStart,
                     "Xóa mềm đơn INTERNAL Không trừ tồn kho không được cộng thừa tồn kho.");
 
+                // F11. Kiểm chứng truy vấn chi tiết khi nhấp đúp bảng Tổng hợp tồn kho theo sản phẩm (cả SP IMEI & SP Số lượng)
+                var imeiDetailRows = db.ProductImeiDetails(imeiProdId);
+                Assert(imeiDetailRows.Count > 0 && imeiDetailRows.Any(x => x.Imei == "860000000000092" && !string.IsNullOrWhiteSpace(x.PlateNo) && !string.IsNullOrWhiteSpace(x.OrderCode)),
+                    "ProductImeiDetails phải trả về đầy đủ IMEI, biển số và mã đơn hàng liên kết khi nhấp đúp xem chi tiết.");
+                var (qtyLocs, qtyMoves) = db.ProductQuantityDetails(qtyProdId);
+                Assert(qtyLocs.Count > 0 && qtyMoves.Count > 0,
+                    "ProductQuantityDetails phải trả về đầy đủ tồn theo vị trí và lịch sử phiếu nhập/xuất khi nhấp đúp xem chi tiết.");
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

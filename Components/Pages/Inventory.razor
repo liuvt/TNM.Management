@@ -193,39 +193,103 @@ else if (activeTab == "IMEI" && canImeiView)
     <div class="panel-head">
       <div>
         <h2>Tổng hợp số lượng tồn kho theo sản phẩm</h2>
-        <p>Số lượng tồn kho tự động giảm khi đơn hàng chọn Trừ tồn kho hoàn thành, và giữ nguyên khi đơn hàng tích chọn Không trừ tồn kho.</p>
+        <p>
+          Đang hiển thị <strong>@FilteredSummaries.Count</strong> / @summaries.Count sản phẩm ·
+          Số lượng tồn kho tự động giảm khi đơn hàng chọn Trừ tồn kho hoàn thành, và giữ nguyên khi tích Không trừ tồn kho.
+          <span style="display:inline-block;margin-left:6px;color:#15803d;font-weight:650">💡 Nhấp đúp (2 lần) vào dòng bất kỳ để xem chi tiết danh sách.</span>
+        </p>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <span class="chip green-chip">Tổng tồn trong kho: @summaries.Sum(x => x.InStockQty).ToString("N0")</span>
-        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportSummariesExcel">📥 Xuất Excel (@summaries.Count)</button>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="chip green-chip">Tổng tồn lọc: @FilteredSummaries.Sum(x => x.InStockQty).ToString("N0")</span>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportSummariesExcel">📥 Xuất Excel (@FilteredSummaries.Count)</button>
       </div>
     </div>
-    @{ var pagedSummaries = summaryPager.Slice(summaries, out var totalSummaries); }
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1">
+        <input class="search-input"
+               style="min-width:260px;flex:1;max-width:380px"
+               @bind="summarySearch"
+               @bind:event="oninput"
+               @bind:after="() => summaryPager.Reset()"
+               placeholder="🔍 Tìm mã SP, tên sản phẩm, loại quản lý..." />
+        <select class="search-input" style="min-width:195px;width:auto" @bind="summaryStockFilter" @bind:after="() => summaryPager.Reset()">
+          <option value="ALL">— Tất cả sản phẩm (@summaries.Count) —</option>
+          <option value="HAS_STOCK">Đang còn tồn kho (@summaries.Count(x => x.InStockQty > 0))</option>
+          <option value="ZERO_STOCK">Hết tồn kho = 0 (@summaries.Count(x => x.InStockQty <= 0))</option>
+          <option value="SERIALIZED">Quản lý theo IMEI (@summaries.Count(x => x.IsSerialized))</option>
+          <option value="QUANTITY">Quản lý theo số lượng (@summaries.Count(x => !x.IsSerialized))</option>
+        </select>
+        <select class="search-input" style="min-width:225px;width:auto" value="@SummarySortPreset" @onchange="OnSummarySortPresetChanged">
+          <option value="SKU_ASC">Sắp xếp: Mã SP (A → Z)</option>
+          <option value="SKU_DESC">Sắp xếp: Mã SP (Z → A)</option>
+          <option value="NAME_ASC">Sắp xếp: Tên sản phẩm (A → Z)</option>
+          <option value="NAME_DESC">Sắp xếp: Tên sản phẩm (Z → A)</option>
+          <option value="STOCK_DESC">Sắp xếp: Tồn kho (Cao → Thấp)</option>
+          <option value="STOCK_ASC">Sắp xếp: Tồn kho (Thấp → Cao)</option>
+          <option value="CONSIGN_DESC">Sắp xếp: Ký gửi / KT giữ (Cao → Thấp)</option>
+          <option value="CONSIGN_ASC">Sắp xếp: Ký gửi / KT giữ (Thấp → Cao)</option>
+          <option value="INSTALLED_DESC">Sắp xếp: Đã lắp đặt (Cao → Thấp)</option>
+          <option value="INSTALLED_ASC">Sắp xếp: Đã lắp đặt (Thấp → Cao)</option>
+          <option value="TYPE_ASC">Sắp xếp: Loại quản lý (IMEI → SL)</option>
+          <option value="TYPE_DESC">Sắp xếp: Loại quản lý (SL → IMEI)</option>
+        </select>
+        @if (HasSummaryFilter)
+        {
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ClearSummaryFilters">✕ Xóa lọc</button>
+        }
+      </div>
+    </div>
+
+    @{ var pagedSummaries = summaryPager.Slice(FilteredSummaries, out var totalSummaries); }
     <div class="table-wrap">
-      <table>
+      <table data-custom-dblclick="1">
         <thead>
           <tr>
             <th>STT</th>
-            <th>MÃ SP</th>
-            <th>TÊN SẢN PHẨM</th>
-            <th>LOẠI QUẢN LÝ</th>
-            <th>TỒN TRONG KHO (KHẢ DỤNG)</th>
-            <th>KÝ GỬI / KỸ THUẬT GIỮ</th>
-            <th>ĐÃ LẮP ĐẶT / KÍCH HOẠT</th>
+            <th class="th-sortable @(summarySortCol == "SKU" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("SKU")' title="Bấm để sắp xếp theo Mã sản phẩm">
+              MÃ SP <span class="th-sort-ind">@SummarySortIcon("SKU")</span>
+            </th>
+            <th class="th-sortable @(summarySortCol == "NAME" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("NAME")' title="Bấm để sắp xếp theo Tên sản phẩm">
+              TÊN SẢN PHẨM <span class="th-sort-ind">@SummarySortIcon("NAME")</span>
+            </th>
+            <th class="th-sortable @(summarySortCol == "TYPE" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("TYPE")' title="Bấm để sắp xếp theo Loại quản lý">
+              LOẠI QUẢN LÝ <span class="th-sort-ind">@SummarySortIcon("TYPE")</span>
+            </th>
+            <th class="th-sortable @(summarySortCol == "STOCK" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("STOCK")' title="Bấm để sắp xếp theo Tồn trong kho khả dụng">
+              TỒN TRONG KHO (KHẢ DỤNG) <span class="th-sort-ind">@SummarySortIcon("STOCK")</span>
+            </th>
+            <th class="th-sortable @(summarySortCol == "CONSIGN" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("CONSIGN")' title="Bấm để sắp xếp theo Ký gửi / Kỹ thuật giữ">
+              KÝ GỬI / KỸ THUẬT GIỮ <span class="th-sort-ind">@SummarySortIcon("CONSIGN")</span>
+            </th>
+            <th class="th-sortable @(summarySortCol == "INSTALLED" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("INSTALLED")' title="Bấm để sắp xếp theo Đã lắp đặt / Kích hoạt">
+              ĐÃ LẮP ĐẶT / KÍCH HOẠT <span class="th-sort-ind">@SummarySortIcon("INSTALLED")</span>
+            </th>
           </tr>
         </thead>
         <tbody>
-          @foreach (var (stt, s) in pagedSummaries)
+          @if (pagedSummaries.Count == 0)
           {
             <tr>
-              <td><strong>@stt</strong></td>
-              <td><strong>@s.Sku</strong></td>
-              <td class="wrap-cell">@s.ProductName</td>
-              <td>@(s.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng")</td>
-              <td><span class="chip @(s.InStockQty > 0 ? "green-chip" : "orange-chip")" style="font-size:0.9rem;font-weight:700">@s.InStockQty.ToString("N0")</span></td>
-              <td>@s.ConsignedOrTechQty.ToString("N0")</td>
-              <td><strong>@s.InstalledQty.ToString("N0")</strong></td>
+              <td colspan="7" style="text-align:center;padding:18px;color:#64748b">Không tìm thấy sản phẩm phù hợp với từ khóa / bộ lọc hiện tại.</td>
             </tr>
+          }
+          else
+          {
+            @foreach (var (stt, s) in pagedSummaries)
+            {
+              <tr class="inv-summary-row @(selectedSummaryDetail?.ProductId == s.ProductId ? "is-selected" : "")"
+                  title="Nhấp đúp (2 lần) để xem chi tiết danh sách của @s.Sku — @s.ProductName"
+                  @ondblclick="() => OpenSummaryDetail(s)">
+                <td><strong>@stt</strong></td>
+                <td><strong>@s.Sku</strong></td>
+                <td class="wrap-cell">@s.ProductName</td>
+                <td>@(s.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng")</td>
+                <td><span class="chip @(s.InStockQty > 0 ? "green-chip" : "orange-chip")" style="font-size:0.9rem;font-weight:700">@s.InStockQty.ToString("N0")</span></td>
+                <td>@s.ConsignedOrTechQty.ToString("N0")</td>
+                <td><strong>@s.InstalledQty.ToString("N0")</strong></td>
+              </tr>
+            }
           }
         </tbody>
       </table>
@@ -511,6 +575,285 @@ else if (activeTab == "QUANTITY" && canQtyView)
   </section>
 }
 
+@if (showSummaryDetailModal && selectedSummaryDetail is not null)
+{
+  var curDetailIdx = FilteredSummaries.FindIndex(x => x.ProductId == selectedSummaryDetail.ProductId);
+  <div class="so-modal-overlay" @onclick="CloseSummaryDetail">
+    <div class="so-modal-dialog" style="max-width:1160px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div style="min-width:0;flex:1">
+          <div class="eyebrow" style="color:#15803d">
+            CHI TIẾT TỒN KHO SẢN PHẨM · @(selectedSummaryDetail.IsSerialized ? "QUẢN LÝ THEO IMEI / SỐ SÊ-RI" : "QUẢN LÝ THEO SỐ LƯỢNG")
+          </div>
+          <h2 style="margin:3px 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span>[@selectedSummaryDetail.Sku] @selectedSummaryDetail.ProductName</span>
+            <span class="chip @(selectedSummaryDetail.InStockQty > 0 ? "green-chip" : "orange-chip")">
+              Tồn khả dụng: @selectedSummaryDetail.InStockQty.ToString("N0")
+            </span>
+            @if (selectedSummaryDetail.IsSerialized)
+            {
+              <span class="chip purple-chip">Ký gửi / KT: @selectedSummaryDetail.ConsignedOrTechQty.ToString("N0")</span>
+            }
+            <span class="chip blue-chip">Đã lắp đặt / Xuất: @selectedSummaryDetail.InstalledQty.ToString("N0")</span>
+          </h2>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          @if (curDetailIdx >= 0 && FilteredSummaries.Count > 1)
+          {
+            <div class="tnm-rd-nav">
+              <button type="button" class="tnm-rd-nav-btn" data-confirm="none" disabled="@(curDetailIdx <= 0)" @onclick="() => StepSummaryDetail(-1)">‹ SP trước</button>
+              <span class="tnm-rd-pos">@(curDetailIdx + 1) / @FilteredSummaries.Count</span>
+              <button type="button" class="tnm-rd-nav-btn" data-confirm="none" disabled="@(curDetailIdx >= FilteredSummaries.Count - 1)" @onclick="() => StepSummaryDetail(1)">SP sau ›</button>
+            </div>
+          }
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportSummaryDetailExcel">
+            📥 Xuất Excel chi tiết (@(selectedSummaryDetail.IsSerialized ? FilteredDetailImeis.Count : FilteredDetailQtyMoves.Count))
+          </button>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseSummaryDetail">✕ Đóng</button>
+        </div>
+      </div>
+
+      <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+        @if (selectedSummaryDetail.IsSerialized)
+        {
+          var inStockCnt = detailImeis.Count(x => x.Status == "IN_STOCK");
+          var consignTechCnt = detailImeis.Count(x => x.Status is "CONSIGNED" or "TECHNICIAN");
+          var pendingSlotCnt = detailImeis.Count(x => x.IsPendingImeiSlot);
+          var installedRealCnt = detailImeis.Count(x => x.Status == "INSTALLED" && !x.IsPendingImeiSlot);
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+            <div class="erp-segmented-tabs">
+              <button type="button" class="erp-seg-tab @(detailImeiTab == "ALL" ? "active" : "")" data-confirm="none" @onclick='() => SetDetailImeiTab("ALL")'>
+                Tất cả <span class="erp-seg-badge">@detailImeis.Count</span>
+              </button>
+              <button type="button" class="erp-seg-tab @(detailImeiTab == "IN_STOCK" ? "active" : "")" data-confirm="none" @onclick='() => SetDetailImeiTab("IN_STOCK")'>
+                Trong kho khả dụng <span class="erp-seg-badge">@inStockCnt</span>
+              </button>
+              @if (pendingSlotCnt > 0)
+              {
+                <button type="button" class="erp-seg-tab @(detailImeiTab == "PENDING_SLOT" ? "active" : "")" data-confirm="none" @onclick='() => SetDetailImeiTab("PENDING_SLOT")'>
+                  Giữ suất chờ điền IMEI <span class="erp-seg-badge">@pendingSlotCnt</span>
+                </button>
+              }
+              @if (consignTechCnt > 0)
+              {
+                <button type="button" class="erp-seg-tab @(detailImeiTab == "CONSIGN_TECH" ? "active" : "")" data-confirm="none" @onclick='() => SetDetailImeiTab("CONSIGN_TECH")'>
+                  Ký gửi / Kỹ thuật <span class="erp-seg-badge">@consignTechCnt</span>
+                </button>
+              }
+              <button type="button" class="erp-seg-tab @(detailImeiTab == "INSTALLED" ? "active" : "")" data-confirm="none" @onclick='() => SetDetailImeiTab("INSTALLED")'>
+                Đã lắp đặt / Kích hoạt <span class="erp-seg-badge">@installedRealCnt</span>
+              </button>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input class="search-input"
+                     style="min-width:260px"
+                     @bind="detailSearch"
+                     @bind:event="oninput"
+                     @bind:after="() => detailPager.Reset()"
+                     placeholder="🔍 Tìm IMEI, biển số, KH/kho giữ, mã đơn, phiếu nhập..." />
+              @if (!string.IsNullOrWhiteSpace(detailSearch) || detailImeiTab != "ALL")
+              {
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ClearDetailFilter">✕ Xóa lọc</button>
+              }
+            </div>
+          </div>
+
+          var pagedDetailImeis = detailPager.Slice(FilteredDetailImeis, out var totalDetailImeis);
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="th-sortable @(detailSortCol == "IMEI" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("IMEI")'>
+                    SỐ IMEI / SÊ-RI <span class="th-sort-ind">@DetailSortIcon("IMEI")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "STATUS" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("STATUS")'>
+                    TRẠNG THÁI <span class="th-sort-ind">@DetailSortIcon("STATUS")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "PLATE" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("PLATE")'>
+                    BIỂN SỐ XE <span class="th-sort-ind">@DetailSortIcon("PLATE")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "HOLDER" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("HOLDER")'>
+                    KHO / ĐƠN VỊ GIỮ <span class="th-sort-ind">@DetailSortIcon("HOLDER")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "DOC" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("DOC")'>
+                    ĐƠN HÀNG / PHIẾU NHẬP <span class="th-sort-ind">@DetailSortIcon("DOC")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "EXP" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("EXP")'>
+                    KÍCH HOẠT / HẠN / CẬP NHẬT <span class="th-sort-ind">@DetailSortIcon("EXP")</span>
+                  </th>
+                  <th>GHI CHÚ</th>
+                </tr>
+              </thead>
+              <tbody>
+                @if (pagedDetailImeis.Count == 0)
+                {
+                  <tr>
+                    <td colspan="8" style="text-align:center;padding:20px;color:#64748b">Không có thiết bị IMEI nào phù hợp với bộ lọc hiện tại.</td>
+                  </tr>
+                }
+                else
+                {
+                  @foreach (var (stt, d) in pagedDetailImeis)
+                  {
+                    <tr>
+                      <td><strong>@stt</strong></td>
+                      <td>
+                        <strong>@d.Imei</strong>
+                        @if (d.IsPendingImeiSlot)
+                        {
+                          <span class="chip orange-chip" style="margin-left:5px;font-size:10.5px">Suất chờ nhập IMEI</span>
+                        }
+                      </td>
+                      <td><span class="chip @CssStatus(d.Status)">@StatusText(d.Status)</span></td>
+                      <td><strong>@(string.IsNullOrWhiteSpace(d.PlateNo) ? "—" : d.PlateNo)</strong></td>
+                      <td class="wrap-cell">@d.Holder</td>
+                      <td>
+                        @if (!string.IsNullOrWhiteSpace(d.OrderCode))
+                        {
+                          <strong style="color:#1d4ed8">@d.OrderCode</strong>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(d.ReceiveCode))
+                        {
+                          <div style="font-size:11.5px;color:#475569">Nhập: @d.ReceiveCode</div>
+                        }
+                        @if (string.IsNullOrWhiteSpace(d.OrderCode) && string.IsNullOrWhiteSpace(d.ReceiveCode))
+                        {
+                          <span style="color:#94a3b8">—</span>
+                        }
+                      </td>
+                      <td>
+                        @if (!string.IsNullOrWhiteSpace(d.ActivatedAt) || !string.IsNullOrWhiteSpace(d.ExpiresAt))
+                        {
+                          <div style="font-size:12px"><strong>@(string.IsNullOrWhiteSpace(d.ActivatedAt) ? "—" : d.ActivatedAt)</strong> → <strong style="color:#15803d">@(string.IsNullOrWhiteSpace(d.ExpiresAt) ? "—" : d.ExpiresAt)</strong></div>
+                        }
+                        else
+                        {
+                          <span style="font-size:12px;color:#475569">@VnDateTimeHelper.FormatDisplay(d.UpdatedAt)</span>
+                        }
+                      </td>
+                      <td class="wrap-cell">@(string.IsNullOrWhiteSpace(d.Notes) ? "—" : d.Notes)</td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+          <TablePager Pager="detailPager" TotalCount="totalDetailImeis" OnChange="StateHasChanged" />
+        }
+        else
+        {
+          <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
+            <div style="font-weight:750;font-size:13px;color:#1e293b;margin-bottom:8px">📍 Phân bổ tồn kho theo Kho &amp; Vị trí lưu trữ</div>
+            @if (detailQtyLocations.Count == 0)
+            {
+              <div style="font-size:12.5px;color:#64748b">Chưa phát sinh tồn kho theo vị trí cho sản phẩm này.</div>
+            }
+            else
+            {
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                @foreach (var loc in detailQtyLocations)
+                {
+                  <div style="padding:7px 12px;background:#fff;border:1px solid @(loc.Quantity > 0 ? "#86efac" : "#e2e8f0");border-radius:8px;font-size:12.5px">
+                    <strong>@loc.WarehouseName</strong> · @loc.LocationCode (@loc.LocationName):
+                    <strong style="margin-left:4px;color:@(loc.Quantity > 0 ? "#15803d" : "#64748b")">@loc.Quantity.ToString("N0")</strong>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+            <div style="font-size:13px;color:#475569">
+              Lịch sử giao dịch Nhập / Xuất / Điều chuyển: <strong>@FilteredDetailQtyMoves.Count</strong> / @detailQtyMoves.Count dòng
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input class="search-input"
+                     style="min-width:260px"
+                     @bind="detailSearch"
+                     @bind:event="oninput"
+                     @bind:after="() => detailPager.Reset()"
+                     placeholder="🔍 Tìm số phiếu, mã đơn, kho, vị trí, ghi chú..." />
+              @if (!string.IsNullOrWhiteSpace(detailSearch))
+              {
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ClearDetailFilter">✕ Xóa lọc</button>
+              }
+            </div>
+          </div>
+
+          var pagedDetailMoves = detailPager.Slice(FilteredDetailQtyMoves, out var totalDetailMoves);
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th class="th-sortable @(detailSortCol == "TIME" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("TIME")'>
+                    THỜI GIAN <span class="th-sort-ind">@DetailSortIcon("TIME")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "DOC" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("DOC")'>
+                    SỐ PHIẾU / ĐƠN HÀNG <span class="th-sort-ind">@DetailSortIcon("DOC")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "HOLDER" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("HOLDER")'>
+                    KHO / VỊ TRÍ <span class="th-sort-ind">@DetailSortIcon("HOLDER")</span>
+                  </th>
+                  <th class="th-sortable @(detailSortCol == "DELTA" ? "is-sorted" : "")" @onclick='() => ToggleDetailSort("DELTA")'>
+                    SỐ LƯỢNG ± <span class="th-sort-ind">@DetailSortIcon("DELTA")</span>
+                  </th>
+                  <th>NGHIỆP VỤ KHO</th>
+                  <th>GHI CHÚ</th>
+                </tr>
+              </thead>
+              <tbody>
+                @if (pagedDetailMoves.Count == 0)
+                {
+                  <tr>
+                    <td colspan="7" style="text-align:center;padding:20px;color:#64748b">Chưa có giao dịch kho số lượng nào phù hợp.</td>
+                  </tr>
+                }
+                else
+                {
+                  @foreach (var (stt, m) in pagedDetailMoves)
+                  {
+                    <tr>
+                      <td><strong>@stt</strong></td>
+                      <td>@VnDateTimeHelper.FormatDisplay(m.OccurredAt)</td>
+                      <td>
+                        <strong>@m.DocumentNo</strong>
+                        @if (!string.IsNullOrWhiteSpace(m.OrderCode))
+                        {
+                          <div style="font-size:11.5px;color:#1d4ed8;font-weight:700">Đơn: @m.OrderCode</div>
+                        }
+                      </td>
+                      <td>@m.WarehouseName / @m.LocationName</td>
+                      <td>
+                        <strong style="color:@(m.DeltaQty >= 0 ? "#15803d" : "#dc2626")">
+                          @(m.DeltaQty > 0 ? $"+{m.DeltaQty:N0}" : m.DeltaQty.ToString("N0"))
+                        </strong>
+                      </td>
+                      <td><span class="chip">@VnLabels.QuantityMovementType(m.MovementType)</span></td>
+                      <td class="wrap-cell">@(string.IsNullOrWhiteSpace(m.Note) ? "—" : m.Note)</td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+          <TablePager Pager="detailPager" TotalCount="totalDetailMoves" OnChange="StateHasChanged" />
+        }
+      </div>
+
+      <div class="so-modal-footer">
+        <div style="font-size:12px;color:#64748b">
+          Đang xem: <strong>@selectedSummaryDetail.Sku — @selectedSummaryDetail.ProductName</strong>
+        </div>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseSummaryDetail">Đóng</button>
+      </div>
+    </div>
+  </div>
+}
+
 @if (canViewLog)
 {
   <SystemLogModal IsOpen="showLogModal"
@@ -611,6 +954,284 @@ else if (activeTab == "QUANTITY" && canQtyView)
   private long quantity = 1, transferQty = 1;
   private string note = "", qtyMessage = "", transferMessage = "", newLocationCode = "", newLocationName = "", locationMessage = "", qtySearch = "", qtyWarehouseFilter = "", moveSearch = "";
 
+  // Summary search, sort & double-click detail modal state
+  private string summarySearch = "", summaryStockFilter = "ALL", summarySortCol = "SKU";
+  private bool summarySortAsc = true;
+  private bool showSummaryDetailModal;
+  private ProductStockSummaryVm? selectedSummaryDetail;
+  private List<ProductImeiDetailVm> detailImeis = [];
+  private List<ProductQtyLocationVm> detailQtyLocations = [];
+  private List<ProductQtyMovementVm> detailQtyMoves = [];
+  private string detailImeiTab = "ALL", detailSearch = "", detailSortCol = "DEFAULT";
+  private bool detailSortAsc = true;
+  private readonly PagerState detailPager = new();
+
+  private bool HasSummaryFilter =>
+    !string.IsNullOrWhiteSpace(summarySearch) || summaryStockFilter != "ALL" || summarySortCol != "SKU" || !summarySortAsc;
+
+  private string SummarySortPreset => $"{summarySortCol}_{(summarySortAsc ? "ASC" : "DESC")}";
+
+  private List<ProductStockSummaryVm> FilteredSummaries
+  {
+    get
+    {
+      IEnumerable<ProductStockSummaryVm> q = summaries;
+      if (summaryStockFilter == "HAS_STOCK") q = q.Where(x => x.InStockQty > 0);
+      else if (summaryStockFilter == "ZERO_STOCK") q = q.Where(x => x.InStockQty <= 0);
+      else if (summaryStockFilter == "SERIALIZED") q = q.Where(x => x.IsSerialized);
+      else if (summaryStockFilter == "QUANTITY") q = q.Where(x => !x.IsSerialized);
+
+      if (!string.IsNullOrWhiteSpace(summarySearch))
+      {
+        var kw = summarySearch.Trim();
+        q = q.Where(x =>
+          x.Sku.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+          x.ProductName.Contains(kw, StringComparison.OrdinalIgnoreCase) ||
+          (x.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng").Contains(kw, StringComparison.OrdinalIgnoreCase));
+      }
+
+      q = (summarySortCol, summarySortAsc) switch
+      {
+        ("SKU", false) => q.OrderByDescending(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("NAME", true) => q.OrderBy(x => x.ProductName, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("NAME", false) => q.OrderByDescending(x => x.ProductName, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("TYPE", true) => q.OrderByDescending(x => x.IsSerialized).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("TYPE", false) => q.OrderBy(x => x.IsSerialized).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("STOCK", true) => q.OrderBy(x => x.InStockQty).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("STOCK", false) => q.OrderByDescending(x => x.InStockQty).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("CONSIGN", true) => q.OrderBy(x => x.ConsignedOrTechQty).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("CONSIGN", false) => q.OrderByDescending(x => x.ConsignedOrTechQty).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("INSTALLED", true) => q.OrderBy(x => x.InstalledQty).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        ("INSTALLED", false) => q.OrderByDescending(x => x.InstalledQty).ThenBy(x => x.Sku, StringComparer.OrdinalIgnoreCase),
+        _ => q.OrderBy(x => x.Sku, StringComparer.OrdinalIgnoreCase)
+      };
+
+      return q.ToList();
+    }
+  }
+
+  private void ToggleSummarySort(string col)
+  {
+    if (summarySortCol == col)
+    {
+      summarySortAsc = !summarySortAsc;
+    }
+    else
+    {
+      summarySortCol = col;
+      // Các cột số lượng ưu tiên giảm dần (Cao -> Thấp) ở lần bấm đầu tiên cho tiện tra cứu
+      summarySortAsc = col is "SKU" or "NAME" or "TYPE";
+    }
+    summaryPager.Reset();
+  }
+
+  private void OnSummarySortPresetChanged(ChangeEventArgs e)
+  {
+    var val = e.Value?.ToString() ?? "SKU_ASC";
+    var parts = val.Split('_');
+    if (parts.Length == 2)
+    {
+      summarySortCol = parts[0];
+      summarySortAsc = parts[1] == "ASC";
+      summaryPager.Reset();
+    }
+  }
+
+  private string SummarySortIcon(string col) =>
+    summarySortCol != col ? "⇅" : (summarySortAsc ? "▲" : "▼");
+
+  private void ClearSummaryFilters()
+  {
+    summarySearch = "";
+    summaryStockFilter = "ALL";
+    summarySortCol = "SKU";
+    summarySortAsc = true;
+    summaryPager.Reset();
+  }
+
+  private void OpenSummaryDetail(ProductStockSummaryVm item)
+  {
+    selectedSummaryDetail = item;
+    detailSearch = "";
+    detailImeiTab = "ALL";
+    detailSortCol = "DEFAULT";
+    detailSortAsc = true;
+    detailPager.Reset();
+
+    if (item.IsSerialized)
+    {
+      detailImeis = Db.ProductImeiDetails(item.ProductId);
+      detailQtyLocations = [];
+      detailQtyMoves = [];
+    }
+    else
+    {
+      detailImeis = [];
+      var (locs, moves) = Db.ProductQuantityDetails(item.ProductId);
+      detailQtyLocations = locs;
+      detailQtyMoves = moves;
+    }
+    showSummaryDetailModal = true;
+  }
+
+  private void StepSummaryDetail(int delta)
+  {
+    if (selectedSummaryDetail is null) return;
+    var list = FilteredSummaries;
+    var idx = list.FindIndex(x => x.ProductId == selectedSummaryDetail.ProductId);
+    var nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < list.Count)
+    {
+      OpenSummaryDetail(list[nextIdx]);
+    }
+  }
+
+  private void CloseSummaryDetail()
+  {
+    showSummaryDetailModal = false;
+  }
+
+  private void SetDetailImeiTab(string tab)
+  {
+    detailImeiTab = tab;
+    detailPager.Reset();
+  }
+
+  private void ClearDetailFilter()
+  {
+    detailSearch = "";
+    detailImeiTab = "ALL";
+    detailPager.Reset();
+  }
+
+  private void ToggleDetailSort(string col)
+  {
+    if (detailSortCol == col)
+      detailSortAsc = !detailSortAsc;
+    else
+    {
+      detailSortCol = col;
+      detailSortAsc = col is not ("DELTA" or "TIME" or "EXP");
+    }
+    detailPager.Reset();
+  }
+
+  private string DetailSortIcon(string col) =>
+    detailSortCol != col ? "⇅" : (detailSortAsc ? "▲" : "▼");
+
+  private List<ProductImeiDetailVm> FilteredDetailImeis
+  {
+    get
+    {
+      IEnumerable<ProductImeiDetailVm> q = detailImeis;
+      if (detailImeiTab == "IN_STOCK") q = q.Where(x => x.Status == "IN_STOCK");
+      else if (detailImeiTab == "PENDING_SLOT") q = q.Where(x => x.IsPendingImeiSlot);
+      else if (detailImeiTab == "CONSIGN_TECH") q = q.Where(x => x.Status is "CONSIGNED" or "TECHNICIAN");
+      else if (detailImeiTab == "INSTALLED") q = q.Where(x => x.Status == "INSTALLED" && !x.IsPendingImeiSlot);
+
+      if (!string.IsNullOrWhiteSpace(detailSearch))
+      {
+        var kw = detailSearch.Trim();
+        q = q.Where(x => ($"{x.Imei} {StatusText(x.Status)} {x.PlateNo} {x.Holder} {x.OrderCode} {x.ReceiveCode} {x.ActivatedAt} {x.ExpiresAt} {x.Notes}")
+          .Contains(kw, StringComparison.OrdinalIgnoreCase));
+      }
+
+      q = (detailSortCol, detailSortAsc) switch
+      {
+        ("IMEI", true) => q.OrderBy(x => x.Imei, StringComparer.OrdinalIgnoreCase),
+        ("IMEI", false) => q.OrderByDescending(x => x.Imei, StringComparer.OrdinalIgnoreCase),
+        ("STATUS", true) => q.OrderBy(x => StatusText(x.Status), StringComparer.OrdinalIgnoreCase),
+        ("STATUS", false) => q.OrderByDescending(x => StatusText(x.Status), StringComparer.OrdinalIgnoreCase),
+        ("PLATE", true) => q.OrderBy(x => string.IsNullOrWhiteSpace(x.PlateNo) ? 1 : 0).ThenBy(x => x.PlateNo, StringComparer.OrdinalIgnoreCase),
+        ("PLATE", false) => q.OrderByDescending(x => x.PlateNo, StringComparer.OrdinalIgnoreCase),
+        ("HOLDER", true) => q.OrderBy(x => x.Holder, StringComparer.OrdinalIgnoreCase),
+        ("HOLDER", false) => q.OrderByDescending(x => x.Holder, StringComparer.OrdinalIgnoreCase),
+        ("DOC", true) => q.OrderBy(x => string.IsNullOrWhiteSpace(x.OrderCode) ? x.ReceiveCode : x.OrderCode, StringComparer.OrdinalIgnoreCase),
+        ("DOC", false) => q.OrderByDescending(x => string.IsNullOrWhiteSpace(x.OrderCode) ? x.ReceiveCode : x.OrderCode, StringComparer.OrdinalIgnoreCase),
+        ("EXP", true) => q.OrderBy(x => string.IsNullOrWhiteSpace(x.ExpiresAt) ? x.UpdatedAt : x.ExpiresAt, StringComparer.OrdinalIgnoreCase),
+        ("EXP", false) => q.OrderByDescending(x => string.IsNullOrWhiteSpace(x.ExpiresAt) ? x.UpdatedAt : x.ExpiresAt, StringComparer.OrdinalIgnoreCase),
+        _ => q
+      };
+
+      return q.ToList();
+    }
+  }
+
+  private List<ProductQtyMovementVm> FilteredDetailQtyMoves
+  {
+    get
+    {
+      IEnumerable<ProductQtyMovementVm> q = detailQtyMoves;
+      if (!string.IsNullOrWhiteSpace(detailSearch))
+      {
+        var kw = detailSearch.Trim();
+        q = q.Where(x => ($"{x.OccurredAt} {x.DocumentNo} {x.OrderCode} {x.WarehouseName} {x.LocationName} {VnLabels.QuantityMovementType(x.MovementType)} {x.Note}")
+          .Contains(kw, StringComparison.OrdinalIgnoreCase));
+      }
+
+      q = (detailSortCol, detailSortAsc) switch
+      {
+        ("TIME", true) => q.OrderBy(x => x.Id),
+        ("TIME", false) => q.OrderByDescending(x => x.Id),
+        ("DOC", true) => q.OrderBy(x => string.IsNullOrWhiteSpace(x.OrderCode) ? x.DocumentNo : x.OrderCode, StringComparer.OrdinalIgnoreCase),
+        ("DOC", false) => q.OrderByDescending(x => string.IsNullOrWhiteSpace(x.OrderCode) ? x.DocumentNo : x.OrderCode, StringComparer.OrdinalIgnoreCase),
+        ("HOLDER", true) => q.OrderBy(x => x.WarehouseName, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.LocationName, StringComparer.OrdinalIgnoreCase),
+        ("HOLDER", false) => q.OrderByDescending(x => x.WarehouseName, StringComparer.OrdinalIgnoreCase),
+        ("DELTA", true) => q.OrderBy(x => x.DeltaQty),
+        ("DELTA", false) => q.OrderByDescending(x => x.DeltaQty),
+        _ => q
+      };
+
+      return q.ToList();
+    }
+  }
+
+  private async Task ExportSummaryDetailExcel()
+  {
+    if (selectedSummaryDetail is null) return;
+    if (selectedSummaryDetail.IsSerialized)
+    {
+      var list = FilteredDetailImeis;
+      var headers = new[] { "STT", "Mã SP", "Tên sản phẩm", "Số IMEI / Sê-ri", "Trạng thái", "Biển số xe", "Kho / Đơn vị giữ", "Mã đơn hàng", "Phiếu nhập kho", "Ngày kích hoạt", "Ngày hết hạn", "Ghi chú" };
+      var rows = list.Select((d, idx) => new object?[]
+      {
+        idx + 1,
+        selectedSummaryDetail.Sku,
+        selectedSummaryDetail.ProductName,
+        d.Imei,
+        d.IsPendingImeiSlot ? $"{StatusText(d.Status)} (Suất chờ điền IMEI)" : StatusText(d.Status),
+        d.PlateNo,
+        d.Holder,
+        d.OrderCode,
+        d.ReceiveCode,
+        d.ActivatedAt,
+        d.ExpiresAt,
+        d.Notes
+      });
+      await ExcelExporter.DownloadAsync(JS, $"chi-tiet-ton-kho-{selectedSummaryDetail.Sku}", $"Chi tiết {selectedSummaryDetail.Sku}", headers, rows);
+    }
+    else
+    {
+      var list = FilteredDetailQtyMoves;
+      var headers = new[] { "STT", "Mã SP", "Tên sản phẩm", "Thời gian", "Số phiếu", "Mã đơn hàng", "Kho", "Vị trí", "Số lượng biến động (±)", "Nghiệp vụ kho", "Ghi chú" };
+      var rows = list.Select((m, idx) => new object?[]
+      {
+        idx + 1,
+        selectedSummaryDetail.Sku,
+        selectedSummaryDetail.ProductName,
+        VnDateTimeHelper.FormatDisplay(m.OccurredAt),
+        m.DocumentNo,
+        m.OrderCode,
+        m.WarehouseName,
+        m.LocationName,
+        m.DeltaQty,
+        VnLabels.QuantityMovementType(m.MovementType),
+        m.Note
+      });
+      await ExcelExporter.DownloadAsync(JS, $"chi-tiet-giao-dich-{selectedSummaryDetail.Sku}", $"Chi tiết {selectedSummaryDetail.Sku}", headers, rows);
+    }
+  }
+
   private IEnumerable<StockVm> FilteredStock => stock.Where(x =>
     (statusFilter == "ALL" || x.Status == statusFilter) &&
     (warehouseFilter == 0 || x.WarehouseId == warehouseFilter || (x.Status != "IN_STOCK" && warehouses.FirstOrDefault(w => w.Id == warehouseFilter).Name == x.Holder)) &&
@@ -626,8 +1247,9 @@ else if (activeTab == "QUANTITY" && canQtyView)
 
   private async Task ExportSummariesExcel()
   {
+    var list = FilteredSummaries;
     var headers = new[] { "STT", "Mã hàng", "Tên sản phẩm", "Loại quản lý", "Tồn trong kho (Khả dụng)", "Ký gửi / Kỹ thuật giữ", "Đã lắp đặt / Kích hoạt", "Ghi chú" };
-    var rows = summaries.Select((s, idx) => new object?[]
+    var rows = list.Select((s, idx) => new object?[]
     {
       idx + 1, s.Sku, s.ProductName, s.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng", s.InStockQty, s.ConsignedOrTechQty, s.InstalledQty,
       s.Kind != "GOODS" ? "Mặt hàng dịch vụ" : ""
