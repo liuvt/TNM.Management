@@ -927,9 +927,9 @@ public sealed class DemoDb
               WHEN COALESCE(m.product_kind,'GOODS') <> 'GOODS' THEN 0
               WHEN p.is_serialized = 1 THEN
                 (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='IN_STOCK' AND u.deleted_at IS NULL)
-                + COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id), 0)
+                + COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.deleted_at IS NULL), 0)
               ELSE
-                COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id), 0)
+                COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.deleted_at IS NULL), 0)
             END,
             COALESCE(m.product_kind,'GOODS')
             FROM products p JOIN product_groups g ON g.id=p.group_id
@@ -946,14 +946,14 @@ public sealed class DemoDb
             CASE
               WHEN p.is_serialized = 1 THEN
                 (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='IN_STOCK' AND u.deleted_at IS NULL AND ($w=0 OR u.warehouse_id=$w))
-                + COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                + COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
               ELSE
-                COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
             END AS in_stock_qty,
             (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status IN ('CONSIGNED','TECHNICIAN') AND u.deleted_at IS NULL) AS consigned_tech_qty,
             (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='INSTALLED' AND u.deleted_at IS NULL)
-              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND ($w=0 OR qm.warehouse_id=$w)), 0)
-                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND ($w=0 OR qm2.warehouse_id=$w)), 0)) AS installed_qty
+              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)) AS installed_qty
             FROM products p
             LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
             WHERE p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS'
@@ -2566,8 +2566,8 @@ public sealed class DemoDb
 
                 // 3. Xử lý tồn kho IMEI (stock_units): nếu là thiết bị kho (trừ tồn kho hoặc có phiếu nhập/NCC) thì hoàn trả IN_STOCK và tách bản ghi lưu vết riêng
                 var isPreDeclaredUnit = cleanImei.StartsWith("CHO-LAP-", StringComparison.OrdinalIgnoreCase);
-                var orderWasPartnerNoDeduct = act.OrderId > 0 && N(c, t, "SELECT CASE WHEN source='PARTNER' AND COALESCE(deduct_stock,1)=0 THEN 1 ELSE 0 END FROM v7_orders WHERE id=$o", ("$o", act.OrderId)) == 1;
-                var receiveWh = isPreDeclaredUnit ? 0 : N(c, t, @"SELECT COALESCE(
+                var orderWasNoDeduct = act.OrderId > 0 && N(c, t, "SELECT CASE WHEN COALESCE(deduct_stock,1)=0 THEN 1 ELSE 0 END FROM v7_orders WHERE id=$o", ("$o", act.OrderId)) == 1;
+                var receiveWh = isPreDeclaredUnit || orderWasNoDeduct ? 0 : N(c, t, @"SELECT COALESCE(
                     (SELECT COALESCE(tx.warehouse_id, (SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 0)
                      FROM inventory_transaction_lines l
                      JOIN inventory_transactions tx ON tx.id=l.transaction_id
@@ -2575,10 +2575,10 @@ public sealed class DemoDb
                      ORDER BY l.id DESC LIMIT 1),
                     (SELECT COALESCE(warehouse_id, (SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 0)
                      FROM v7_orders WHERE id=$o AND COALESCE(deduct_stock,1)=1),
-                    CASE WHEN (SELECT supplier_id FROM stock_units WHERE id=$s) IS NOT NULL AND $noDeduct=0
+                    CASE WHEN (SELECT supplier_id FROM stock_units WHERE id=$s) IS NOT NULL
                          THEN (SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1)
                          ELSE 0 END,
-                    0)", ("$s", act.StockUnitId), ("$o", act.OrderId), ("$noDeduct", orderWasPartnerNoDeduct ? 1 : 0));
+                    0)", ("$s", act.StockUnitId), ("$o", act.OrderId));
 
                 if (receiveWh > 0)
                 {

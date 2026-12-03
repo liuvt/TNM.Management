@@ -562,8 +562,8 @@
                             </label>
                             <label>@(createOrderKind == "COMMERCIAL" ? "Nguồn xuất thiết bị *" : "Phân loại Đơn vị lắp đặt *")
                                 <select value="@createSource" @onchange="OnCreateSourceChanged">
-                                    <option value="INTERNAL">@(createOrderKind == "COMMERCIAL" ? "Xuất từ Kho nội bộ TNM (Trừ tồn kho)" : "ĐV lắp đặt (Nội bộ / CTV / Đại lý — Trừ tồn kho)")</option>
-                                    <option value="PARTNER">@(createOrderKind == "COMMERCIAL" ? "Nhà cung cấp / Hãng giao & đi lắp (Cho phép Không trừ kho)" : "Hãng lắp đặt (Cho phép tick Không trừ tồn kho)")</option>
+                                    <option value="INTERNAL">@(createOrderKind == "COMMERCIAL" ? "Bán thương mại / Kho nội bộ TNM" : "ĐV lắp đặt (Nội bộ / CTV / Đại lý)")</option>
+                                    <option value="PARTNER">@(createOrderKind == "COMMERCIAL" ? "Nhà cung cấp / Hãng giao & đi lắp" : "Nhà cung cấp / Hãng lắp đặt")</option>
                                 </select>
                             </label>
                             @if(createSource == "INTERNAL" && createOrderKind == "INSTALL")
@@ -607,14 +607,16 @@
                                     </span>
                                 </label>
                             }
-                            <label class="checkbox-row" style="padding:0.5rem 0.75rem;background:@(createNoDeductStock ? "#fff7ed" : "#f0fdf4");border:1px solid @(createNoDeductStock ? "#fdba74" : "#86efac");border-radius:8px">
+                            <label class="checkbox-row" style="padding:0.5rem 0.75rem;background:@(createNoDeductStock ? "#fff7ed" : "#f0fdf4");border:1.5px solid @(createNoDeductStock ? "#f97316" : "#22c55e");border-radius:8px">
                                 <input type="checkbox" checked="@createNoDeductStock" @onchange="OnCreateNoDeductChanged" />
                                 <span>
-                                    <strong>Không trừ tồn kho</strong>
+                                    <strong style="color:@(createNoDeductStock ? "#c2410c" : "#15803d")">
+                                        @(createNoDeductStock ? "⚠️ Không trừ tồn kho (Đang bật)" : "📦 Không trừ tồn kho (Đang tắt → Sẽ trừ kho)")
+                                    </strong>
                                     <small style="display:block;color:#475569">
                                         @(createNoDeductStock
-                                            ? "Đang bật KHÔNG TRỪ TỒN KHO (Áp dụng khi Nhà cung cấp / Hãng trực tiếp xuất & lắp)."
-                                            : "Mặc định: TRỪ TỒN KHO khi hoàn thành đơn.")
+                                            ? "Đơn này SẼ KHÔNG TRỪ TỒN KHO TNM (áp dụng cho thiết bị Hãng/NCC, hàng ký gửi đã xuất trước, hoặc lắp lại thiết bị cũ — giữ nguyên ĐV lắp đặt đã chọn)."
+                                            : "Mặc định: SẼ TỰ ĐỘNG TRỪ TỒN KHO khi Hoàn thành đơn.")
                                     </small>
                                 </span>
                             </label>
@@ -736,11 +738,14 @@
                 }
                 else if(createOrderKind == "COMMERCIAL")
                 {
-                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                        <span class="chip @(createNoDeductStock ? "orange-chip" : "green-chip")" style="font-weight:700;padding:6px 10px">
+                            @(createNoDeductStock ? "⚠️ KHÔNG TRỪ TỒN KHO" : "📦 SẼ TRỪ TỒN KHO")
+                        </span>
                         <button class="btn"
                                 data-confirm="add"
                                 data-confirm-title="Xác nhận Tạo & Hoàn thành ngay Đơn thương mại"
-                                data-confirm-msg="Bạn có chắc chắn muốn tạo và hoàn thành ngay Đơn bán thương mại (áp Giá thương mại, không tính công lắp, ghi nhận doanh thu ngay) không?"
+                                data-confirm-msg="@($"Bạn có chắc chắn muốn tạo và hoàn thành ngay Đơn bán thương mại ({(createNoDeductStock ? "KHÔNG TRỪ TỒN KHO" : "CÓ TRỪ TỒN KHO")}) không?")"
                                 @onclick="() => CreateOrderSubmit(completeImmediately: true)">
                             ✓ Tạo &amp; Hoàn thành Đơn thương mại ngay
                         </button>
@@ -756,13 +761,18 @@
                 }
                 else
                 {
-                    <button class="btn"
-                            data-confirm="add"
-                            data-confirm-title="Xác nhận Tạo Đơn lắp đặt"
-                            data-confirm-msg="Bạn có chắc chắn muốn tạo Đơn lắp đặt mới với các thông tin và đơn giá đã kiểm tra không?"
-                            @onclick="() => CreateOrderSubmit(completeImmediately: false)">
-                        + Tạo Đơn lắp đặt (@CurrentDraftTotalVnd.ToString("N0") ₫)
-                    </button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                        <span class="chip @(createNoDeductStock ? "orange-chip" : "green-chip")" style="font-weight:700;padding:6px 10px">
+                            @(createNoDeductStock ? "⚠️ KHÔNG TRỪ TỒN KHO" : "📦 SẼ TRỪ TỒN KHO")
+                        </span>
+                        <button class="btn"
+                                data-confirm="add"
+                                data-confirm-title="Xác nhận Tạo Đơn lắp đặt"
+                                data-confirm-msg="@($"Xác nhận tạo Đơn lắp đặt mới ({(createNoDeductStock ? "KHÔNG TRỪ TỒN KHO" : "SẼ TRỪ TỒN KHO khi hoàn thành")})?")"
+                                @onclick="() => CreateOrderSubmit(completeImmediately: false)">
+                            + Tạo Đơn lắp đặt (@CurrentDraftTotalVnd.ToString("N0") ₫)
+                        </button>
+                    </div>
                 }
                 <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseCreateModal">Đóng</button>
             </div>
@@ -1365,6 +1375,30 @@
                                 Đơn hàng <strong>@SelectedOrder.Code</strong> đã hoàn thành, hiện còn <strong>@SelectedOrder.MissingImeiCount thiết bị chờ bổ sung mã IMEI</strong>. Vui lòng nhập Số IMEI / Biển số ở bảng dưới và lưu cập nhật (không trừ tồn kho lần 2).
                             </div>
                         }
+                        @if(!SelectedOrder.IsAccountingLocked && canToggleCompletedStock && SelectedOrder.OrderKind != "RENEWAL")
+                        {
+                            <div style="margin-bottom:0.85rem;padding:0.7rem 1rem;background:@(SelectedOrder.DeductStock ? "#f0fdf4" : "#fff7ed");border:1px solid @(SelectedOrder.DeductStock ? "#86efac" : "#fdba74");border-radius:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+                                <div style="font-size:0.9rem;color:#1e293b">
+                                    <strong>@(SelectedOrder.DeductStock ? "📦 Chế độ tồn kho hiện tại: ĐANG TRỪ TỒN KHO" : "⚠️ Chế độ tồn kho hiện tại: KHÔNG TRỪ TỒN KHO")</strong>
+                                    <span style="display:block;font-size:0.82rem;color:#475569">
+                                        @(SelectedOrder.DeductStock
+                                            ? "Nếu đơn này là thiết bị Hãng/NCC, hàng ký gửi đã trừ ở đơn gộp trước, hoặc lắp lại thiết bị cũ, bấm nút bên cạnh để hoàn trả số lượng về Kho."
+                                            : "Đơn này hiện không trừ kho TNM. Nếu thực tế xuất thiết bị từ Kho TNM, bấm nút bên cạnh để ghi nhận trừ tồn kho.")
+                                    </span>
+                                </div>
+                                <button type="button"
+                                        class="btn secondary btn-sm"
+                                        style="font-weight:700;border-color:@(SelectedOrder.DeductStock ? "#f97316" : "#16a34a");color:@(SelectedOrder.DeductStock ? "#c2410c" : "#15803d")"
+                                        data-confirm="edit"
+                                        data-confirm-title="Xác nhận Đổi chế độ Trừ tồn kho / Không trừ tồn kho"
+                                        data-confirm-msg="@(SelectedOrder.DeductStock
+                                            ? $"Chuyển đơn {SelectedOrder.Code} từ 'Trừ tồn kho' sang 'Không trừ tồn kho' và hoàn trả lại số lượng thiết bị về Kho khả dụng (có lưu Log)?"
+                                            : $"Chuyển đơn {SelectedOrder.Code} từ 'Không trừ tồn kho' sang 'Trừ tồn kho' và xuất số lượng tương ứng từ Kho khả dụng (có lưu Log)?")"
+                                        @onclick="ToggleCompletedOrderStockMode">
+                                    @(SelectedOrder.DeductStock ? "↩ Chuyển sang Không trừ tồn kho (Hoàn kho)" : "📦 Chuyển sang Trừ tồn kho (Xuất kho)")
+                                </button>
+                            </div>
+                        }
                     }
 
                     <div class="form-grid">
@@ -1428,12 +1462,12 @@
                             </span>
                         </label>
 
-                        <label class="checkbox-row" style="padding:0.5rem 0.75rem;background:@(noDeductStock ? "#fff7ed" : "#f0fdf4");border:1px solid @(noDeductStock ? "#fdba74" : "#86efac");border-radius:8px">
+                        <label class="checkbox-row" style="padding:0.5rem 0.75rem;background:@(noDeductStock ? "#fff7ed" : "#f0fdf4");border:1.5px solid @(noDeductStock ? "#f97316" : "#22c55e");border-radius:8px">
                             <input type="checkbox" checked="@noDeductStock" disabled="@IsOrderFieldsLocked" @onchange="OnEditNoDeductChanged" />
                             <span>
-                                <strong>Không trừ tồn kho</strong>
+                                <strong style="color:@(noDeductStock ? "#c2410c" : "#15803d")">Không trừ tồn kho</strong>
                                 <small style="display:block;color:#475569">
-                                    @(noDeductStock ? "Không trừ kho (Hãng / NCC xuất trực tiếp)." : "Trừ tồn kho khi Hoàn thành đơn.")
+                                    @(noDeductStock ? "Đang bật KHÔNG TRỪ TỒN KHO (giữ nguyên số lượng Kho TNM)." : "Đang bật TRỪ TỒN KHO khi Hoàn thành đơn.")
                                 </small>
                             </span>
                         </label>
@@ -1766,7 +1800,7 @@
     private sealed class LineReportInput { public string Imei { get; set; } = ""; public string PlateNo { get; set; } = ""; public string VinNo { get; set; } = ""; }
     private static readonly string[] orderLogTables = ["v7_orders", "v7_order_lines", "v7_order_events", "v7_stock_effects", "renewals"];
     private static readonly string[] orderAuditEntities = ["V7_ORDER", "ORDER", "SALE_ORDER", "RENEWAL"];
-    private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder;
+    private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder, canToggleCompletedStock;
     private string? logInitialTable;
     private long? logInitialRecordId;
     private void OpenModuleLog() { logInitialTable = null; logInitialRecordId = null; showLogModal = true; }
@@ -1963,6 +1997,20 @@
     private void OpenCreateModalWithKind(string kind)
     {
         message = "";
+        createNoDeductStock = false;
+        createSource = "INTERNAL";
+        createInstallerEmpId = 0;
+        createInstallerName = "";
+        contactName = "";
+        customerPhone = "";
+        address = "";
+        notes = "";
+        cod = false;
+        draftLines.Clear();
+        product = 0;
+        draftQty = 1;
+        pendingDraftCustomPrice = null;
+        pickedPreDeclaredActivationId = 0;
         SwitchCreateOrderKind(kind);
         installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
         commercialActivatedDate = DateTime.Today;
@@ -2011,12 +2059,14 @@
             isMainDev = Orders.IsMainDeveloperActor(actor);
             canTransferOnRenew = Db.CanTransferDeviceOnRenewUser(actor);
             canSoftDeleteOrder = Orders.IsAdminActor(actor) || canTransferOnRenew;
+            canToggleCompletedStock = Orders.CanToggleCompletedOrderStockActor(actor);
         }
         catch
         {
             isMainDev = false;
             canTransferOnRenew = false;
             canSoftDeleteOrder = false;
+            canToggleCompletedStock = false;
         }
         canViewLog = await Gate.CanViewSystemLogsAsync();
         customers = Db.Customers();
@@ -2352,7 +2402,10 @@
     private void OnCreateSourceChanged(ChangeEventArgs e)
     {
         createSource = e.Value?.ToString() == "PARTNER" ? "PARTNER" : "INTERNAL";
-        if (createSource == "INTERNAL") createNoDeductStock = false;
+        if (createSource == "PARTNER")
+        {
+            createInstallerEmpId = 0;
+        }
     }
 
     private void OnCreateInstallerEmpChanged()
@@ -2369,20 +2422,16 @@
 
     private void OnCreateNoDeductChanged(ChangeEventArgs e)
     {
-        var wantNoDeduct = e.Value is bool b && b;
-        if (wantNoDeduct && createSource != "PARTNER")
-        {
-            createSource = "PARTNER";
-            createInstallerEmpId = 0;
-            message = "Lưu ý: Chế độ 'Không trừ tồn kho' yêu cầu nguồn xuất là Nhà cung cấp / Hãng lắp đặt. Đã tự động chuyển phân loại sang NCC / Hãng.";
-        }
-        createNoDeductStock = wantNoDeduct;
+        createNoDeductStock = e.Value is bool b && b;
     }
 
     private void OnEditSourceChanged(ChangeEventArgs e)
     {
         source = e.Value?.ToString() == "PARTNER" ? "PARTNER" : "INTERNAL";
-        if (source == "INTERNAL") noDeductStock = false;
+        if (source == "PARTNER")
+        {
+            installerEmployeeId = 0;
+        }
     }
 
     private void OnEditManufacturerPick(ChangeEventArgs e)
@@ -2397,14 +2446,7 @@
 
     private void OnEditNoDeductChanged(ChangeEventArgs e)
     {
-        var wantNoDeduct = e.Value is bool b && b;
-        if (wantNoDeduct && source != "PARTNER")
-        {
-            source = "PARTNER";
-            installerEmployeeId = 0;
-            message = "Lưu ý: Chế độ 'Không trừ tồn kho' bắt buộc Đơn vị lắp đặt phải là Hãng / NCC.";
-        }
-        noDeductStock = wantNoDeduct;
+        noDeductStock = e.Value is bool b && b;
     }
 
     private void SetInstallAtNow() => installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
@@ -3079,6 +3121,16 @@
             editCustomerId > 0 ? editCustomerId : null);
         showOrderModal = false;
         return resMsg;
+    });
+
+    private Task ToggleCompletedOrderStockMode() => Act(actor =>
+    {
+        if (selected <= 0) throw new InvalidOperationException("Vui lòng chọn đơn hàng.");
+        var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy đơn hàng.");
+        var nextDeduct = !o.DeductStock;
+        var res = Orders.ToggleCompletedOrderStockDeduction(actor, o.Id, nextDeduct, warehouse > 0 ? warehouse : null);
+        noDeductStock = !nextDeduct;
+        return res;
     });
 
     private Task SaveCompletedOrderImeis() => Act(actor =>

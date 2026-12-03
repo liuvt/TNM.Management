@@ -193,7 +193,7 @@ else if (activeTab == "IMEI" && canImeiView)
     <div class="panel-head">
       <div>
         <h2>Tổng hợp số lượng tồn kho theo sản phẩm</h2>
-        <p>Số lượng tồn kho sẽ tự động giảm ngay khi đơn hàng lắp đặt hoàn thành (trừ trường hợp Hãng lắp đặt tích Không trừ tồn kho).</p>
+        <p>Số lượng tồn kho tự động giảm khi đơn hàng chọn Trừ tồn kho hoàn thành, và giữ nguyên khi đơn hàng tích chọn Không trừ tồn kho.</p>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <span class="chip green-chip">Tổng tồn trong kho: @summaries.Sum(x => x.InStockQty).ToString("N0")</span>

@@ -375,12 +375,12 @@ public static class FlowTester
 
             Step("6. Đơn hàng & Điều phối V7", "Luồng SO Đối tác (PARTNER): Không trừ kho nội bộ nhưng vẫn kích hoạt thuê bao & công nợ", () =>
             {
-                // Kiểm tra chặn Không trừ tồn kho khi không phải Hãng lắp đặt
+                // Kiểm tra bắt buộc nhập tên Hãng khi chọn nguồn Nhà cung cấp / Hãng lắp đặt
                 AssertThrows(() => v7Orders.CreateMulti(ownerId, customerId, [new V7OrderLineDraft(imeiProdId, 1)],
                     "55 đường 30/4", "Test", false, "0886287429", "15g00 thứ 3 ( 20/10/2026)", "Seller",
                     contactName: "Lâm Hằng ( xe Đỗ Văn Hội)", durationMonths: 12, warehouseId: wh1Id,
-                    partner: false, installer: "ĐV lắp đặt", deductStock: false),
-                    "Chặn Không trừ tồn kho khi Đơn vị lắp đặt không phải Hãng");
+                    partner: true, installer: "", deductStock: false),
+                    "Chặn nguồn Hãng lắp đặt khi bỏ trống tên Hãng");
 
                 var stockBefore = db.Stock().Count(s => s.Status == "IN_STOCK");
                 var summaryBefore = db.ProductStockSummaries().First(s => s.ProductId == imeiProdId).InStockQty;
@@ -965,6 +965,75 @@ public static class FlowTester
                 var trLogs = db.DeviceAuditLogs(staffTargetDev.ActivationId);
                 Assert(trLogs.Any(l => l.Action == "TRANSFER_DEVICE" && l.Details.Contains("cskh_nv_test") && l.Details.Contains("HTX Đồng Bộ Mới") && l.Details.Contains("Khách lẻ Nguyễn Văn Đổi Mới") && l.Details.Contains($"{1_950_000:N0}") && l.Details.Contains($"{1_850_000:N0}")),
                     $"TRANSFER_DEVICE log phải ghi rõ Trước → Sau tên nhân viên CSKH, KH cũ → mới và Giá cũ → mới (msg={transferMsg}).");
+
+                // F10. Kiểm tra độc lập Tick 'Không trừ tồn kho' với ĐV lắp đặt nội bộ + Chặn trừ chéo mã 0 tồn + Đổi chế độ Trừ kho <-> Không trừ kho trên đơn hoàn tất
+                var nasaStockStart = db.Products().First(p => p.Id == nasaProdAId).StockInHand;
+                Assert(nasaStockStart == 1, $"Tồn đầu SP000019 test phải bằng 1 (thực tế: {nasaStockStart}).");
+
+                // F10-A: Đơn ĐV lắp đặt nội bộ (partner=false, có nhân sự kỹ thuật) tích 'Không trừ tồn kho' (deductStock=false) -> KHÔNG trừ kho TNM
+                var intNoDeductOrdId = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000, Imei: "888899990001", PlateNo: "50F-999.01")],
+                    "Quận 12", "Đơn ĐV nội bộ lắp nhưng Không trừ kho", false, "0903334444", null, "Trần Sale Mới", "KH Nội bộ Không trừ kho",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                v7Orders.Complete(cskhUserId, intNoDeductOrdId);
+                var nasaStockAfterNoDeduct = db.Products().First(p => p.Id == nasaProdAId).StockInHand;
+                Assert(nasaStockAfterNoDeduct == nasaStockStart,
+                    $"Đơn ĐV lắp đặt nội bộ tích 'Không trừ tồn kho' tuyệt đối không được làm giảm tồn kho (trước={nasaStockStart}, sau={nasaStockAfterNoDeduct}).");
+
+                // F10-B: Chặn trừ chéo ngầm từ mã SP Tồn = 0 sang SP000019 khi chưa nhập IMEI và bật Trừ tồn kho
+                var dxZeroSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(null, prodGroupId, "Định vị Nasa - TNM (Test 0 Tồn)", "GOODS", "Bộ", true, 12, CustomSku: "DX00999"));
+                var dxZeroProdId = productMaster.Products().First(p => p.Sku == dxZeroSku).Id;
+                long badCrossOrd = 0;
+                AssertThrows(() =>
+                {
+                    badCrossOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                        [new V7OrderLineDraft(dxZeroProdId, 1, CustomUnitPrice: 700_000)],
+                        "Quận 12", "Đơn DX00999 tồn 0 không IMEI", false, "0903334444", null, "Trần Sale Mới", "KH Test Chéo Mã",
+                        durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                        deductStock: true, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                    v7Orders.Complete(cskhUserId, badCrossOrd);
+                }, "Chặn trừ chéo ngầm từ SP Tồn=0 sang SP000019 khi không nhập IMEI");
+                if (badCrossOrd > 0) v7Orders.SoftDeleteOrder(ownerId, badCrossOrd);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == nasaStockStart,
+                    "Sau khi chặn đơn Tồn=0, tồn kho SP000019 phải giữ nguyên.");
+
+                // F10-C: Đổi chế độ Trừ kho <-> Không trừ kho trên đơn hoàn tất CHỜ-NHẬP-IMEI đang giữ IMEI thật trong kho (1200009999) bởi CSKH & Kế toán
+                var holdRealOrdId = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000)],
+                    "Quận 12", "Đơn giữ IMEI thật chờ bổ sung", false, "0903334444", null, "Trần Sale Mới", "KH Toggle Chờ IMEI",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                v7Orders.Complete(cskhUserId, holdRealOrdId);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == nasaStockStart - 1,
+                    "Đơn Trừ tồn kho hoàn tất phải giảm -1 tồn kho SP000019.");
+
+                var toggleOffMsg1 = v7Orders.ToggleCompletedOrderStockDeduction(cskhUserId, holdRealOrdId, deductStock: false, warehouseId: wh1Id);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == nasaStockStart &&
+                       db.Stock().First(s => s.Imei == "1200009999").Status == "IN_STOCK",
+                    $"Chuyển đơn CHỜ-NHẬP-IMEI sang Không trừ tồn kho phải hoàn trả cả IMEI vật lý thật 1200009999 về IN_STOCK ({toggleOffMsg1}).");
+
+                var toggleOnMsg1 = v7Orders.ToggleCompletedOrderStockDeduction(keToanUserId, holdRealOrdId, deductStock: true, warehouseId: wh1Id);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == nasaStockStart - 1,
+                    $"Chuyển ngược đơn sang Trừ tồn kho bởi Kế toán phải xuất lại -1 từ Kho ({toggleOnMsg1}).");
+
+                // F10-D: Đổi chế độ Trừ kho -> Không trừ kho -> Trừ kho trên đơn hoàn tất ĐÃ KÍCH HOẠT IMEI (reuseOrdId: 860000000000092)
+                var imeiProdStockBefore = db.Products().First(p => p.Id == imeiProdId).StockInHand;
+                v7Orders.ToggleCompletedOrderStockDeduction(cskhUserId, reuseOrdId, deductStock: false, warehouseId: wh1Id);
+                var imeiProdStockMid = db.Products().First(p => p.Id == imeiProdId).StockInHand;
+                Assert(imeiProdStockMid == imeiProdStockBefore + 1 && db.Devices().Any(d => d.Imei == "860000000000092" && !d.IsPreDeclared),
+                    $"Chuyển đơn đã kích hoạt IMEI sang Không trừ tồn kho phải hoàn +1 suất về Kho trong khi xe 860000000000092 vẫn hoạt động bình thường (trước={imeiProdStockBefore}, sau={imeiProdStockMid}).");
+
+                v7Orders.ToggleCompletedOrderStockDeduction(keToanUserId, reuseOrdId, deductStock: true, warehouseId: wh1Id);
+                var imeiProdStockEnd = db.Products().First(p => p.Id == imeiProdId).StockInHand;
+                Assert(imeiProdStockEnd == imeiProdStockBefore && db.Devices().Any(d => d.Imei == "860000000000092" && !d.IsPreDeclared),
+                    $"Chuyển ngược đơn đã kích hoạt IMEI sang Trừ tồn kho phải trừ lại -1 suất Kho mà xe vẫn giữ nguyên (cuối={imeiProdStockEnd}).");
+
+                // Dọn 2 đơn test F10 để giữ nguyên số lượng Active trên Dashboard ở bước #15 (& kiểm chứng xóa mềm đơn INTERNAL Không trừ kho không cộng thừa tồn kho!)
+                v7Orders.SoftDeleteOrder(ownerId, holdRealOrdId);
+                v7Orders.SoftDeleteOrder(ownerId, intNoDeductOrdId);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == nasaStockStart,
+                    "Xóa mềm đơn INTERNAL Không trừ tồn kho không được cộng thừa tồn kho.");
 
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
