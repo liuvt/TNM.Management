@@ -1043,6 +1043,101 @@ public static class FlowTester
                 Assert(qtyLocs.Count > 0 && qtyMoves.Count > 0,
                     "ProductQuantityDetails phải trả về đầy đủ tồn theo vị trí và lịch sử phiếu nhập/xuất khi nhấp đúp xem chi tiết.");
 
+                // F12. Kiểm chứng luồng đối khớp 2 chiều giữa Kế toán (nhập lô IMEI / đơn lô CHỜ-NHẬP-IMEI) và CSKH (báo đơn trước -> lắp thực xong mới có BSX + IMEI)
+                var sp19BaseStock = db.Products().First(p => p.Id == nasaProdAId).StockInHand; // = 1 (1200009999)
+
+                // F12-A: Kế toán nhập lô 3 thiết bị vào Kho SP000019 -> CSKH tạo đơn chưa biết IMEI (kể cả chọn mã 0 tồn hoặc tích Không trừ kho) -> Lắp xong nhập BSX + IMEI & lưu hoàn thành
+                db.ActorId = keToanUserId;
+                db.Receive(nasaProdAId, wh1Id, "1200010001\n1200010002\n1200010003", supplierId: supplierId, unitCostOverride: 500_000);
+                db.ActorId = ownerId;
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 3,
+                    "Kế toán nhập lô 3 IMEI phải tăng tồn kho SP000019 thêm +3.");
+
+                // CSKH tạo đơn #1 chưa có IMEI (tích Không trừ kho + chọn mã DX00999 khác SP000019), sau khi lắp xong nhập BSX + IMEI 1200010001 trong lô của Kế toán -> Lưu & Hoàn thành mượt, tự khớp trừ 1 máy trong Kho
+                var cskhOrd1 = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(dxZeroProdId, 1, CustomUnitPrice: 700_000)],
+                    "Bình Tân", "CSKH báo đơn trước khi biết IMEI", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lô KT 01",
+                    durationMonths: 12, warehouseId: wh1Id, partner: true, installer: "Hãng lắp đặt", installerEmployeeId: null,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                var cskhOrd1LineId = v7Orders.List().First(o => o.Id == cskhOrd1).Lines[0].Id;
+                v7Orders.ReportLines(cskhUserId, cskhOrd1, [new V7OrderLineReport(cskhOrd1LineId, "1200010001", "51H-100.01", "Xe lắp thực tế 01")]);
+                v7Orders.Complete(cskhUserId, cskhOrd1);
+                var cskhOrd1After = v7Orders.List().First(o => o.Id == cskhOrd1);
+                Assert(cskhOrd1After.Status == "COMPLETED" && cskhOrd1After.DeductStock &&
+                       db.Devices().Any(d => d.Imei == "1200010001" && d.Plate == "51H-100.01") &&
+                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 2,
+                    "CSKH nhập BSX + IMEI sau khi lắp phải hoàn thành mượt, kích hoạt đúng BSX 51H-100.01 và tự đối khớp trừ 1 máy trong Kho Kế toán.");
+
+                // CSKH tạo đơn #2 hoàn thành trước (CHỜ-NHẬP-IMEI), sau đó nhận BSX + IMEI 1200010002 về bấm Lưu bổ sung -> Không chặn, không trừ kho lần 2, đồng bộ HĐ SALE
+                var cskhOrd2 = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000)],
+                    "Bình Tân", "Đơn hoàn thành trước chờ bổ sung BSX + IMEI", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lô KT 02",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                v7Orders.Complete(cskhUserId, cskhOrd2);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 1, "Hoàn thành đơn chờ IMEI trừ trước 1 suất Kho.");
+                var cskhOrd2LineId = v7Orders.List().First(o => o.Id == cskhOrd2).Lines[0].Id;
+                var suppCnt = v7Orders.SupplementCompletedOrderImeis(cskhUserId, cskhOrd2,
+                    [new V7OrderLineReport(cskhOrd2LineId, "1200010002", "51H-100.02", "Xe lắp thực tế 02")],
+                    notes: "Đã nhận BSX + IMEI từ thợ");
+                var cskhOrd2After = v7Orders.List().First(o => o.Id == cskhOrd2);
+                var cskhOrd2Inv = db.Invoices().First(i => i.RefCode == cskhOrd2After.Code && i.Type == "SALE");
+                Assert(suppCnt == 1 &&
+                       db.Devices().Any(d => d.Imei == "1200010002" && d.Plate == "51H-100.02") &&
+                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 1 &&
+                       cskhOrd2Inv.Notes.Contains("1200010002") && cskhOrd2Inv.Notes.Contains("51H-100.02"),
+                    "CSKH bổ sung BSX + IMEI trên đơn hoàn thành phải lưu mượt, không trừ kho lần 2 và đồng bộ sang Hóa đơn SALE.");
+
+                // F12-B: Kế toán lập đơn xuất lô giữ hết sạch 2 máy còn lại (CHỜ-NHẬP-IMEI -> IN_STOCK = 0), sau đó CSKH đi lắp thực tế về nhập BSX + IMEI 1200010003 của lô đó -> Không chặn, không trừ kho lần 2!
+                var ktBatchOrd = v7Orders.CreateMulti(keToanUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 2, CustomUnitPrice: 650_000)],
+                    "Kho Q7", "KT xuất lô 2 máy chờ nhập IMEI", false, "0903334444", null, "Trần Sale Mới", "Đại lý nhận lô",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Bán thương mại", installerEmployeeId: null,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "COMMERCIAL", completeImmediately: true);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0, "Sau khi KT xuất lô 2 máy còn lại, IN_STOCK của SP000019 bằng 0.");
+
+                var cskhOrdFromBatch = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(dxZeroProdId, 1, CustomUnitPrice: 700_000)],
+                    "Thủ Đức", "CSKH báo đơn lẻ lấy máy trong lô KT", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lô KT 03",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                var cskhBatchLineId = v7Orders.List().First(o => o.Id == cskhOrdFromBatch).Lines[0].Id;
+                v7Orders.ReportLines(cskhUserId, cskhOrdFromBatch, [new V7OrderLineReport(cskhBatchLineId, "1200010003", "51H-100.03", "Xe lắp từ lô KT")]);
+                v7Orders.Complete(cskhUserId, cskhOrdFromBatch);
+                Assert(db.Devices().Any(d => d.Imei == "1200010003" && d.Plate == "51H-100.03") &&
+                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0,
+                    "Khi IN_STOCK=0 do đơn lô của Kế toán đang giữ, CSKH nhập BSX + IMEI thực tế vẫn hoàn thành mượt mà và không trừ âm kho.");
+
+                // F12-C: Chiều ngược lại — CSKH hoàn thành đơn & kích hoạt BSX + IMEI trước khi Kế toán kịp nhập lô vào /inventory -> Kế toán dán cả lô 3 IMEI vẫn lưu thành công, tự khớp xuất kho máy đã lắp & đưa 2 máy còn lại vào IN_STOCK!
+                var cskhFirstOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000)],
+                    "Quận 7", "CSKH hoàn thành trước khi KT nhập kho", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lắp Trước",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                var cskhFirstLineId = v7Orders.List().First(o => o.Id == cskhFirstOrd).Lines[0].Id;
+                v7Orders.ReportLines(cskhUserId, cskhFirstOrd, [new V7OrderLineReport(cskhFirstLineId, "1200020001", "51H-200.01", "Xe CSKH lắp trước")]);
+                v7Orders.Complete(cskhUserId, cskhFirstOrd);
+                Assert(db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01"),
+                    "CSKH hoàn thành đơn với IMEI chưa nhập kho vẫn kích hoạt xe ngay không bị chặn.");
+
+                db.ActorId = keToanUserId;
+                db.Receive(nasaProdAId, wh1Id, "1200020001\n1200020002\n1200020003", supplierId: supplierId, unitCostOverride: 500_000);
+                db.ActorId = ownerId;
+                var cskhFirstAfterKtReceive = v7Orders.List().First(o => o.Id == cskhFirstOrd);
+                Assert(cskhFirstAfterKtReceive.DeductStock &&
+                       db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01") &&
+                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == 2,
+                    "Kế toán nhập lô 3 IMEI sau khi CSKH đã lắp 1 máy phải lưu mượt, tự đối khớp trừ kho máy 1200020001 và đưa đúng 2 máy còn lại vào IN_STOCK.");
+
+                // Dọn các đơn test F12 để giữ nguyên số lượng Active chuẩn cho bước kiểm toán kế tiếp
+                v7Orders.SoftDeleteOrder(ownerId, cskhFirstOrd);
+                v7Orders.SoftDeleteOrder(ownerId, cskhOrdFromBatch);
+                v7Orders.SoftDeleteOrder(ownerId, ktBatchOrd);
+                v7Orders.SoftDeleteOrder(ownerId, cskhOrd2);
+                v7Orders.SoftDeleteOrder(ownerId, cskhOrd1);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 6,
+                    $"Sau khi xóa mềm toàn bộ đơn test F12, cả 6 máy mới nhập (3 lô A + 3 lô C) phải hoàn trả đầy đủ về IN_STOCK (thực tế: {db.Products().First(p => p.Id == nasaProdAId).StockInHand}).");
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

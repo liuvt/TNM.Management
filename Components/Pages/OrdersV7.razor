@@ -1630,13 +1630,13 @@
                                                 @if(ln.IsSerialized)
                                                 {
                                                     <td>
-                                                        <input list="in-stock-imeis-list" disabled="@(SelectedOrder.Status == "CANCELLED")" value="@rep.Imei" @oninput="e => SetLineReport(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" placeholder="Nhập mã IMEI (hoặc để trống nhập sau)" />
+                                                        <input list="in-stock-imeis-list" disabled="@(SelectedOrder.Status == "CANCELLED")" value="@rep.Imei" @oninput="e => SetLineReport(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" @onchange="e => SetLineReport(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" placeholder="Nhập mã IMEI (hoặc để trống nhập sau)" />
                                                     </td>
                                                     <td>
-                                                        <input disabled="@(SelectedOrder.Status == "CANCELLED")" value="@rep.PlateNo" @oninput="e => SetLineReport(ln.Id, null, e.Value?.ToString() ?? string.Empty, null)" placeholder="VD: 51H-123.45" />
+                                                        <input disabled="@(SelectedOrder.Status == "CANCELLED")" value="@rep.PlateNo" @oninput="e => SetLineReport(ln.Id, null, e.Value?.ToString() ?? string.Empty, null)" @onchange="e => SetLineReport(ln.Id, null, e.Value?.ToString() ?? string.Empty, null)" placeholder="VD: 51H-123.45" />
                                                     </td>
                                                     <td>
-                                                        <input disabled="@(SelectedOrder.Status == "CANCELLED")" value="@rep.VinNo" @oninput="e => SetLineReport(ln.Id, null, null, e.Value?.ToString() ?? string.Empty)" placeholder="Số khung / chủ xe..." />
+                                                        <input disabled="@(SelectedOrder.Status == "CANCELLED")" value="@rep.VinNo" @oninput="e => SetLineReport(ln.Id, null, null, e.Value?.ToString() ?? string.Empty)" @onchange="e => SetLineReport(ln.Id, null, null, e.Value?.ToString() ?? string.Empty)" placeholder="Số khung / chủ xe..." />
                                                     </td>
                                                 }
                                                 else
@@ -2127,7 +2127,15 @@
         customers = Db.Customers();
         products = Db.Products();
         allDevices = Db.Devices();
-        inStockUnits = Db.Stock().Where(s => s.Status == "IN_STOCK").ToList();
+        var activeImeis = new HashSet<string>(
+            allDevices.Where(d => !string.IsNullOrWhiteSpace(d.Imei)).Select(d => d.Imei.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+        inStockUnits = Db.Stock()
+            .Where(s => !string.IsNullOrWhiteSpace(s.Imei)
+                && !s.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase)
+                && !activeImeis.Contains(s.Imei.Trim())
+                && s.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN" or "INSTALLED")
+            .ToList();
         orders = Orders.List();
         SyncSelectedOrderLines();
     }
@@ -3052,7 +3060,11 @@
                 : (editNoInstallFee ? "Bán thương mại (Không lắp đặt)" : "ĐV lắp đặt");
             Orders.Dispatch(actor, selected, source == "PARTNER", effInstaller, installerEmployeeId > 0 ? installerEmployeeId : null, !noDeductStock, warehouse > 0 ? warehouse : null);
         }
-        var payload = lineReports.Select(kv => new V7OrderLineReport(kv.Key, kv.Value.Imei, kv.Value.PlateNo, kv.Value.VinNo)).ToList();
+        var payload = o.Lines.Select(ln =>
+        {
+            var rep = GetOrCreateLineReport(ln);
+            return new V7OrderLineReport(ln.Id, rep.Imei, rep.PlateNo, rep.VinNo);
+        }).ToList();
         Orders.ReportLines(actor, selected, payload, allowMissingImei: true);
         return $"Đã lưu thông tin Số IMEI & Biển số cho đơn {o.Code}.";
     });
@@ -3137,17 +3149,18 @@
     {
         if (selected <= 0) throw new InvalidOperationException("Vui lòng chọn đơn hàng.");
         var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy đơn hàng.");
-        var payload = lineReports.Select(kv => new V7OrderLineReport(kv.Key, kv.Value.Imei, kv.Value.PlateNo, kv.Value.VinNo)).ToList();
-        var notesChanged = !string.Equals((o.Notes ?? "").Trim(), (editNotes ?? "").Trim(), StringComparison.Ordinal);
-        if (payload.All(x => string.IsNullOrWhiteSpace(x.Imei)) && !notesChanged)
-            throw new InvalidOperationException("Vui lòng nhập ít nhất 1 mã IMEI hoặc cập nhật Ghi chú đơn hàng để lưu.");
+        var payload = o.Lines.Select(ln =>
+        {
+            var rep = GetOrCreateLineReport(ln);
+            return new V7OrderLineReport(ln.Id, rep.Imei, rep.PlateNo, rep.VinNo);
+        }).ToList();
         var actDateStr = activationDateInput.ToString("yyyy-MM-dd");
         var customExpIso = completedOrderExpiresInput.ToString("yyyy-MM-dd");
         var newlyActivated = Orders.SupplementCompletedOrderImeis(actor, selected, payload, actDateStr, customExpIso, editNotes);
         showOrderModal = false;
         var expDateStr = completedOrderExpiresInput.ToString("dd/MM/yyyy");
         return newlyActivated > 0
-            ? $"Đã bổ sung & kích hoạt {newlyActivated} IMEI cho đơn {o.Code} (Hết hạn: {expDateStr}, không trừ tồn kho lần 2) — Đã lưu Log."
+            ? $"Đã bổ sung & kích hoạt {newlyActivated} IMEI cho đơn {o.Code} (Hết hạn: {expDateStr}, tự động đối khớp Kho) — Đã lưu Log."
             : $"Đã cập nhật thông tin IMEI / Biển số / Ngày hết hạn ({expDateStr}) / Ghi chú cho đơn {o.Code} — Đã lưu Log.";
     });
 
@@ -3158,7 +3171,7 @@
 
         var effInstaller = !string.IsNullOrWhiteSpace(installer)
             ? installer
-            : (source == "PARTNER" ? "" : (editNoInstallFee ? "Bán thương mại (Không lắp đặt)" : "ĐV lắp đặt nội bộ"));
+            : (source == "PARTNER" ? "Nhà cung cấp / Hãng lắp đặt" : (editNoInstallFee ? "Bán thương mại (Không lắp đặt)" : "ĐV lắp đặt nội bộ"));
         var customPrices = o.Lines.Select(ln => (ln.Id, GetLinePriceInput(ln))).ToList();
         Orders.UpdateOrderInfo(
             actor,
@@ -3180,7 +3193,11 @@
             editNoInstallFee,
             customPrices);
 
-        var payload = lineReports.Select(kv => new V7OrderLineReport(kv.Key, kv.Value.Imei, kv.Value.PlateNo, kv.Value.VinNo)).ToList();
+        var payload = o.Lines.Select(ln =>
+        {
+            var rep = GetOrCreateLineReport(ln);
+            return new V7OrderLineReport(ln.Id, rep.Imei, rep.PlateNo, rep.VinNo);
+        }).ToList();
         if (o.Lines.Any(x => x.IsSerialized))
         {
             Orders.ReportLines(actor, selected, payload, allowMissingImei: true);
@@ -3190,8 +3207,10 @@
         Orders.Complete(actor, selected, actDateStr);
         showOrderModal = false;
         var expDateStr = activationDateInput.AddMonths((int)(editDurationMonths > 0 ? editDurationMonths : 12)).ToString("dd/MM/yyyy");
-        var stockMsg = noDeductStock ? "Không trừ tồn kho (Hãng/NCC)" : "Đã trừ tồn kho";
-        var missingCount = o.Lines.Count(l => l.IsSerialized && (!lineReports.TryGetValue(l.Id, out var r) || string.IsNullOrWhiteSpace(r.Imei)));
+        var missingCount = payload.Count(p => o.Lines.Any(l => l.Id == p.LineId && l.IsSerialized) && string.IsNullOrWhiteSpace(p.Imei));
+        var updatedOrd = Orders.List().FirstOrDefault(x => x.Id == selected);
+        var finalDeduct = updatedOrd?.DeductStock ?? !noDeductStock;
+        var stockMsg = finalDeduct ? "Đã đối khớp & trừ tồn kho" : "Không trừ tồn kho";
         if (missingCount > 0)
             return $"Hoàn thành đơn {o.Code}! {stockMsg} · Hiện còn {missingCount} thiết bị chờ bổ sung IMEI.";
         return $"Hoàn thành đơn {o.Code}! {stockMsg} · Đã kích hoạt IMEI (Hết hạn: {expDateStr}).";

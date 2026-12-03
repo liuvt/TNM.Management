@@ -1229,23 +1229,86 @@ public sealed class DemoDb
               ("$n",code),("$w",warehouseId),("$actor",ActorId),("$note", isReturnSup ? "Nhập kho thiết bị hoàn trả - đã kích hoạt (Không tính công nợ)" : "Nhập kho IMEI"));
             var transId = N(c,t,"SELECT last_insert_rowid()");
             int importedCount = 0;
+            long? retroSaleOutTxId = null;
             var skippedInstalled = new List<string>();
             foreach(var rawImei in codes)
             {
                 var imei = rawImei.Trim();
-                var existing = QueryTx(c,t,@"SELECT id, status, CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END
+                var existing = QueryTx(c,t,@"SELECT id, status, CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, COALESCE(customer_id, 0)
                     FROM stock_units WHERE LOWER(TRIM(imei))=LOWER($i) ORDER BY id DESC LIMIT 1",
-                    r => (Id: L(r,0), Status: S(r,1), IsDeleted: L(r,2) == 1), ("$i", imei)).FirstOrDefault();
+                    r => (Id: L(r,0), Status: S(r,1), IsDeleted: L(r,2) == 1, CustId: L(r,3)), ("$i", imei)).FirstOrDefault();
 
                 long stockId;
                 if (existing.Id > 0)
                 {
+                    var alreadyReceived = N(c,t,@"SELECT COUNT(*) FROM inventory_transaction_lines tl
+                        JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                        WHERE tl.stock_unit_id=$sid AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL AND tx.movement_type='RECEIVE'",
+                        ("$sid", existing.Id)) > 0;
+
                     if (!existing.IsDeleted && existing.Status is "INSTALLED" or "CONSIGNED" or "TECHNICIAN")
                     {
                         var hasActiveAct = N(c,t,"SELECT COUNT(*) FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL", ("$sid", existing.Id)) > 0;
                         if (hasActiveAct)
                         {
-                            skippedInstalled.Add(imei);
+                            if (alreadyReceived || isReturnSup)
+                            {
+                                skippedInstalled.Add(imei);
+                                continue;
+                            }
+
+                            // CSKH đã hoàn thành đơn & kích hoạt BSX + IMEI trước khi Kế toán kịp nhập lô IMEI này vào Kho:
+                            // Ghi nhận đủ phiếu nhập RECEIVE + công nợ NCC cho Kế toán, đồng thời tự khớp bút toán xuất SALE_OUT (giữ nguyên xe đang ACTIVE)
+                            Exec(c,t,@"UPDATE stock_units
+                                SET product_id=$p, imei=$i, supplier_id=$sup, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                                WHERE id=$id",
+                                ("$p",productId),("$i",imei),("$sup",resolvedSup > 0 ? resolvedSup : null),("$id",existing.Id));
+                            Exec(c,t,"UPDATE activations SET product_id=$p WHERE stock_unit_id=$id AND deleted_at IS NULL",
+                                ("$p",productId),("$id",existing.Id));
+                            stockId = existing.Id;
+
+                            Exec(c,t,"INSERT INTO inventory_transaction_lines(transaction_id,stock_unit_id,product_id,unit_cost_snapshot_vnd) VALUES($t,$s,$p,$cost)",
+                                ("$t",transId),("$s",stockId),("$p",productId),("$cost",cost));
+
+                            var hasSaleOut = N(c,t,@"SELECT COUNT(*) FROM inventory_transaction_lines tl
+                                JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                                WHERE tl.stock_unit_id=$sid AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL AND tx.movement_type='SALE_OUT'",
+                                ("$sid", stockId)) > 0;
+                            if (!hasSaleOut)
+                            {
+                                if (!retroSaleOutTxId.HasValue)
+                                {
+                                    var outCode = "XK-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+                                    Exec(c,t,"INSERT INTO inventory_transactions(code,movement_type,warehouse_id,customer_id,actor_user_id,notes) VALUES($c,'SALE_OUT',$w,$cust,$actor,'Xuất khớp tự động đơn CSKH đã lắp trước khi nhập lô')",
+                                        ("$c",outCode),("$w",warehouseId),("$cust",existing.CustId > 0 ? existing.CustId : null),("$actor",ActorId));
+                                    retroSaleOutTxId = N(c,t,"SELECT last_insert_rowid()");
+                                }
+                                Exec(c,t,"INSERT INTO inventory_transaction_lines(transaction_id,stock_unit_id,product_id,unit_cost_snapshot_vnd) VALUES($t,$s,$p,$cost)",
+                                    ("$t",retroSaleOutTxId.Value),("$s",stockId),("$p",productId),("$cost",cost));
+                            }
+
+                            using (AuditRuntime.AllowCompletedOrderSync())
+                            {
+                                var linkedOrdId = N(c,t,@"SELECT COALESCE(
+                                    (SELECT v7_order_id FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL AND v7_order_id IS NOT NULL LIMIT 1),
+                                    (SELECT order_id FROM v7_order_lines WHERE stock_unit_id=$sid AND deleted_at IS NULL LIMIT 1),
+                                    0)", ("$sid", stockId));
+                                if (linkedOrdId > 0)
+                                {
+                                    Exec(c,t,"UPDATE v7_order_lines SET product_id=$p, unit_cost_snapshot_vnd=$cost WHERE order_id=$o AND stock_unit_id=$sid AND deleted_at IS NULL",
+                                        ("$p",productId),("$cost",cost),("$o",linkedOrdId),("$sid",stockId));
+                                    var ordCost = N(c,t,"SELECT COALESCE(SUM(quantity * unit_cost_snapshot_vnd), 0) FROM v7_order_lines WHERE order_id=$o AND deleted_at IS NULL", ("$o",linkedOrdId));
+                                    Exec(c,t,"UPDATE v7_orders SET deduct_stock=1, warehouse_id=COALESCE(warehouse_id,$w), unit_cost_snapshot_vnd=$oc WHERE id=$o",
+                                        ("$w",warehouseId),("$oc",ordCost),("$o",linkedOrdId));
+                                    var effId = N(c,t,"SELECT COALESCE((SELECT id FROM v7_stock_effects WHERE stock_unit_id=$s LIMIT 1), 0)", ("$s",stockId));
+                                    if (effId > 0)
+                                        Exec(c,t,"UPDATE v7_stock_effects SET order_id=$o, deleted_at=NULL, deleted_by=NULL WHERE id=$id", ("$o",linkedOrdId),("$id",effId));
+                                    else
+                                        Exec(c,t,"INSERT INTO v7_stock_effects(order_id,stock_unit_id) VALUES($o,$s)", ("$o",linkedOrdId),("$s",stockId));
+                                }
+                            }
+
+                            importedCount++;
                             continue;
                         }
                     }
