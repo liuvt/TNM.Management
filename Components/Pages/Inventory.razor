@@ -11,11 +11,15 @@
 <div class="page-head">
   <div>
     <div class="eyebrow">KHO &amp; THIẾT BỊ / QUẢN LÝ KHO</div>
-    <h1>Kho — @(activeTab == "IMEI" ? "Kho IMEI" : "Kho số lượng")</h1>
+    <h1>Kho — @(activeTab == "SUMMARY" ? "Tổng hợp tồn kho" : activeTab == "IMEI_LIST" ? "Danh sách thiết bị IMEI" : "Kho số lượng")</h1>
     <p>
-      @if (activeTab == "IMEI")
+      @if (activeTab == "SUMMARY")
       {
-        <span>Quản lý nhập lô IMEI, xuất ký gửi khách hàng, giao kỹ thuật, hoàn trả và tổng hợp tồn kho theo sản phẩm.</span>
+        <span>Tổng hợp số lượng tồn kho theo sản phẩm, nhập lô IMEI mới và điều chuyển thiết bị.</span>
+      }
+      else if (activeTab == "IMEI_LIST")
+      {
+        <span>Tra cứu, lọc theo trạng thái / kho giữ và xuất danh sách toàn bộ thiết bị quản lý theo số IMEI / Sê-ri.</span>
       }
       else
       {
@@ -35,30 +39,33 @@
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     @if (canImeiView)
     {
-      <button type="button" class="btn @(activeTab == "IMEI" ? "" : "secondary")" @onclick='() => SwitchTab("IMEI")'>
-        Kho IMEI (@stock.Count(s => s.Status == "IN_STOCK") trong kho / @stock.Count IMEI)
+      <button type="button" class="btn @(activeTab == "SUMMARY" ? "" : "secondary")" data-confirm="none" @onclick='() => SwitchTab("SUMMARY")'>
+        📊 Tổng hợp tồn kho (@summaries.Sum(x => x.InStockQty).ToString("N0") tồn)
+      </button>
+      <button type="button" class="btn @(activeTab == "IMEI_LIST" ? "" : "secondary")" data-confirm="none" @onclick='() => SwitchTab("IMEI_LIST")'>
+        📱 Danh sách thiết bị IMEI (@stock.Count(s => s.Status == "IN_STOCK") trong kho / @stock.Count IMEI)
       </button>
     }
     @if (canQtyView)
     {
-      <button type="button" class="btn @(activeTab == "QUANTITY" ? "" : "secondary")" @onclick='() => SwitchTab("QUANTITY")'>
-        Kho số lượng (@balances.Sum(x => x.Quantity).ToString("N0") tồn)
+      <button type="button" class="btn @(activeTab == "QUANTITY" ? "" : "secondary")" data-confirm="none" @onclick='() => SwitchTab("QUANTITY")'>
+        📦 Kho số lượng (@balances.Sum(x => x.Quantity).ToString("N0") tồn)
       </button>
     }
   </div>
 
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    @if (activeTab == "IMEI" && canImeiView)
+    @if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
     {
       @if (canReceive)
       {
-        <button type="button" class="btn secondary" @onclick="() => ToggleImeiForm(nameof(showReceive))">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleImeiForm(nameof(showReceive))">
           @(showReceive ? "Đóng · + Nhập IMEI" : "+ Nhập IMEI")
         </button>
       }
       @if (canMove)
       {
-        <button type="button" class="btn secondary" @onclick="() => ToggleImeiForm(nameof(showMove))">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleImeiForm(nameof(showMove))">
           @(showMove ? "Đóng · Điều chuyển IMEI" : "Điều chuyển IMEI")
         </button>
       }
@@ -67,16 +74,16 @@
     {
       @if (canQtyMove)
       {
-        <button type="button" class="btn secondary" @onclick="() => ToggleQtyForm(nameof(showQtyMove))">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleQtyForm(nameof(showQtyMove))">
           @(showQtyMove ? "Đóng · + Nhập/xuất SL" : "+ Nhập/xuất SL")
         </button>
-        <button type="button" class="btn secondary" @onclick="() => ToggleQtyForm(nameof(showTransfer))">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleQtyForm(nameof(showTransfer))">
           @(showTransfer ? "Đóng · + Điều chuyển vị trí" : "+ Điều chuyển vị trí")
         </button>
       }
       @if (canLocation)
       {
-        <button type="button" class="btn secondary" @onclick="() => ToggleQtyForm(nameof(showLocation))">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleQtyForm(nameof(showLocation))">
           @(showLocation ? "Đóng · + Thêm vị trí" : "+ Thêm vị trí")
         </button>
       }
@@ -88,7 +95,7 @@
 {
   <section class="panel"><p>Tài khoản của bạn không có quyền xem Kho IMEI hoặc Kho số lượng.</p></section>
 }
-else if (activeTab == "IMEI" && canImeiView)
+else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
 {
   <div class="two-column">
     @if (canReceive)
@@ -189,10 +196,12 @@ else if (activeTab == "IMEI" && canImeiView)
     }
   </div>
 
-  <section class="panel">
-    <div class="panel-head">
-      <div>
-        <h2>Tổng hợp số lượng tồn kho theo sản phẩm</h2>
+  @if (activeTab == "SUMMARY")
+  {
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Tổng hợp số lượng tồn kho theo sản phẩm</h2>
         <p>
           Đang hiển thị <strong>@FilteredSummaries.Count</strong> / @summaries.Count sản phẩm ·
           Số lượng tồn kho tự động giảm khi đơn hàng chọn Trừ tồn kho hoàn thành, và giữ nguyên khi tích Không trừ tồn kho.
@@ -295,12 +304,14 @@ else if (activeTab == "IMEI" && canImeiView)
       </table>
     </div>
     <TablePager Pager="summaryPager" TotalCount="totalSummaries" OnChange="StateHasChanged" />
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <div>
-        <h2>Danh sách thiết bị IMEI</h2>
+    </section>
+  }
+  else if (activeTab == "IMEI_LIST")
+  {
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Danh sách thiết bị IMEI</h2>
         <p>Đang hiển thị @FilteredStock.Count() / @stock.Count IMEI (Trong kho khả dụng: <strong>@stock.Count(s => s.Status == "IN_STOCK")</strong>)</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -353,7 +364,8 @@ else if (activeTab == "IMEI" && canImeiView)
       </table>
     </div>
     <TablePager Pager="stockPager" TotalCount="totalStock" OnChange="StateHasChanged" />
-  </section>
+    </section>
+  }
 }
 else if (activeTab == "QUANTITY" && canQtyView)
 {
@@ -918,7 +930,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
 }
 
 @code {
-  private string activeTab = "IMEI";
+  private string activeTab = "SUMMARY";
   private bool canImeiView, canQtyView, canViewLog, showLogModal;
   private static readonly string[] inventoryLogTables = ["stock_units", "inventory_transactions", "inventory_transaction_lines", "quantity_movements", "warehouses", "warehouse_locations"];
   private static readonly string[] inventoryAuditEntities = ["STOCK_UNIT", "INVENTORY", "QUANTITY_MOVEMENT", "WAREHOUSE"];
@@ -1307,7 +1319,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
     if (relPath.StartsWith("quantity-stock", StringComparison.OrdinalIgnoreCase) && canQtyView)
       activeTab = "QUANTITY";
     else if (canImeiView)
-      activeTab = "IMEI";
+      activeTab = "SUMMARY";
     else if (canQtyView)
       activeTab = "QUANTITY";
 
