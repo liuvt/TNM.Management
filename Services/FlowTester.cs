@@ -1077,6 +1077,11 @@ public static class FlowTester
                 v7Orders.Complete(cskhUserId, cskhOrd2);
                 Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 1, "Hoàn thành đơn chờ IMEI trừ trước 1 suất Kho.");
                 var cskhOrd2LineId = v7Orders.List().First(o => o.Id == cskhOrd2).Lines[0].Id;
+                // Chốt ERP #2 trên đơn hoàn tất đã trừ kho: gõ nhầm mã IMEI ngoài kho (1200099999) phải bị chặn ngay để tránh sai lệch kho & xe!
+                AssertThrows(() => v7Orders.SupplementCompletedOrderImeis(cskhUserId, cskhOrd2,
+                    [new V7OrderLineReport(cskhOrd2LineId, "1200099999", "51H-100.02", "Xe gõ nhầm IMEI")]),
+                    "Chặn gõ nhầm mã IMEI không tồn tại trong Kho trên đơn đã trừ tồn kho");
+
                 var suppCnt = v7Orders.SupplementCompletedOrderImeis(cskhUserId, cskhOrd2,
                     [new V7OrderLineReport(cskhOrd2LineId, "1200010002", "51H-100.02", "Xe lắp thực tế 02")],
                     notes: "Đã nhận BSX + IMEI từ thợ");
@@ -1086,39 +1091,91 @@ public static class FlowTester
                        db.Devices().Any(d => d.Imei == "1200010002" && d.Plate == "51H-100.02") &&
                        db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 1 &&
                        cskhOrd2Inv.Notes.Contains("1200010002") && cskhOrd2Inv.Notes.Contains("51H-100.02"),
-                    "CSKH bổ sung BSX + IMEI trên đơn hoàn thành phải lưu mượt, không trừ kho lần 2 và đồng bộ sang Hóa đơn SALE.");
+                    "CSKH bổ sung BSX + IMEI chuẩn trong Kho trên đơn hoàn thành phải lưu mượt, không trừ kho lần 2 và đồng bộ sang Hóa đơn SALE.");
 
-                // F12-B: Kế toán lập đơn xuất lô giữ hết sạch 2 máy còn lại (CHỜ-NHẬP-IMEI -> IN_STOCK = 0), sau đó CSKH đi lắp thực tế về nhập BSX + IMEI 1200010003 của lô đó -> Không chặn, không trừ kho lần 2!
-                var ktBatchOrd = v7Orders.CreateMulti(keToanUserId, cust3Id,
-                    [new V7OrderLineDraft(nasaProdAId, 2, CustomUnitPrice: 650_000)],
-                    "Kho Q7", "KT xuất lô 2 máy chờ nhập IMEI", false, "0903334444", null, "Trần Sale Mới", "Đại lý nhận lô",
+                // F12-B: Kiểm chứng Chốt ERP #1 (Chống tính trùng công nợ 2 đơn trên đơn lô có tiền > 0 ₫, nhưng vẫn cho phép tiếp nhận từ đơn giữ chỗ 0 ₫!)
+                // Hiện còn 2 máy trong kho (1200010003 và 1200009999). Lập 1 đơn lô CÓ TIỀN giữ 1 máy + 1 đơn giữ chỗ 0 ₫ giữ máy còn lại -> IN_STOCK = 0.
+                var ktPaidBatchOrd = v7Orders.CreateMulti(keToanUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 650_000)],
+                    "Kho Q7", "KT xuất bán lô có thu tiền 650k", false, "0903334444", null, "Trần Sale Mới", "Đại lý mua đứt",
                     durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Bán thương mại", installerEmployeeId: null,
                     deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "COMMERCIAL", completeImmediately: true);
-                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0, "Sau khi KT xuất lô 2 máy còn lại, IN_STOCK của SP000019 bằng 0.");
+                var ktZeroHoldOrd = v7Orders.CreateMulti(keToanUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 0)],
+                    "Kho Q7", "KT giữ chỗ tạm ứng 0đ", false, "0903334444", null, "Trần Sale Mới", "Đại lý ký gửi 0đ",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Xuất tạm 0đ", installerEmployeeId: null,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "COMMERCIAL", completeImmediately: true);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0, "Sau 2 đơn giữ hết máy, IN_STOCK của SP000019 bằng 0.");
 
-                var cskhOrdFromBatch = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                string paidHeldImei, zeroHeldImei;
+                using (var hc = new SqliteConnection($"Data Source={dbPath};Foreign Keys=True"))
+                {
+                    hc.Open();
+                    using var cmd1 = hc.CreateCommand();
+                    cmd1.CommandText = "SELECT u.imei FROM v7_order_lines l JOIN stock_units u ON u.id=l.stock_unit_id WHERE l.order_id=$o LIMIT 1";
+                    cmd1.Parameters.AddWithValue("$o", ktPaidBatchOrd);
+                    paidHeldImei = Convert.ToString(cmd1.ExecuteScalar()) ?? "";
+                    using var cmd2 = hc.CreateCommand();
+                    cmd2.CommandText = "SELECT u.imei FROM v7_order_lines l JOIN stock_units u ON u.id=l.stock_unit_id WHERE l.order_id=$o LIMIT 1";
+                    cmd2.Parameters.AddWithValue("$o", ktZeroHoldOrd);
+                    zeroHeldImei = Convert.ToString(cmd2.ExecuteScalar()) ?? "";
+                }
+
+                // B1: CSKH tạo đơn lẻ mới có tiền (700k) lấy trúng IMEI đang nằm trong đơn lô ĐÃ TÍNH TIỀN (650k) -> Phải CHẶN chống tính trùng công nợ 2 lần!
+                var cskhDupBillOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
                     [new V7OrderLineDraft(dxZeroProdId, 1, CustomUnitPrice: 700_000)],
-                    "Thủ Đức", "CSKH báo đơn lẻ lấy máy trong lô KT", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lô KT 03",
+                    "Thủ Đức", "Đơn lẻ cố lấy máy của đơn lô đã thu tiền", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Trùng Tiền",
                     durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
                     deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
-                var cskhBatchLineId = v7Orders.List().First(o => o.Id == cskhOrdFromBatch).Lines[0].Id;
-                v7Orders.ReportLines(cskhUserId, cskhOrdFromBatch, [new V7OrderLineReport(cskhBatchLineId, "1200010003", "51H-100.03", "Xe lắp từ lô KT")]);
-                v7Orders.Complete(cskhUserId, cskhOrdFromBatch);
-                Assert(db.Devices().Any(d => d.Imei == "1200010003" && d.Plate == "51H-100.03") &&
-                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0,
-                    "Khi IN_STOCK=0 do đơn lô của Kế toán đang giữ, CSKH nhập BSX + IMEI thực tế vẫn hoàn thành mượt mà và không trừ âm kho.");
+                var dupBillLineId = v7Orders.List().First(o => o.Id == cskhDupBillOrd).Lines[0].Id;
+                v7Orders.ReportLines(cskhUserId, cskhDupBillOrd, [new V7OrderLineReport(dupBillLineId, paidHeldImei, "51H-100.03", "Xe thuộc lô đã thu tiền")]);
+                AssertThrows(() => v7Orders.Complete(cskhUserId, cskhDupBillOrd),
+                    "Chặn rút ngầm IMEI từ đơn lô đã ghi nhận công nợ (> 0 ₫) sang đơn mới gây tính tiền 2 lần");
+                v7Orders.SoftDeleteOrder(ownerId, cskhDupBillOrd);
 
-                // F12-C: Chiều ngược lại — CSKH hoàn thành đơn & kích hoạt BSX + IMEI trước khi Kế toán kịp nhập lô vào /inventory -> Kế toán dán cả lô 3 IMEI vẫn lưu thành công, tự khớp xuất kho máy đã lắp & đưa 2 máy còn lại vào IN_STOCK!
-                var cskhFirstOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                // Thay vào đó, CSKH mở đúng đơn lô đã thu tiền (ktPaidBatchOrd) điền BSX + IMEI -> Lưu & kích hoạt mượt mà, chỉ 1 công nợ duy nhất!
+                var ktPaidBatchLineId = v7Orders.List().First(o => o.Id == ktPaidBatchOrd).Lines[0].Id;
+                v7Orders.SupplementCompletedOrderImeis(cskhUserId, ktPaidBatchOrd,
+                    [new V7OrderLineReport(ktPaidBatchLineId, paidHeldImei, "51H-100.03", "Điền BSX trực tiếp vào đơn lô")]);
+                Assert(db.Devices().Any(d => d.Imei == paidHeldImei && d.Plate == "51H-100.03"),
+                    "Điền BSX + IMEI trực tiếp vào đơn lô đã thu tiền phải kích hoạt xe chuẩn xác.");
+
+                // B2: Ngược lại, với đơn giữ chỗ 0 ₫ (ktZeroHoldOrd), CSKH lập đơn lắp đặt lẻ thu tiền thật (700k) lấy zeroHeldImei -> Cho phép tiếp nhận mượt mà, không trừ âm kho, không trùng công nợ!
+                var cskhOrdFromZeroBatch = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(dxZeroProdId, 1, CustomUnitPrice: 700_000)],
+                    "Thủ Đức", "CSKH báo đơn lẻ lấy máy từ đơn giữ chỗ 0đ", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lô 0đ",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                var cskhZeroBatchLineId = v7Orders.List().First(o => o.Id == cskhOrdFromZeroBatch).Lines[0].Id;
+                v7Orders.ReportLines(cskhUserId, cskhOrdFromZeroBatch, [new V7OrderLineReport(cskhZeroBatchLineId, zeroHeldImei, "51H-099.99", "Xe lắp từ lô 0đ")]);
+                v7Orders.Complete(cskhUserId, cskhOrdFromZeroBatch);
+                Assert(db.Devices().Any(d => d.Imei == zeroHeldImei && d.Plate == "51H-099.99") &&
+                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0,
+                    "Với đơn giữ chỗ 0 ₫ của Kế toán, CSKH nhập BSX + IMEI vẫn tiếp nhận và hoàn thành mượt mà.");
+
+                // F12-C: Kiểm chứng Chốt ERP #2 (Strict Inbound-First khi chọn Trừ tồn kho; chỉ mở khi chọn Không trừ tồn kho & tự đối khớp nếu KT nhập lô sau)
+                var cskhTypoOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
                     [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000)],
-                    "Quận 7", "CSKH hoàn thành trước khi KT nhập kho", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Lắp Trước",
+                    "Quận 7", "Đơn Trừ kho nhưng gõ IMEI chưa nhập kho", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Gõ Nhầm",
                     durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Nguyễn Kỹ Thuật", installerEmployeeId: installerId,
                     deductStock: true, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
+                var cskhTypoLineId = v7Orders.List().First(o => o.Id == cskhTypoOrd).Lines[0].Id;
+                v7Orders.ReportLines(cskhUserId, cskhTypoOrd, [new V7OrderLineReport(cskhTypoLineId, "1200020001", "51H-200.01", "Xe chưa nhập kho")]);
+                AssertThrows(() => v7Orders.Complete(cskhUserId, cskhTypoOrd),
+                    "Đơn bật Trừ tồn kho phải chặn ngay nếu mã IMEI không tồn tại trong Kho (chống gõ nhầm số IMEI)");
+                v7Orders.SoftDeleteOrder(ownerId, cskhTypoOrd);
+
+                // Khi CSKH chủ động tích rõ 'Không trừ tồn kho' (deductStock: false) cho thiết bị ngoài kho, cho phép hoàn thành; nếu sau đó KT nhập lô trùng mã thì vẫn đối khớp êm!
+                var cskhFirstOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000)],
+                    "Quận 7", "Đơn Không trừ kho thiết bị ngoài", false, "0903334444", null, "Trần Sale Mới", "Chủ xe Thiết Bị Ngoài",
+                    durationMonths: 12, warehouseId: wh1Id, partner: true, installer: "Hãng tự cấp", installerEmployeeId: null,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: false);
                 var cskhFirstLineId = v7Orders.List().First(o => o.Id == cskhFirstOrd).Lines[0].Id;
-                v7Orders.ReportLines(cskhUserId, cskhFirstOrd, [new V7OrderLineReport(cskhFirstLineId, "1200020001", "51H-200.01", "Xe CSKH lắp trước")]);
+                v7Orders.ReportLines(cskhUserId, cskhFirstOrd, [new V7OrderLineReport(cskhFirstLineId, "1200020001", "51H-200.01", "Xe Hãng lắp trước")]);
                 v7Orders.Complete(cskhUserId, cskhFirstOrd);
                 Assert(db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01"),
-                    "CSKH hoàn thành đơn với IMEI chưa nhập kho vẫn kích hoạt xe ngay không bị chặn.");
+                    "Đơn tích Không trừ tồn kho cho phép kích hoạt thiết bị ngoài kho hợp lệ.");
 
                 db.ActorId = keToanUserId;
                 db.Receive(nasaProdAId, wh1Id, "1200020001\n1200020002\n1200020003", supplierId: supplierId, unitCostOverride: 500_000);
@@ -1127,12 +1184,13 @@ public static class FlowTester
                 Assert(cskhFirstAfterKtReceive.DeductStock &&
                        db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01") &&
                        db.Products().First(p => p.Id == nasaProdAId).StockInHand == 2,
-                    "Kế toán nhập lô 3 IMEI sau khi CSKH đã lắp 1 máy phải lưu mượt, tự đối khớp trừ kho máy 1200020001 và đưa đúng 2 máy còn lại vào IN_STOCK.");
+                    "Kế toán nhập lô 3 IMEI sau đó vẫn lưu mượt và đối khớp chuẩn 2 máy còn lại vào IN_STOCK.");
 
                 // Dọn các đơn test F12 để giữ nguyên số lượng Active chuẩn cho bước kiểm toán kế tiếp
                 v7Orders.SoftDeleteOrder(ownerId, cskhFirstOrd);
-                v7Orders.SoftDeleteOrder(ownerId, cskhOrdFromBatch);
-                v7Orders.SoftDeleteOrder(ownerId, ktBatchOrd);
+                v7Orders.SoftDeleteOrder(ownerId, cskhOrdFromZeroBatch);
+                v7Orders.SoftDeleteOrder(ownerId, ktZeroHoldOrd);
+                v7Orders.SoftDeleteOrder(ownerId, ktPaidBatchOrd);
                 v7Orders.SoftDeleteOrder(ownerId, cskhOrd2);
                 v7Orders.SoftDeleteOrder(ownerId, cskhOrd1);
                 Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 6,

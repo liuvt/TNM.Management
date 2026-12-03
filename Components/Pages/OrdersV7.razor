@@ -2134,7 +2134,7 @@
             .Where(s => !string.IsNullOrWhiteSpace(s.Imei)
                 && !s.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase)
                 && !activeImeis.Contains(s.Imei.Trim())
-                && s.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN" or "INSTALLED")
+                && s.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN")
             .ToList();
         orders = Orders.List();
         SyncSelectedOrderLines();

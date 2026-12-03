@@ -2224,6 +2224,30 @@ public sealed class V7Orders(IWebHostEnvironment env)
         });
     }
 
+    private static (long OrderId, string OrderCode, long BilledAmountVnd) GetHoldingAnonymousCompletedOrder(SqliteConnection c, long stockUnitId, long excludeOrderId)
+    {
+        using var cmd = Cmd(c, @"
+            SELECT o.id, o.code,
+                   MAX(COALESCE(o.unit_price_vnd, 0),
+                       COALESCE((SELECT SUM(iv.amount_vnd) FROM invoices iv
+                                 WHERE iv.v7_order_id=o.id AND iv.invoice_type='SALE'
+                                   AND iv.deleted_at IS NULL AND iv.status<>'VOID'), 0))
+            FROM v7_orders o
+            WHERE o.id <> $excl
+              AND o.deleted_at IS NULL
+              AND o.status = 'COMPLETED'
+              AND (
+                  EXISTS (SELECT 1 FROM v7_order_lines l WHERE l.order_id=o.id AND l.stock_unit_id=$sid AND l.deleted_at IS NULL AND (l.imei IS NULL OR TRIM(l.imei)=''))
+                  OR EXISTS (SELECT 1 FROM v7_stock_effects e WHERE e.order_id=o.id AND e.stock_unit_id=$sid AND e.deleted_at IS NULL)
+              )
+            ORDER BY o.id DESC LIMIT 1",
+            ("$excl", excludeOrderId), ("$sid", stockUnitId));
+        using var r = cmd.ExecuteReader();
+        if (r.Read())
+            return (r.GetInt64(0), r.GetString(1), r.GetInt64(2));
+        return (0, "", 0);
+    }
+
     public void Complete(long actor, long id, string? activatedDate = null)
     {
         Tx(actor, c => {
@@ -2332,8 +2356,16 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             }
                             else
                             {
-                                // curUnitStatus == 'INSTALLED' nhưng chưa có kích hoạt xe (do đơn xuất lô CHỜ-NHẬP-IMEI của Kế toán giữ hết tồn kho IN_STOCK = 0):
-                                // Cho phép đơn của CSKH tiếp nhận luôn thiết bị này để kích hoạt BSX + IMEI mà KHÔNG trừ kho lần 2 và KHÔNG báo lỗi chặn!
+                                // Chốt bảo vệ ERP #1 (Chống tính trùng công nợ 2 đơn):
+                                // Chỉ cho phép tiếp nhận từ đơn giữ chỗ 0 ₫; nếu đơn lô của Kế toán đã ghi nhận doanh thu / công nợ (> 0 ₫) thì bắt buộc vào đúng đơn lô đó để điền BSX + IMEI!
+                                var holder = GetHoldingAnonymousCompletedOrder(c, existingByImeiId, id);
+                                if (holder.OrderId > 0 && holder.BilledAmountVnd > 0)
+                                {
+                                    throw new InvalidOperationException(
+                                        $"Mã IMEI '{ln.Imei}' đã xuất bán và ghi nhận công nợ ({holder.BilledAmountVnd:N0} ₫) trong đơn lô {holder.OrderCode}. " +
+                                        $"Vui lòng mở trực tiếp đơn {holder.OrderCode} để điền Biển số xe + IMEI cho dòng chờ nhập (tránh tính trùng công nợ 2 lần cho cùng 1 thiết bị).");
+                                }
+
                                 using (AuditRuntime.AllowCompletedOrderSync())
                                 {
                                     Run(c, "UPDATE v7_order_lines SET stock_unit_id=NULL WHERE stock_unit_id=$sid AND order_id<>$o AND (imei IS NULL OR TRIM(imei)='')",
@@ -2372,13 +2404,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             else
                             {
                                 sr.Close();
-                                // CSKH nhận BSX + IMEI sau lắp đặt nhưng Kế toán chưa kịp nhập lô IMEI này vào Kho (hoặc hàng Hãng ngoài kho):
-                                // Vẫn cho phép CSKH hoàn thành & kích hoạt xe ngay (không chạm vào IMEI khác trong kho); khi Kế toán nhập lô sau hệ thống sẽ tự khớp bù!
-                                Run(c, "INSERT INTO stock_units(product_id,imei,status,customer_id) VALUES($p,$imei,'INSTALLED',$c)",
-                                    ("$p", ln.ProductId), ("$imei", ln.Imei), ("$c", customer));
-                                stockUnitId = Scalar(c, "SELECT last_insert_rowid()");
-                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, unit_cost_snapshot_vnd=0 WHERE id=$lid", ("$sid", stockUnitId), ("$lid", ln.LineId));
-                                anyExternalNoStock = true;
+                                // Chốt bảo vệ ERP #2 (Chống gõ nhầm số IMEI / Strict Inbound-First khi đơn chọn Trừ tồn kho):
+                                throw new InvalidOperationException(
+                                    $"Mã IMEI '{ln.Imei}' không tồn tại trong Kho nội bộ / Ký gửi / Kỹ thuật. " +
+                                    $"Vui lòng kiểm tra lại xem có gõ nhầm số IMEI không, hoặc nhờ Kế toán nhập lô IMEI vào Kho trước (nếu là thiết bị ngoài / Hãng tự cấp thì tích chọn 'Không trừ tồn kho').");
                             }
                         }
                         else
@@ -2834,19 +2863,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                                 }
                                 else
                                 {
-                                    // cleanImei chưa có trong Kho nội bộ (Kế toán chưa nhập lô hoặc hàng ngoài kho): trả IMEI kho thật heldImei về lại IN_STOCK an toàn và kích hoạt cleanImei ngay!
-                                    Run(c, @"UPDATE inventory_transaction_lines SET deleted_at=$now, deleted_by=$actor
-                                        WHERE stock_unit_id=$sid AND deleted_at IS NULL
-                                          AND transaction_id IN (SELECT id FROM inventory_transactions WHERE movement_type='SALE_OUT')",
-                                        ("$now", nowIso), ("$actor", actorParam), ("$sid", stockUnitId));
-                                    DetachStockEffectToArchive(c, stockUnitId, actor);
-                                    Run(c, "UPDATE stock_units SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
-                                        ("$w", defaultWh), ("$sid", stockUnitId));
-
-                                    Run(c, "UPDATE stock_units SET imei = imei || '#DEL#' || id WHERE UPPER(TRIM(imei))=UPPER($imei) AND deleted_at IS NOT NULL", ("$imei", cleanImei));
-                                    Run(c, "INSERT INTO stock_units(product_id,imei,status,customer_id) VALUES($p,$imei,'INSTALLED',$c)",
-                                        ("$p", ln.ProductId), ("$imei", cleanImei), ("$c", customer));
-                                    stockUnitId = Scalar(c, "SELECT last_insert_rowid()");
+                                    // Chốt bảo vệ ERP #2 (Chống gõ nhầm số IMEI khi bổ sung trên đơn đã trừ tồn kho):
+                                    throw new InvalidOperationException(
+                                        $"Mã IMEI '{cleanImei}' không tồn tại trong Kho nội bộ / Ký gửi / Kỹ thuật. " +
+                                        $"Vui lòng kiểm tra lại xem có gõ nhầm số IMEI không, hoặc nhờ Kế toán nhập lô IMEI vào Kho trước (nếu đơn này dùng thiết bị ngoài kho thì bấm chuyển đơn sang 'Không trừ tồn kho' trước khi lưu).");
                                 }
                             }
                             else
@@ -2886,7 +2906,16 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             }
                             else
                             {
-                                // matchId đang ở slot CHỜ-NHẬP-IMEI của đơn xuất lô Kế toán -> tiếp nhận luôn mà không trừ kho lần 2
+                                // Chốt bảo vệ ERP #1 (Chống tính trùng công nợ 2 đơn):
+                                var holder = GetHoldingAnonymousCompletedOrder(c, matchId, id);
+                                if (holder.OrderId > 0 && holder.BilledAmountVnd > 0)
+                                {
+                                    throw new InvalidOperationException(
+                                        $"Mã IMEI '{cleanImei}' đã xuất bán và ghi nhận công nợ ({holder.BilledAmountVnd:N0} ₫) trong đơn lô {holder.OrderCode}. " +
+                                        $"Vui lòng mở trực tiếp đơn {holder.OrderCode} để điền Biển số xe + IMEI cho dòng chờ nhập (tránh tính trùng công nợ 2 lần cho cùng 1 thiết bị).");
+                                }
+
+                                // matchId đang ở slot CHỜ-NHẬP-IMEI của đơn giữ chỗ 0 ₫ -> tiếp nhận luôn mà không trừ kho lần 2
                                 using (AuditRuntime.AllowCompletedOrderSync())
                                 {
                                     Run(c, "UPDATE v7_order_lines SET stock_unit_id=NULL WHERE stock_unit_id=$sid AND order_id<>$o AND (imei IS NULL OR TRIM(imei)='')",
@@ -2899,6 +2928,35 @@ public sealed class V7Orders(IWebHostEnvironment env)
                                 UpsertStockEffect(c, id, matchId);
                             }
                             stockUnitId = matchId;
+                        }
+                        else if (deductStock)
+                        {
+                            var khoSlotId = Scalar(c, @"SELECT COALESCE((SELECT id FROM stock_units
+                                WHERE product_id=$p AND imei LIKE 'KHO-%' AND status='IN_STOCK' AND deleted_at IS NULL
+                                ORDER BY CASE WHEN warehouse_id=$w THEN 0 ELSE 1 END, id DESC LIMIT 1), 0)",
+                                ("$p", ln.ProductId), ("$w", warehouse));
+                            if (khoSlotId > 0)
+                            {
+                                var txCode = "XK-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+                                Run(c, "INSERT INTO inventory_transactions(code,movement_type,warehouse_id,customer_id,actor_user_id,notes) VALUES($code,'SALE_OUT',$w,$c,$actor,$note)",
+                                    ("$code", txCode), ("$w", defaultWh), ("$c", customer), ("$actor", actor), ("$note", $"Xuất lắp đặt bổ sung IMEI đơn {orderCode}"));
+                                var newOutTxId = Scalar(c, "SELECT last_insert_rowid()");
+                                var unitCost = QuoteOrderPrice(c, customer, ln.ProductId, includeInstallPrice: true, durationMonths: durationMonths).Cost;
+                                Run(c, "INSERT INTO inventory_transaction_lines(transaction_id,stock_unit_id,product_id,unit_cost_snapshot_vnd) VALUES($t,$s,$p,$cost)",
+                                    ("$t", newOutTxId), ("$s", khoSlotId), ("$p", ln.ProductId), ("$cost", unitCost));
+                                Run(c, "UPDATE stock_units SET imei = imei || '#DEL#' || id WHERE UPPER(TRIM(imei))=UPPER($imei) AND id<>$kid AND deleted_at IS NOT NULL",
+                                    ("$imei", cleanImei), ("$kid", khoSlotId));
+                                Run(c, "UPDATE stock_units SET imei=$imei, status='INSTALLED', warehouse_id=NULL, customer_id=$c, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$kid",
+                                    ("$imei", cleanImei), ("$c", customer), ("$kid", khoSlotId));
+                                UpsertStockEffect(c, id, khoSlotId);
+                                stockUnitId = khoSlotId;
+                            }
+                            else
+                            {
+                                throw new InvalidOperationException(
+                                    $"Mã IMEI '{cleanImei}' không tồn tại trong Kho nội bộ / Ký gửi / Kỹ thuật. " +
+                                    $"Vui lòng kiểm tra lại xem có gõ nhầm số IMEI không, hoặc nhờ Kế toán nhập lô IMEI vào Kho trước (nếu đơn này dùng thiết bị ngoài kho thì bấm chuyển đơn sang 'Không trừ tồn kho' trước khi lưu).");
+                            }
                         }
                         else
                         {
