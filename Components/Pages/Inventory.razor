@@ -578,7 +578,8 @@ else if (activeTab == "QUANTITY" && canQtyView)
 @if (showSummaryDetailModal && selectedSummaryDetail is not null)
 {
   var curDetailIdx = FilteredSummaries.FindIndex(x => x.ProductId == selectedSummaryDetail.ProductId);
-  <div class="so-modal-overlay" @onclick="CloseSummaryDetail">
+  <style>#tnm-row-detail-overlay { display: none !important; }</style>
+  <div class="so-modal-overlay inv-product-detail-modal" @onclick="CloseSummaryDetail">
     <div class="so-modal-dialog" style="max-width:1160px" @onclick:stopPropagation="true">
       <div class="so-modal-header">
         <div style="min-width:0;flex:1">
@@ -1049,7 +1050,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
     summaryPager.Reset();
   }
 
-  private void OpenSummaryDetail(ProductStockSummaryVm item)
+  private async Task OpenSummaryDetail(ProductStockSummaryVm item)
   {
     selectedSummaryDetail = item;
     detailSearch = "";
@@ -1072,9 +1073,14 @@ else if (activeTab == "QUANTITY" && canQtyView)
       detailQtyMoves = moves;
     }
     showSummaryDetailModal = true;
+    try
+    {
+      await JS.InvokeVoidAsync("eval", "if(window.tnmCloseRowDetail){window.tnmCloseRowDetail();}var rd=document.getElementById('tnm-row-detail-overlay');if(rd){rd.hidden=true;}");
+    }
+    catch { }
   }
 
-  private void StepSummaryDetail(int delta)
+  private async Task StepSummaryDetail(int delta)
   {
     if (selectedSummaryDetail is null) return;
     var list = FilteredSummaries;
@@ -1082,7 +1088,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
     var nextIdx = idx + delta;
     if (nextIdx >= 0 && nextIdx < list.Count)
     {
-      OpenSummaryDetail(list[nextIdx]);
+      await OpenSummaryDetail(list[nextIdx]);
     }
   }
 
