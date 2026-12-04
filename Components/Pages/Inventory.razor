@@ -57,6 +57,9 @@
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     @if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
     {
+      <button type="button" class="btn secondary" style="border-color:#8b5cf6;color:#6d28d9;font-weight:700" data-confirm="none" @onclick='() => Nav.NavigateTo("/sales-orders?create=CONSIGNMENT")'>
+        📤 + Tạo Đơn ký gửi
+      </button>
       @if (canReceive)
       {
         <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleImeiForm(nameof(showReceive))">
@@ -295,7 +298,16 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
                 <td class="wrap-cell">@s.ProductName</td>
                 <td>@(s.IsSerialized ? "Theo IMEI / Số sê-ri" : "Theo số lượng")</td>
                 <td><span class="chip @(s.InStockQty > 0 ? "green-chip" : "orange-chip")" style="font-size:0.9rem;font-weight:700">@s.InStockQty.ToString("N0")</span></td>
-                <td>@s.ConsignedOrTechQty.ToString("N0")</td>
+                <td>
+                  @if (s.ConsignedOrTechQty > 0)
+                  {
+                    <span class="chip purple-chip" style="font-size:0.9rem;font-weight:700">@s.ConsignedOrTechQty.ToString("N0")</span>
+                  }
+                  else
+                  {
+                    <span>0</span>
+                  }
+                </td>
                 <td><strong>@s.InstalledQty.ToString("N0")</strong></td>
               </tr>
             }
@@ -317,8 +329,9 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select class="search-input" style="min-width:210px" @bind="statusFilter">
           <option value="IN_STOCK">Trong kho khả dụng (@stock.Count(s => s.Status == "IN_STOCK"))</option>
-          <option value="CONSIGNED">Đang ký gửi (@stock.Count(s => s.Status == "CONSIGNED"))</option>
-          <option value="TECHNICIAN">Kỹ thuật giữ (@stock.Count(s => s.Status == "TECHNICIAN"))</option>
+          <option value="CONSIGNED_TECH">📤 Đang ký gửi &amp; Kỹ thuật giữ (@stock.Count(s => s.Status is "CONSIGNED" or "TECHNICIAN"))</option>
+          <option value="CONSIGNED">Đang ký gửi KH/ĐL/NCC (@stock.Count(s => s.Status == "CONSIGNED"))</option>
+          <option value="TECHNICIAN">Kỹ thuật nội bộ giữ (@stock.Count(s => s.Status == "TECHNICIAN"))</option>
           <option value="INSTALLED">Đã lắp đặt / Kích hoạt (@stock.Count(s => s.Status == "INSTALLED"))</option>
           <option value="ALL">— Tất cả trạng thái (@stock.Count) —</option>
         </select>
@@ -343,7 +356,8 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
             <th>MÃ HÀNG</th>
             <th>TÊN THIẾT BỊ</th>
             <th>TRẠNG THÁI</th>
-            <th>VỊ TRÍ / ĐƠN VỊ GIỮ</th>
+            <th>VỊ TRÍ / NGƯỜI GIỮ</th>
+            <th>ĐƠN KÝ GỬI / GHI CHÚ</th>
             <th>CẬP NHẬT</th>
           </tr>
         </thead>
@@ -356,7 +370,8 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
               <td>@x.Sku</td>
               <td class="wrap-cell">@x.Product</td>
               <td><span class="chip @CssStatus(x.Status)">@StatusText(x.Status)</span></td>
-              <td class="wrap-cell">@x.Holder</td>
+              <td class="wrap-cell"><strong>@x.Holder</strong></td>
+              <td class="wrap-cell"><small style="color:#475569">@(string.IsNullOrWhiteSpace(x.Notes) ? "—" : x.Notes)</small></td>
               <td>@VnDateTimeHelper.FormatDisplay(x.UpdatedAt)</td>
             </tr>
           }
@@ -1251,9 +1266,9 @@ else if (activeTab == "QUANTITY" && canQtyView)
   }
 
   private IEnumerable<StockVm> FilteredStock => stock.Where(x =>
-    (statusFilter == "ALL" || x.Status == statusFilter) &&
+    (statusFilter == "ALL" || (statusFilter == "CONSIGNED_TECH" ? x.Status is "CONSIGNED" or "TECHNICIAN" : x.Status == statusFilter)) &&
     (warehouseFilter == 0 || x.WarehouseId == warehouseFilter || (x.Status != "IN_STOCK" && warehouses.FirstOrDefault(w => w.Id == warehouseFilter).Name == x.Holder)) &&
-    (string.IsNullOrWhiteSpace(search) || (x.Imei + " " + x.Sku + " " + x.Product + " " + x.Holder).Contains(search, StringComparison.OrdinalIgnoreCase)));
+    (string.IsNullOrWhiteSpace(search) || ($"{x.Imei} {x.Sku} {x.Product} {x.Holder} {x.Notes}").Contains(search, StringComparison.OrdinalIgnoreCase)));
 
   private List<QuantityBalance> FilteredBalances => balances.Where(x =>
     (string.IsNullOrEmpty(qtyWarehouseFilter) || x.Warehouse == qtyWarehouseFilter) &&
@@ -1561,6 +1576,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
   {
     "IN_STOCK" => "green-chip",
     "CONSIGNED" => "purple-chip",
+    "TECHNICIAN" => "purple-chip",
     "INSTALLED" => "blue-chip",
     "WARRANTY" => "orange-chip",
     _ => ""

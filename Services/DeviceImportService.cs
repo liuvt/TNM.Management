@@ -1760,7 +1760,7 @@ public sealed class DeviceImportService
             LEFT JOIN customers cu ON cu.id = o.customer_id
             WHERE l.deleted_at IS NULL AND o.deleted_at IS NULL
               AND o.status NOT IN ('COMPLETED', 'CANCELLED')
-              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT')
               AND UPPER(TRIM(COALESCE(l.imei,''))) = UPPER($imei)
             ORDER BY o.id DESC LIMIT 1";
         cmd.Parameters.AddWithValue("$imei", normImei);

@@ -502,7 +502,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             FROM v7_orders o
             WHERE o.deleted_at IS NULL
               AND o.status = 'COMPLETED'
-              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT')
               AND COALESCE(o.unit_price_vnd, 0) > 0
             GROUP BY ym",
             r => (Ym: Txt(r, 0), Cnt: r.GetInt64(1), Qty: r.GetInt64(2), Rev: r.GetInt64(3)));
@@ -559,23 +559,23 @@ public sealed class InputCatalog(IWebHostEnvironment env)
                     WHERE cu.deleted_at IS NULL
                       AND COALESCE(cu.seller_id, (SELECT s2.id FROM v7_sellers s2 WHERE s2.deleted_at IS NULL AND (cu.source_name LIKE '%'||s2.code||'%' OR cu.source_name LIKE '%'||s2.full_name||'%') ORDER BY s2.id ASC LIMIT 1)) = s.id),
                    (SELECT COUNT(*) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
-                    WHERE o.deleted_at IS NULL AND o.status<>'CANCELLED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                    WHERE o.deleted_at IS NULL AND o.status<>'CANCELLED' AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT') AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
                       AND ({ResolvedOrderSellerIdSql})=s.id)
                    + (SELECT COUNT(*) FROM invoices i JOIN customers cu ON cu.id=i.customer_id
                       WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
                    (SELECT COUNT(*) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
-                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT') AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
                       AND ({ResolvedOrderSellerIdSql})=s.id)
                    + (SELECT COUNT(*) FROM invoices i JOIN customers cu ON cu.id=i.customer_id
                       WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
                    (SELECT COALESCE(SUM(COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l WHERE l.order_id=o.id AND l.deleted_at IS NULL), o.quantity, 1)), 0)
                     FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
-                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT') AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
                       AND ({ResolvedOrderSellerIdSql})=s.id)
                    + (SELECT COALESCE(SUM(il.quantity),0) FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id JOIN products p ON p.id=il.product_id JOIN customers cu ON cu.id=i.customer_id
                       WHERE i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND p.is_serialized=1 AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
                    (SELECT COALESCE(SUM(o.unit_price_vnd),0) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
-                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT') AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
                       AND ({ResolvedOrderSellerIdSql})=s.id)
                    + (SELECT COALESCE(SUM(i.amount_vnd),0) FROM invoices i JOIN customers cu ON cu.id=i.customer_id
                       WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
@@ -635,7 +635,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             LEFT JOIN customers cu ON cu.id = o.customer_id
             WHERE o.deleted_at IS NULL
               AND o.status <> 'CANCELLED'
-              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT')
               AND COALESCE(o.unit_price_vnd, 0) > 0
               AND ($ym IS NULL OR ({SellerOrderPeriodYmSql}) = $ym)
               AND ({ResolvedOrderSellerIdSql}) = $sid
@@ -726,7 +726,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
         const string matchInstallerWhere = @"
             o.deleted_at IS NULL
             AND o.status <> 'CANCELLED'
-            AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+            AND COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT')
             AND (o.installer_employee_id = e.id OR (o.installer_employee_id IS NULL AND LOWER(TRIM(COALESCE(o.installer, ''))) = LOWER(TRIM(e.full_name))))";
 
         return Read(c, $@"
@@ -806,7 +806,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             LEFT JOIN products p ON p.id = COALESCE(l.product_id, o.product_id)
             WHERE o.deleted_at IS NULL
               AND o.status <> 'CANCELLED'
-              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT')
               AND (o.installer_employee_id = $e OR (o.installer_employee_id IS NULL AND $ename <> '' AND LOWER(TRIM(COALESCE(o.installer, ''))) = LOWER(TRIM($ename))))
             ORDER BY o.id DESC, l.id ASC",
             r => new InstallerWorkLogItem(

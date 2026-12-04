@@ -318,6 +318,10 @@ CREATE TABLE IF NOT EXISTS stock_units(
   warehouse_id INTEGER REFERENCES warehouses(id),
   customer_id INTEGER REFERENCES customers(id),
   employee_id INTEGER REFERENCES employees(id),
+  consigned_order_id INTEGER REFERENCES v7_orders(id),
+  consigned_holder_type TEXT NOT NULL DEFAULT '',
+  consigned_supplier_id INTEGER REFERENCES suppliers(id),
+  consigned_holder_name TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   CHECK(
@@ -408,6 +412,9 @@ CREATE TABLE IF NOT EXISTS v7_orders(
   notes TEXT NOT NULL DEFAULT '',
   imei TEXT,
   activated_at TEXT,
+  consignment_holder_type TEXT NOT NULL DEFAULT '',
+  consignment_supplier_id INTEGER REFERENCES suppliers(id),
+  parent_consignment_order_id INTEGER REFERENCES v7_orders(id),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT
 );
@@ -429,7 +436,11 @@ CREATE TABLE IF NOT EXISTS v7_order_lines(
   activation_id INTEGER REFERENCES activations(id),
   renewal_id INTEGER REFERENCES renewals(id),
   prev_expiry TEXT NOT NULL DEFAULT '',
-  new_expiry TEXT NOT NULL DEFAULT ''
+  new_expiry TEXT NOT NULL DEFAULT '',
+  consignment_line_status TEXT NOT NULL DEFAULT '',
+  consumed_by_order_id INTEGER REFERENCES v7_orders(id),
+  returned_at TEXT NOT NULL DEFAULT '',
+  returned_warehouse_id INTEGER REFERENCES warehouses(id)
 );
 CREATE INDEX IF NOT EXISTS ix_v7_order_lines_order ON v7_order_lines(order_id);
 

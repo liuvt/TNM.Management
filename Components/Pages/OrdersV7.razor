@@ -11,13 +11,13 @@
 <PageTitle>Đơn hàng · TNM.Management</PageTitle>
 <div class="page-head">
     <div>
-        <div class="eyebrow">KINH DOANH / TRUNG TÂM ĐƠN HÀNG (LẮP ĐẶT · THƯƠNG MẠI · GIA HẠN)</div>
+        <div class="eyebrow">KINH DOANH / TRUNG TÂM ĐƠN HÀNG (LẮP ĐẶT · THƯƠNG MẠI · GIA HẠN · KÝ GỬI)</div>
         <div class="page-title-with-help">
             <h1 style="margin:0">Đơn hàng</h1>
             <button type="button"
                     class="help-icon-btn"
                     data-confirm="none"
-                    title="Hỗ trợ · Xem quy trình 3 loại Đơn hàng (Lắp đặt · Thương mại · Gia hạn)"
+                    title="Hỗ trợ · Xem quy trình 4 loại Đơn hàng (Lắp đặt · Thương mại · Gia hạn · Ký gửi)"
                     aria-label="Hỗ trợ quy trình Đơn hàng"
                     @onclick="() => showWorkflowHelp = true">
                 <AppIcon Name="help" Size="17" />
@@ -40,6 +40,9 @@
         <button type="button" class="btn secondary" data-confirm="none" @onclick='() => OpenCreateModalWithKind("RENEWAL")'>
             🔄 + Đơn gia hạn
         </button>
+        <button type="button" class="btn secondary" style="border-color:#8b5cf6;color:#6d28d9;font-weight:700" data-confirm="none" @onclick='() => OpenCreateModalWithKind("CONSIGNMENT")'>
+            📤 + Đơn ký gửi
+        </button>
         <button type="button" class="btn secondary" data-confirm="none" @onclick="OpenQuickPasteModal">
             📋 Dán tin nhắn NVBH
         </button>
@@ -57,17 +60,19 @@
         <div class="so-modal" style="max-width:1120px" @onclick:stopPropagation="true">
             <div class="so-modal-head">
                 <div>
-                    <div class="eyebrow">TẠO ĐƠN HÀNG MỚI · CHỌN 1 TRONG 3 LOẠI ĐƠN NGHIỆP VỤ</div>
+                    <div class="eyebrow">TẠO ĐƠN HÀNG MỚI · CHỌN 1 TRONG 4 LOẠI ĐƠN NGHIỆP VỤ</div>
                     <h2 style="margin:0.15rem 0 0 0">
-                        @(createOrderKind == "RENEWAL"
-                            ? "3/ Tạo Đơn gia hạn thiết bị (1T / 3T / 12T / Đánh mốc thời gian)"
-                            : createOrderKind == "COMMERCIAL"
-                                ? "2/ Tạo Đơn bán thương mại (Giá thương mại · Không tính công lắp)"
-                                : "1/ Tạo Đơn lắp đặt & Điều phối kho / ĐV lắp đặt")
+                        @(createOrderKind == "CONSIGNMENT"
+                            ? "4/ Tạo Đơn ký gửi thiết bị (Kỹ thuật / NCC / Đại lý giữ — Chưa tính công nợ)"
+                            : createOrderKind == "RENEWAL"
+                                ? "3/ Tạo Đơn gia hạn thiết bị (1T / 3T / 12T / Đánh mốc thời gian)"
+                                : createOrderKind == "COMMERCIAL"
+                                    ? "2/ Tạo Đơn bán thương mại (Giá thương mại · Không tính công lắp)"
+                                    : "1/ Tạo Đơn lắp đặt & Điều phối kho / ĐV lắp đặt")
                     </h2>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    @if(createOrderKind != "RENEWAL")
+                    @if(createOrderKind is "INSTALL" or "COMMERCIAL")
                     {
                         <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showQuickPaste = !showQuickPaste">
                             @(showQuickPaste ? "Ẩn dán tin nhắn" : "📋 Dán nhanh tin nhắn NV bán hàng")
@@ -78,14 +83,14 @@
             </div>
 
             <div class="so-modal-body">
-                @* Bộ chọn 3 loại đơn hàng *@
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:1rem">
+                @* Bộ chọn 4 loại đơn hàng *@
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:1rem">
                     <button type="button"
                             data-confirm="none"
                             @onclick='() => SwitchCreateOrderKind("INSTALL")'
                             style="text-align:left;padding:11px 14px;border-radius:10px;cursor:pointer;border:2px solid @(createOrderKind == "INSTALL" ? "#2563eb" : "#cbd5e1");background:@(createOrderKind == "INSTALL" ? "#eff6ff" : "#ffffff")">
                         <div style="font-weight:800;font-size:0.95rem;color:@(createOrderKind == "INSTALL" ? "#1d4ed8" : "#0f172a")">🔧 1/ Đơn lắp đặt</div>
-                        <div style="font-size:0.8rem;color:#475569;margin-top:3px">Điều phối Kho &amp; ĐV lắp đặt, áp <strong>Giá có lắp</strong> theo Nhóm KH (tự tính gói nhiều năm), kích hoạt IMEI.</div>
+                        <div style="font-size:0.8rem;color:#475569;margin-top:3px">Điều phối Kho &amp; ĐV lắp đặt, áp <strong>Giá có lắp</strong> theo Nhóm KH, kích hoạt IMEI.</div>
                     </button>
                     <button type="button"
                             data-confirm="none"
@@ -99,7 +104,14 @@
                             @onclick='() => SwitchCreateOrderKind("RENEWAL")'
                             style="text-align:left;padding:11px 14px;border-radius:10px;cursor:pointer;border:2px solid @(createOrderKind == "RENEWAL" ? "#15803d" : "#cbd5e1");background:@(createOrderKind == "RENEWAL" ? "#f0fdf4" : "#ffffff")">
                         <div style="font-weight:800;font-size:0.95rem;color:@(createOrderKind == "RENEWAL" ? "#15803d" : "#0f172a")">🔄 3/ Đơn gia hạn</div>
-                        <div style="font-size:0.8rem;color:#475569;margin-top:3px">Tra ngược Thiết bị đến hạn / thiếu đơn, chọn 1 hoặc nhiều xe, gia hạn <strong>1T / 3T / 12T</strong> hoặc <strong>đánh mốc ngày</strong>.</div>
+                        <div style="font-size:0.8rem;color:#475569;margin-top:3px">Tra ngược Thiết bị đến hạn / thiếu đơn, chọn 1 hoặc nhiều xe, gia hạn <strong>1T / 3T / 12T</strong>.</div>
+                    </button>
+                    <button type="button"
+                            data-confirm="none"
+                            @onclick='() => SwitchCreateOrderKind("CONSIGNMENT")'
+                            style="text-align:left;padding:11px 14px;border-radius:10px;cursor:pointer;border:2px solid @(createOrderKind == "CONSIGNMENT" ? "#7c3aed" : "#cbd5e1");background:@(createOrderKind == "CONSIGNMENT" ? "#f5f3ff" : "#ffffff")">
+                        <div style="font-weight:800;font-size:0.95rem;color:@(createOrderKind == "CONSIGNMENT" ? "#6d28d9" : "#0f172a")">📤 4/ Đơn ký gửi</div>
+                        <div style="font-size:0.8rem;color:#475569;margin-top:3px">Xuất trước cho <strong>Kỹ thuật / NCC / Đại lý</strong> giữ — ghi nhận cột <strong>Ký gửi</strong> trên Kho, <code>0 ₫</code> công nợ đến khi lắp.</div>
                     </button>
                 </div>
 
@@ -414,6 +426,195 @@
                         }
                     }
                 }
+                else if(createOrderKind == "CONSIGNMENT")
+                {
+                    <div style="margin-bottom:0.9rem;padding:0.8rem 1rem;background:#f5f3ff;border:1px solid #c4b5fd;border-left:4px solid #7c3aed;border-radius:8px;font-size:0.88rem;color:#4c1d95">
+                        <strong>📤 Quy tắc Đơn ký gửi chuẩn ERP (`KG7`):</strong>
+                        Hệ thống chuyển ngay thiết bị từ <strong>Tồn trong kho (Khả dụng)</strong> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong> trên trang Kho, gắn rõ tên người giữ, <strong>CHƯA tính công nợ (`0 ₫`)</strong> và <strong>CHƯA trôi hạn thuê bao</strong>. Khi ở dưới lắp xong bao nhiêu máy gửi <code>BSX + IMEI</code> về thì nghiệm thu ghi công nợ đúng bấy nhiêu máy; máy trả lại bấm thu hồi về kho.
+                    </div>
+
+                    <div class="form-grid">
+                        <label>Đối tượng nhận giữ thiết bị ký gửi *
+                            <select @bind="consignHolderType">
+                                <option value="TECHNICIAN">1. Kỹ thuật nội bộ nhận giữ (Tủ đồ Kỹ thuật)</option>
+                                <option value="CUSTOMER">2. Đại lý / HTX / Khách hàng nhận ký gửi</option>
+                                <option value="SUPPLIER">3. Nhà cung cấp (NCC) nhận giữ đi lắp</option>
+                                <option value="PARTNER">4. Đối tác / CTV lắp đặt ngoài</option>
+                            </select>
+                        </label>
+                        <label>Kho xuất ký gửi *
+                            <select @bind="createWarehouse">
+                                @foreach(var w in warehouses)
+                                {
+                                    <option value="@w.Id">@w.Name (@w.Code)</option>
+                                }
+                            </select>
+                        </label>
+
+                        @if(consignHolderType == "TECHNICIAN")
+                        {
+                            <label>Chọn Nhân sự Kỹ thuật nhận giữ *
+                                <select @bind="consignTechnicianEmpId">
+                                    <option value="0">— Chọn Kỹ thuật nhận thiết bị —</option>
+                                    @foreach(var emp in installers)
+                                    {
+                                        <option value="@emp.Id">@emp.Code — @emp.Name (@emp.Department)</option>
+                                    }
+                                </select>
+                            </label>
+                            <label>Đơn vị / KH dự kiến lắp (Tùy chọn — có thể chọn sau khi lắp)
+                                <select @bind="customer" @bind:after="OnCustomerChanged">
+                                    <option value="0">— Chưa xác định KH (Kỹ thuật giữ lắp lẻ nhiều khách) —</option>
+                                    @foreach(var x in SelectableCustomers)
+                                    {
+                                        <option value="@x.Id">@x.Code — @x.B2BDisplayName</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                        else if(consignHolderType == "SUPPLIER")
+                        {
+                            <label>Chọn Nhà cung cấp (NCC) nhận giữ *
+                                <select @bind="consignSupplierId">
+                                    <option value="0">— Chọn Nhà cung cấp (NCC) —</option>
+                                    @foreach(var s in suppliers)
+                                    {
+                                        <option value="@s.Id">@s.Name</option>
+                                    }
+                                </select>
+                            </label>
+                            <label>Đơn vị / KH dự kiến lắp (Tùy chọn — có thể chọn sau khi lắp)
+                                <select @bind="customer" @bind:after="OnCustomerChanged">
+                                    <option value="0">— Chưa xác định KH (NCC giữ đi lắp nhiều nơi) —</option>
+                                    @foreach(var x in SelectableCustomers)
+                                    {
+                                        <option value="@x.Id">@x.Code — @x.B2BDisplayName</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                        else if(consignHolderType == "PARTNER")
+                        {
+                            <label>Tên Đối tác / CTV nhận giữ *
+                                <input @bind="consignPartnerName" placeholder="VD: Anh Tuấn (Đối tác lắp đặt Đồng Nai)..." />
+                            </label>
+                            <label>Đơn vị / KH dự kiến lắp (Tùy chọn)
+                                <select @bind="customer" @bind:after="OnCustomerChanged">
+                                    <option value="0">— Chưa xác định KH cụ thể —</option>
+                                    @foreach(var x in SelectableCustomers)
+                                    {
+                                        <option value="@x.Id">@x.Code — @x.B2BDisplayName</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                        else
+                        {
+                            <label>Đại lý / HTX / Khách hàng nhận ký gửi *
+                                <select @bind="customer" @bind:after="OnCustomerChanged">
+                                    <option value="0">— Chọn Đại lý / HTX / Khách hàng —</option>
+                                    @foreach(var x in SelectableCustomers)
+                                    {
+                                        <option value="@x.Id">@x.Code — @x.B2BDisplayName @(string.IsNullOrWhiteSpace(x.Group) || x.Group == "-" ? "" : $"[{x.Group}]")</option>
+                                    }
+                                </select>
+                            </label>
+                            <label>Người nhận trực tiếp tại Đại lý / KH
+                                <input @bind="contactName" placeholder="Họ tên người nhận ký gửi..." />
+                            </label>
+                        }
+
+                        <label>Số điện thoại liên hệ người giữ
+                            <input @bind="customerPhone" placeholder="SĐT Kỹ thuật / NCC / Đại lý..." />
+                        </label>
+                        <label>Địa chỉ giao / nơi giữ thiết bị
+                            <input @bind="address" placeholder="Địa chỉ nhận hàng ký gửi..." />
+                        </label>
+                        <label>Nhân viên bán hàng phụ trách
+                            <select @bind="createSellerId" @bind:after="OnCreateSellerChanged">
+                                <option value="0">— Chọn nhân viên bán hàng —</option>
+                                @foreach(var sl in sellerChoices)
+                                {
+                                    <option value="@sl.Id">@sl.Code — @sl.Name</option>
+                                }
+                            </select>
+                        </label>
+                        <label>Ghi chú Đơn ký gửi
+                            <input @bind="notes" placeholder="VD: Xuất ký gửi lô 10 thiết bị tháng 12..." />
+                        </label>
+                        <label class="checkbox-row">
+                            <input type="checkbox" @bind="createNoInstallFee" /> Áp đơn giá dự kiến theo Giá thương mại (Không công lắp)
+                        </label>
+                    </div>
+
+                    <div style="margin-top:1rem;border-top:1px solid #e2e8f0;padding-top:0.85rem">
+                        <h3 style="font-size:0.95rem;margin:0 0 0.5rem 0">Danh sách thiết bị xuất ký gửi (Chọn theo Số lượng hoặc dán danh sách IMEI)</h3>
+                        <div class="form-grid">
+                            <label style="grid-column:span 2">Chọn sản phẩm xuất ký gửi *
+                                <select @bind="product" @bind:after="OnDraftProductPickChanged">
+                                    <option value="0">— Chọn sản phẩm trong Kho —</option>
+                                    @foreach(var x in products.Where(p => p.Kind == "GOODS"))
+                                    {
+                                        <option value="@x.Id">@x.Sku — @x.Name [Tồn khả dụng: @x.StockInHand.ToString("N0")] @(x.IsSerialized ? "(Có IMEI)" : "(Theo SL)")</option>
+                                    }
+                                </select>
+                            </label>
+                            <label>Số lượng ký gửi *
+                                <input type="number" min="1" max="200" @bind="draftQty" />
+                            </label>
+                            <label>Đơn giá dự kiến khi nghiệm thu (VND)
+                                <input type="number" min="0" step="1000" value="@EffectivePendingDraftPrice" @onchange="e => OnPendingDraftPriceEdited(e.Value?.ToString())" style="font-weight:700" />
+                            </label>
+                            <label style="grid-column:span 3">Danh sách mã IMEI xuất ký gửi cụ thể (Tùy chọn — mỗi dòng 1 mã hoặc cách nhau dấu phẩy; để trống nếu xuất theo Số lượng)
+                                <textarea @bind="consignRawImeis" rows="2" placeholder="VD: 1200013391, 1200013392... (Nếu để trống hệ thống tự rút đủ Số lượng thiết bị từ Kho khả dụng)"></textarea>
+                            </label>
+                            <div style="display:flex;align-items:flex-end">
+                                <button type="button" class="btn secondary" data-confirm="none" @onclick="AddConsignmentDraftLines">+ Thêm vào danh sách ký gửi</button>
+                            </div>
+                        </div>
+
+                        @if(draftLines.Count > 0)
+                        {
+                            <div class="table-wrap" style="margin-top:0.75rem">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>STT</th>
+                                            <th>Mã SP &amp; Tên thiết bị</th>
+                                            <th>Tồn khả dụng</th>
+                                            <th>Mã IMEI chỉ định</th>
+                                            <th>Số lượng</th>
+                                            <th>Đơn giá dự kiến (khi lắp)</th>
+                                            <th>Xóa</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @for(var idx = 0; idx < draftLines.Count; idx++)
+                                        {
+                                            var dIdx = idx;
+                                            var item = draftLines[dIdx];
+                                            var p = products.FirstOrDefault(x => x.Id == item.ProductId);
+                                            var uPrice = item.CustomUnitPrice ?? (customer > 0 ? Orders.PreviewUnitPrice(customer, item.ProductId, includeInstallPrice: !createNoInstallFee, durationMonths: 12) : 0);
+                                            <tr>
+                                                <td><strong>@(dIdx + 1)</strong></td>
+                                                <td><strong>@(p?.Sku ?? "—")</strong> — @(p?.Name ?? "—")</td>
+                                                <td><span class="chip @(p is not null && p.StockInHand >= item.Quantity ? "green-chip" : "orange-chip")">Tồn: @(p?.StockInHand.ToString("N0") ?? "0")</span></td>
+                                                <td><strong style="color:#6d28d9">@(string.IsNullOrWhiteSpace(item.Imei) ? "Tự rút từ Kho khi tạo đơn" : item.Imei)</strong></td>
+                                                <td><strong>@item.Quantity</strong></td>
+                                                <td>
+                                                    <input type="number" min="0" step="1000" value="@uPrice" @onchange="e => UpdateDraftCustomPrice(dIdx, e.Value?.ToString())" style="max-width:135px;font-weight:700" />
+                                                </td>
+                                                <td>
+                                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => RemoveDraftLine(dIdx)">✕</button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                }
                 else
                 {
                     @* LUỒNG 1 (ĐƠN LẮP ĐẶT) & LUỒNG 2 (ĐƠN BÁN THƯƠNG MẠI) *@
@@ -434,6 +635,38 @@
                             <div style="display:flex;gap:8px;margin-top:0.5rem">
                                 <button type="button" class="btn btn-sm" data-confirm="none" @onclick="ParseSellerText">Tự động điền vào đơn hàng</button>
                                 <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="FillSampleSellerText">Điền mẫu thử nghiệm</button>
+                            </div>
+                        </div>
+                    }
+
+                    @if(consignedChoices.Count > 0)
+                    {
+                        var groupedKgOrders = consignedChoices
+                            .GroupBy(c => (c.ConsignmentOrderId, c.ConsignmentOrderCode, c.HolderDisplay))
+                            .ToList();
+                        <div style="margin-bottom:0.9rem;padding:0.75rem 1rem;background:#f5f3ff;border:1px solid #c4b5fd;border-left:4px solid #7c3aed;border-radius:8px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                                <strong style="color:#5b21b6;font-size:0.9rem">
+                                    📤 Mục Ký gửi trước thiết bị: Hiện có @consignedChoices.Sum(x => x.AvailableQty) thiết bị đang ký gửi ở Kỹ thuật / NCC / Đại lý (@groupedKgOrders.Count đơn KG7)
+                                </strong>
+                                @if(createParentConsignmentId > 0)
+                                {
+                                    <span class="chip" style="background:#ede9fe;color:#5b21b6;font-weight:700">
+                                        Đã liên kết nguồn ký gửi: @(consignedChoices.FirstOrDefault(x => x.ConsignmentOrderId == createParentConsignmentId)?.ConsignmentOrderCode ?? $"#{createParentConsignmentId}")
+                                        <button type="button" style="border:none;background:none;cursor:pointer;color:#dc2626;font-weight:800;margin-left:4px" data-confirm="none" @onclick="() => createParentConsignmentId = 0">✕</button>
+                                    </span>
+                                }
+                            </div>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+                                <select value="@pickedConsignedLineId" @onchange="OnPickConsignedDeviceForOrder" style="flex:1;min-width:280px;background:#fff">
+                                    <option value="0">— Chọn thiết bị từ nguồn đã Ký gửi (hoặc nhập IMEI bình thường sau khi lắp, hệ thống tự đối khớp) —</option>
+                                    @foreach(var ch in consignedChoices)
+                                    {
+                                        <option value="@ch.ConsignmentLineId">
+                                            [@ch.ConsignmentOrderCode · @ch.HolderDisplay] @ch.ProductSku — @ch.ProductName · @(string.IsNullOrWhiteSpace(ch.Imei) ? $"SL: {ch.AvailableQty}" : $"IMEI: {ch.Imei}")
+                                        </option>
+                                    }
+                                </select>
                             </div>
                         </div>
                     }
@@ -460,7 +693,7 @@
                         <label>Đơn vị / Khách hàng (HTX / Đại lý / Khách lẻ) *
                             <select @bind="customer" @bind:after="OnCustomerChanged">
                                 <option value="0">— Chọn Đơn vị / Khách hàng —</option>
-                                @foreach(var x in customers)
+                                @foreach(var x in SelectableCustomers)
                                 {
                                     <option value="@x.Id">@x.Code — @x.B2BDisplayName @(string.IsNullOrWhiteSpace(x.Group) || x.Group == "-" ? "" : $"[{x.Group}]")</option>
                                 }
@@ -469,7 +702,7 @@
                         <label>Tra nhanh ĐV/KH theo SĐT đăng ký
                             <select @bind="customer" @bind:after="OnCustomerChanged">
                                 <option value="0">— Chọn theo SĐT ĐV/KH —</option>
-                                @foreach(var x in customers)
+                                @foreach(var x in SelectableCustomers)
                                 {
                                     <option value="@x.Id">@(string.IsNullOrWhiteSpace(x.Phone) ? $"Chưa có SĐT ({x.Code} - {x.Name})" : $"{x.Phone} — {x.Name}")</option>
                                 }
@@ -725,7 +958,23 @@
             </div>
 
             <div class="so-modal-footer">
-                @if(createOrderKind == "RENEWAL")
+                @if(createOrderKind == "CONSIGNMENT")
+                {
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                        <span class="chip" style="background:#ede9fe;color:#5b21b6;font-weight:700;padding:6px 10px">
+                            📤 CHUYỂN SANG CỘT KÝ GỬI TRÊN KHO · 0 ₫ CÔNG NỢ
+                        </span>
+                        <button class="btn"
+                                style="background:#7c3aed;border-color:#7c3aed"
+                                data-confirm="add"
+                                data-confirm-title="Xác nhận Tạo Đơn ký gửi thiết bị"
+                                data-confirm-msg="Xác nhận xuất thiết bị sang trạng thái Ký gửi / Kỹ thuật giữ trên Kho (chưa ghi nhận công nợ cho đến khi báo lắp thực tế)?"
+                                @onclick="CreateConsignmentSubmit">
+                            📤 Tạo Đơn ký gửi &amp; Ghi nhận Kho Ký gửi
+                        </button>
+                    </div>
+                }
+                else if(createOrderKind == "RENEWAL")
                 {
                     <button class="btn"
                             disabled="@(selectedRenewIds.Count == 0)"
@@ -784,17 +1033,17 @@
     <div class="panel-head">
         <div>
             <h2>Danh sách Đơn hàng</h2>
-            <p>Đang hiển thị <strong>@FilteredOrders.Count</strong> / @orders.Count đơn hàng · Tổng doanh thu danh sách lọc: <strong style="color:#0284c7">@FilteredOrders.Where(x => x.Status != "CANCELLED").Sum(x => x.Price).ToString("N0") ₫</strong>.</p>
+            <p>Đang hiển thị <strong>@FilteredOrders.Count</strong> / @orders.Count đơn hàng · Tổng doanh thu danh sách lọc: <strong style="color:#0284c7">@FilteredOrders.Where(x => x.Status != "CANCELLED" && x.OrderKind != "CONSIGNMENT").Sum(x => x.Price).ToString("N0") ₫</strong>.</p>
         </div>
         <div class="button-group">
             <button type="button" class="btn" data-confirm="none" @onclick='() => OpenCreateModalWithKind("INSTALL")'>+ Tạo đơn hàng</button>
             <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportOrdersExcel">
-                📥 Xuất Excel @(soKindFilter == "INSTALL" ? "Đơn lắp đặt" : soKindFilter == "COMMERCIAL" ? "Đơn thương mại" : soKindFilter == "RENEWAL" ? "Đơn gia hạn" : "Đơn hàng") (@FilteredOrders.Count)
+                📥 Xuất Excel @(soKindFilter == "INSTALL" ? "Đơn lắp đặt" : soKindFilter == "COMMERCIAL" ? "Đơn thương mại" : soKindFilter == "RENEWAL" ? "Đơn gia hạn" : soKindFilter == "CONSIGNMENT" ? "Đơn ký gửi" : "Đơn hàng") (@FilteredOrders.Count)
             </button>
         </div>
     </div>
 
-    @* Tabs lọc nhanh 3 loại đơn hàng *@
+    @* Tabs lọc nhanh 4 loại đơn hàng *@
     <div class="tabs" style="margin-bottom:10px">
         <button type="button" class="@(soKindFilter == "ALL" ? "selected" : "")" @onclick='() => SetOrderKindFilter("ALL")'>
             Tất cả đơn (@orders.Count)
@@ -807,6 +1056,9 @@
         </button>
         <button type="button" class="@(soKindFilter == "RENEWAL" ? "selected" : "")" @onclick='() => SetOrderKindFilter("RENEWAL")'>
             🔄 3/ Đơn gia hạn (@orders.Count(x => x.OrderKind == "RENEWAL"))
+        </button>
+        <button type="button" class="@(soKindFilter == "CONSIGNMENT" ? "selected" : "")" @onclick='() => SetOrderKindFilter("CONSIGNMENT")'>
+            📤 4/ Đơn ký gửi (@orders.Count(x => x.OrderKind == "CONSIGNMENT"))
         </button>
     </div>
 
@@ -901,9 +1153,18 @@
                         <td><strong>@stt</strong></td>
                         <td>
                             <div><strong>@o.Code</strong></div>
-                            <span class="chip @(o.OrderKind == "RENEWAL" ? "green-chip" : o.OrderKind == "COMMERCIAL" ? "orange-chip" : "blue-chip")" style="margin-top:2px">
+                            <span class="chip @(o.OrderKind == "RENEWAL" ? "green-chip" : o.OrderKind == "COMMERCIAL" ? "orange-chip" : o.OrderKind == "CONSIGNMENT" ? "" : "blue-chip")"
+                                  style="@(o.OrderKind == "CONSIGNMENT" ? "margin-top:2px;background:#ede9fe;color:#5b21b6;font-weight:700" : "margin-top:2px")">
                                 @o.OrderKindDisplay
                             </span>
+                            @if(!string.IsNullOrWhiteSpace(o.ParentConsignmentOrderCode))
+                            {
+                                <div><small style="color:#6d28d9;font-weight:700">📤 Từ: @o.ParentConsignmentOrderCode</small></div>
+                            }
+                            @if(o.OrderKind == "CONSIGNMENT")
+                            {
+                                <div><small style="color:#5b21b6;font-weight:600">Lắp @o.ConsignmentInstalledQty · Trả @o.ConsignmentReturnedQty · Giữ @o.ConsignmentHeldQty</small></div>
+                            }
                             @if(o.IsImmutable)
                             {
                                 @if(o.HasMissingImei)
@@ -1068,7 +1329,30 @@
                             }
                         </td>
                         <td class="catalog-row-actions">
-                            @if(o.OrderKind == "RENEWAL")
+                            @if(o.OrderKind == "CONSIGNMENT")
+                            {
+                                <div style="display:flex;flex-direction:column;gap:5px;min-width:152px">
+                                    <button type="button" class="btn @(o.ConsignmentHeldQty > 0 && o.Status != "CANCELLED" ? "" : "secondary") btn-sm" style="@(o.ConsignmentHeldQty > 0 && o.Status != "CANCELLED" ? "background:#7c3aed;border-color:#7c3aed" : "")" data-confirm="none" @onclick="() => OpenOrderModal(o.Id)">
+                                        @(o.ConsignmentHeldQty > 0 && o.Status != "CANCELLED" ? $"📤 Báo lắp / Trả kho ({o.ConsignmentHeldQty})" : "👁 Xem Đơn ký gửi")
+                                    </button>
+                                    @if(o.ConsignmentInstalledQty == 0 && o.Status != "CANCELLED")
+                                    {
+                                        @if(canSoftDeleteOrder)
+                                        {
+                                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="Xác nhận Hủy / Xóa mềm Đơn ký gửi" data-confirm-msg="@($"Thu hồi toàn bộ thiết bị ký gửi của đơn {o.Code} về Kho khả dụng và xóa mềm đơn?")" @onclick="() => QuickSoftDeleteOrder(o.Id)">
+                                                ↩ Thu hồi &amp; Xóa mềm
+                                            </button>
+                                        }
+                                        else
+                                        {
+                                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="Xác nhận Hủy Đơn ký gửi" data-confirm-msg="@($"Hủy đơn ký gửi {o.Code} và trả toàn bộ thiết bị về Kho khả dụng?")" @onclick="() => QuickCancelOrder(o.Id)">
+                                                ↩ Hủy &amp; Hoàn kho
+                                            </button>
+                                        }
+                                    }
+                                </div>
+                            }
+                            else if(o.OrderKind == "RENEWAL")
                             {
                                 <div style="display:flex;flex-direction:column;gap:5px;min-width:140px">
                                     <button type="button" class="btn @(!o.IsAccountingLocked || isMainDev ? "" : "secondary") btn-sm" data-confirm="none" @onclick="() => OpenOrderModal(o.Id)">
@@ -1194,9 +1478,11 @@
                         }
                     </h2>
                     <p>
-                        @(SelectedOrder.OrderKind == "RENEWAL"
-                            ? "Chi tiết Đơn gia hạn thiết bị, danh sách xe và mốc thời gian gia hạn đã đồng bộ sang Thiết bị & Kế toán."
-                            : "Cập nhật thông tin, điều phối kho / ĐV lắp đặt, chỉnh đơn giá bán thực tế, nhập Số IMEI & xác nhận Hoàn thành đơn.")
+                        @(SelectedOrder.OrderKind == "CONSIGNMENT"
+                            ? "Theo dõi thiết bị đang ký gửi ngoài kho — Báo lắp / Nghiệm thu từng đợt (chỉ ghi công nợ phần đã lắp) hoặc Thu hồi máy chưa lắp về Kho."
+                            : SelectedOrder.OrderKind == "RENEWAL"
+                                ? "Chi tiết Đơn gia hạn thiết bị, danh sách xe và mốc thời gian gia hạn đã đồng bộ sang Thiết bị & Kế toán."
+                                : "Cập nhật thông tin, điều phối kho / ĐV lắp đặt, chỉnh đơn giá bán thực tế, nhập Số IMEI & xác nhận Hoàn thành đơn.")
                     </p>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -1213,7 +1499,237 @@
                     </div>
                 }
 
-                @if(SelectedOrder.OrderKind == "RENEWAL")
+                @if(SelectedOrder.OrderKind == "CONSIGNMENT")
+                {
+                    var heldLines = SelectedOrder.Lines.Where(l => string.IsNullOrWhiteSpace(l.ConsignmentLineStatus) || l.ConsignmentLineStatus == "HELD").ToList();
+                    var canProcessKg = heldLines.Count > 0 && SelectedOrder.Status != "CANCELLED";
+
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:14px">
+                        <div style="padding:11px 14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1">
+                            <small style="color:#475569;font-weight:600">NGƯỜI GIỮ &amp; KHO XUẤT</small>
+                            <div style="font-weight:800;color:#0f172a;margin-top:2px">@SelectedOrder.ConsignmentHolderDisplay</div>
+                            <small style="color:#64748b">Kho xuất: @(SelectedOrder.Warehouse ?? "—")</small>
+                        </div>
+                        <div style="padding:11px 14px;border-radius:10px;background:#f5f3ff;border:1px solid #c4b5fd">
+                            <small style="color:#5b21b6;font-weight:700">ĐANG KÝ GỬI (CHƯA CÔNG NỢ)</small>
+                            <div style="font-size:1.25rem;font-weight:900;color:#6d28d9;margin-top:2px">@SelectedOrder.ConsignmentHeldQty / @SelectedOrder.ConsignmentTotalQty SP</div>
+                            <small style="color:#5b21b6">Công nợ phần đang giữ: <strong>0 ₫</strong></small>
+                        </div>
+                        <div style="padding:11px 14px;border-radius:10px;background:#f0fdf4;border:1px solid #86efac">
+                            <small style="color:#166534;font-weight:700">ĐÃ BÁO LẮP &amp; LÊN CÔNG NỢ</small>
+                            <div style="font-size:1.25rem;font-weight:900;color:#15803d;margin-top:2px">@SelectedOrder.ConsignmentInstalledQty SP</div>
+                            <small style="color:#166534">Đã tách đơn nghiệm thu &amp; Hóa đơn SALE</small>
+                        </div>
+                        <div style="padding:11px 14px;border-radius:10px;background:#fff7ed;border:1px solid #fdba74">
+                            <small style="color:#9a3412;font-weight:700">ĐÃ TRẢ LẠI VỀ KHO</small>
+                            <div style="font-size:1.25rem;font-weight:900;color:#c2410c;margin-top:2px">@SelectedOrder.ConsignmentReturnedQty SP</div>
+                            <small style="color:#9a3412">Cộng trả về Tồn kho khả dụng (0 ₫)</small>
+                        </div>
+                    </div>
+
+                    @if(canProcessKg)
+                    {
+                        <div style="margin-bottom:14px;padding:12px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px">
+                            <div style="font-weight:800;color:#1e293b;margin-bottom:8px">
+                                📋 Thông tin Nghiệm thu đợt lắp đặt (chỉ áp dụng cho các dòng được tích chọn ở bảng dưới khi bấm Báo lắp)
+                            </div>
+                            <div class="form-grid">
+                                <label>Đơn vị / Khách hàng lắp thực tế (Ghi nhận Công nợ SALE) *
+                                    <select @bind="kgConsumeCustomerId">
+                                        <option value="0">— Chọn Đơn vị / Khách hàng lắp thực tế —</option>
+                                        @foreach(var cu in SelectableCustomers)
+                                        {
+                                            <option value="@cu.Id">@cu.Code — @cu.B2BDisplayName @(string.IsNullOrWhiteSpace(cu.Group) || cu.Group == "-" ? "" : $"[{cu.Group}]")</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>Loại đơn nghiệm thu sinh ra
+                                    <select @bind="kgConsumeOrderKind">
+                                        <option value="INSTALL">🔧 Đơn lắp đặt (SO7)</option>
+                                        <option value="COMMERCIAL">📦 Đơn bán thương mại (TM7 — Không công lắp)</option>
+                                    </select>
+                                </label>
+                                <label>Ngày lắp đặt / Kích hoạt *
+                                    <input type="date" @bind="activationDateInput" />
+                                </label>
+                                <label>Thời hạn thuê bao *
+                                    <select @bind="editDurationMonths">
+                                        <option value="12">1 năm (12 tháng)</option>
+                                        <option value="24">2 năm (24 tháng)</option>
+                                        <option value="36">3 năm (36 tháng)</option>
+                                        <option value="6">6 tháng</option>
+                                    </select>
+                                </label>
+                                <label>Họ tên chủ xe / Người liên hệ
+                                    <input @bind="editContactName" placeholder="Tên chủ xe / người liên hệ..." />
+                                </label>
+                                <label>Nhân viên bán hàng
+                                    <select @bind="editSellerId" @bind:after="OnEditSellerChanged">
+                                        <option value="0">— Chọn NV bán hàng —</option>
+                                        @foreach(var sl in sellerChoices)
+                                        {
+                                            <option value="@sl.Id">@sl.Code — @sl.Name</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>Kho nhận lại (nếu bấm Thu hồi về kho)
+                                    <select @bind="kgReturnWarehouseId">
+                                        @foreach(var w in warehouses)
+                                        {
+                                            <option value="@w.Id">@w.Name (@w.Code)</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>Ghi chú đợt nghiệm thu / thu hồi
+                                    <input @bind="kgBatchNote" placeholder="VD: Nghiệm thu đợt 1 lắp 4 xe..." />
+                                </label>
+                            </div>
+                        </div>
+                    }
+
+                    <datalist id="kg-stock-imeis-list">
+                        @foreach(var s in inStockUnits)
+                        {
+                            <option value="@s.Imei">@s.Sku — @s.Product (@s.Holder)</option>
+                        }
+                    </datalist>
+
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+                        <strong style="font-size:0.92rem">Danh sách từng thiết bị trong Đơn ký gửi @SelectedOrder.Code</strong>
+                        @if(canProcessKg)
+                        {
+                            <div style="display:flex;gap:6px">
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => SelectAllHeldKgLines(true)">☑ Chọn tất cả đang giữ (@heldLines.Count)</button>
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => SelectAllHeldKgLines(false)">☐ Bỏ chọn</button>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width:42px">Chọn</th>
+                                    <th>STT</th>
+                                    <th>Sản phẩm</th>
+                                    <th>Trạng thái ký gửi</th>
+                                    <th>SL xử lý</th>
+                                    <th>Số IMEI thực tế *</th>
+                                    <th>Biển số xe</th>
+                                    <th>Chủ xe / Số khung</th>
+                                    <th>Đơn giá nghiệm thu (VND)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for(var i = 0; i < SelectedOrder.Lines.Count; i++)
+                                {
+                                    var ln = SelectedOrder.Lines[i];
+                                    var isHeld = string.IsNullOrWhiteSpace(ln.ConsignmentLineStatus) || ln.ConsignmentLineStatus == "HELD";
+                                    var rep = GetOrCreateLineReport(ln);
+                                    var linePrice = GetLinePriceInput(ln);
+                                    var actionQty = GetKgActionQty(ln);
+                                    var isChecked = isHeld && selectedKgLineIds.Contains(ln.Id);
+                                    <tr style="@(ln.ConsignmentLineStatus == "INSTALLED" ? "background:#f0fdf4" : ln.ConsignmentLineStatus == "RETURNED" ? "background:#fff7ed;opacity:0.85" : isChecked ? "background:#f5f3ff" : "")">
+                                        <td>
+                                            @if(isHeld && SelectedOrder.Status != "CANCELLED")
+                                            {
+                                                <input type="checkbox" checked="@isChecked" @onchange="e => ToggleKgLineCheck(ln.Id, e.Value is true)" />
+                                            }
+                                            else
+                                            {
+                                                <span>—</span>
+                                            }
+                                        </td>
+                                        <td><strong>@(i + 1)</strong></td>
+                                        <td><strong>@ln.ProductSku</strong> — @ln.ProductName</td>
+                                        <td>
+                                            @if(ln.ConsignmentLineStatus == "INSTALLED")
+                                            {
+                                                <span class="chip green-chip">✅ Đã lắp đặt</span>
+                                                @if(ln.ConsumedByOrderId is > 0 && !string.IsNullOrWhiteSpace(ln.ConsumedByOrderCode))
+                                                {
+                                                    <div style="margin-top:3px">
+                                                        <button type="button" class="btn secondary btn-sm" style="padding:2px 7px;font-size:11px" data-confirm="none" @onclick="() => OpenOrderModal(ln.ConsumedByOrderId.Value)">
+                                                            ↗ @ln.ConsumedByOrderCode
+                                                        </button>
+                                                    </div>
+                                                }
+                                            }
+                                            else if(ln.ConsignmentLineStatus == "RETURNED")
+                                            {
+                                                <span class="chip orange-chip">↩ Đã trả về kho</span>
+                                                @if(!string.IsNullOrWhiteSpace(ln.ReturnedAt))
+                                                {
+                                                    <div><small style="color:#64748b">@ln.ReturnedAt</small></div>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                <span class="chip" style="background:#ede9fe;color:#5b21b6;font-weight:700">📤 Đang ký gửi</span>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if(isHeld && !ln.IsSerialized && ln.Quantity > 1)
+                                            {
+                                                <input type="number" min="1" max="@ln.Quantity" value="@actionQty" @onchange="e => SetKgActionQty(ln, e.Value?.ToString())" style="max-width:75px;font-weight:700" />
+                                                <small>/ @ln.Quantity</small>
+                                            }
+                                            else
+                                            {
+                                                <strong>@ln.Quantity</strong>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if(isHeld && ln.IsSerialized && SelectedOrder.Status != "CANCELLED")
+                                            {
+                                                <input list="kg-stock-imeis-list" value="@(rep.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) ? "" : rep.Imei)" @oninput="e => SetKgLineReportAndAutoCheck(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" @onchange="e => SetKgLineReportAndAutoCheck(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" placeholder="@(string.IsNullOrWhiteSpace(ln.Imei) || ln.Imei.StartsWith("KHO-") ? "Nhập IMEI lắp thực tế..." : ln.Imei)" style="min-width:140px;font-weight:700" />
+                                                @if(!string.IsNullOrWhiteSpace(ln.Imei) && ln.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    <div><small style="color:#6d28d9">Suất kho: @ln.Imei</small></div>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                <strong style="color:#0f766e">@(string.IsNullOrWhiteSpace(ln.Imei) ? "—" : ln.Imei)</strong>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if(isHeld && ln.IsSerialized && SelectedOrder.Status != "CANCELLED")
+                                            {
+                                                <input value="@rep.PlateNo" @oninput="e => SetKgLineReportAndAutoCheck(ln.Id, null, e.Value?.ToString() ?? string.Empty, null)" @onchange="e => SetKgLineReportAndAutoCheck(ln.Id, null, e.Value?.ToString() ?? string.Empty, null)" placeholder="VD: 51H-123.45" style="min-width:105px" />
+                                            }
+                                            else
+                                            {
+                                                <strong>@(string.IsNullOrWhiteSpace(ln.PlateNo) ? "—" : ln.PlateNo)</strong>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if(isHeld && ln.IsSerialized && SelectedOrder.Status != "CANCELLED")
+                                            {
+                                                <input value="@rep.VinNo" @onchange="e => SetKgLineReportAndAutoCheck(ln.Id, null, null, e.Value?.ToString() ?? string.Empty)" placeholder="Chủ xe / Số khung..." style="min-width:115px" />
+                                            }
+                                            else
+                                            {
+                                                @(string.IsNullOrWhiteSpace(ln.VinNo) ? "—" : ln.VinNo)
+                                            }
+                                        </td>
+                                        <td>
+                                            @if(isHeld && SelectedOrder.Status != "CANCELLED")
+                                            {
+                                                <input type="number" min="0" step="1000" value="@linePrice" @onchange="e => SetLinePriceInput(ln, e.Value?.ToString(), false)" style="max-width:125px;font-weight:700" />
+                                            }
+                                            else
+                                            {
+                                                <strong>@ln.UnitPrice.ToString("N0") ₫</strong>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else if(SelectedOrder.OrderKind == "RENEWAL")
                 {
                     var canEditRenOrd = (!SelectedOrder.IsAccountingLocked || isMainDev) && SelectedOrder.Status != "CANCELLED";
                     var liveRenOrdTotal = canEditRenOrd
@@ -1656,7 +2172,44 @@
 
             <div class="so-modal-footer">
                 <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center">
-                    @if(SelectedOrder.OrderKind == "RENEWAL")
+                    @if(SelectedOrder.OrderKind == "CONSIGNMENT")
+                    {
+                        @if(SelectedOrder.ConsignmentHeldQty > 0 && SelectedOrder.Status != "CANCELLED")
+                        {
+                            <button type="button"
+                                    class="btn"
+                                    disabled="@(selectedKgLineIds.Count == 0)"
+                                    data-confirm="add"
+                                    data-confirm-title="Xác nhận Báo lắp đặt &amp; Tách đơn nghiệm thu Công nợ"
+                                    data-confirm-msg="@($"Xác nhận nghiệm thu {SelectedKgActionTotalQty} thiết bị đã lắp từ đơn ký gửi {SelectedOrder.Code}, chuyển sang Đã lắp đặt / Kích hoạt và CHỈ ghi nhận Hóa đơn công nợ ({SelectedKgEstimatedTotalVnd:N0} ₫) cho đúng số thiết bị thực lắp này?")"
+                                    @onclick="ConsumeConsignmentSelectedBatch">
+                                ✅ Báo lắp / Nghiệm thu (@SelectedKgActionTotalQty SP · @SelectedKgEstimatedTotalVnd.ToString("N0") ₫)
+                            </button>
+                            <button type="button"
+                                    class="btn secondary"
+                                    style="border-color:#f97316;color:#c2410c;font-weight:700"
+                                    disabled="@(selectedKgLineIds.Count == 0)"
+                                    data-confirm="edit"
+                                    data-confirm-title="Xác nhận Thu hồi thiết bị ký gửi về Kho"
+                                    data-confirm-msg="@($"Thu hồi {SelectedKgActionTotalQty} thiết bị đang chọn từ đơn ký gửi {SelectedOrder.Code} trả về lại Tồn trong kho khả dụng (0 ₫ công nợ)?")"
+                                    @onclick="ReturnConsignmentSelectedLines">
+                                ↩ Thu hồi về kho (@SelectedKgActionTotalQty SP · 0 ₫)
+                            </button>
+                        }
+                        @if(SelectedOrder.ConsignmentInstalledQty == 0 && SelectedOrder.Status != "CANCELLED")
+                        {
+                            <button type="button"
+                                    class="btn secondary"
+                                    style="color:#dc2626;border-color:#fecaca"
+                                    data-confirm="delete"
+                                    data-confirm-title="Xác nhận Hủy Đơn ký gửi &amp; Hoàn trả toàn bộ về Kho"
+                                    data-confirm-msg="@($"Hủy Đơn ký gửi {SelectedOrder.Code} và hoàn trả toàn bộ thiết bị về lại Kho khả dụng?")"
+                                    @onclick="Cancel">
+                                🗑 Hủy đơn &amp; Hoàn kho tất cả
+                            </button>
+                        }
+                    }
+                    else if(SelectedOrder.OrderKind == "RENEWAL")
                     {
                         @if(isMainDev)
                         {
@@ -1770,7 +2323,13 @@
                     <div style="padding:10px 12px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;align-items:flex-start">
                         <b style="width:28px;height:28px;flex:none">3</b>
                         <span style="font-size:12.5px;line-height:1.55;color:#1e293b">
-                            <strong>🔄 Đơn gia hạn (Mã GH7-...):</strong> Truy vấn ngược sang <em>Thiết bị</em> để lọc xe hết hạn / sắp hết hạn hoặc xe không có đơn lắp gốc đến hạn; tích chọn 1 hoặc nhiều xe của HTX để lập 1 Đơn gia hạn gộp (gói 1T / 3T / 6T / 12T / 24T hoặc đánh mốc ngày hết hạn mới), tự tính tổng tiền và sinh 1 Hóa đơn công nợ gọn bên Kế toán.
+                            <strong>🔄 Đơn gia hạn (Mã GH7-...):</strong> Truy vấn ngược sang <em>Thiết bị</em> để lọc xe hết hạn / sắp hết hạn hoặc xe không có đơn lắp gốc đến hạn; tích chọn 1 hoặc nhiều xe của HTX để lập 1 Đơn gia hạn gộp, tự tính tổng tiền và sinh 1 Hóa đơn công nợ gọn bên Kế toán.
+                        </span>
+                    </div>
+                    <div style="padding:10px 12px;border:1px solid #c4b5fd;background:#f5f3ff;border-radius:10px;align-items:flex-start">
+                        <b style="width:28px;height:28px;flex:none">4</b>
+                        <span style="font-size:12.5px;line-height:1.55;color:#1e293b">
+                            <strong>📤 Đơn ký gửi (Mã KG7-...):</strong> Xuất trước thiết bị từ Kho cho <em>Kỹ thuật / NCC / Đại lý</em> giữ — tự động tăng cột <strong>Ký gửi / KT giữ</strong> trên Kho, <code>0 ₫</code> công nợ khi mới giao. Lắp xong đợt nào báo <code>BSX + IMEI</code> đợt đó để tách đơn nghiệm thu ghi công nợ đúng số thực lắp; khách trả lại máy bấm thu hồi về Kho.
                         </span>
                     </div>
                 </div>
@@ -1817,6 +2376,7 @@
     private List<InputCatalog.Installer> installers = [];
     private List<InputCatalog.Choice> sellerChoices = [];
     private List<(long Id, string Name)> suppliers = [];
+    private List<V7ConsignedStockChoice> consignedChoices = [];
     private readonly List<V7OrderLineDraft> draftLines = [];
     private readonly Dictionary<long, LineReportInput> lineReports = [];
 
@@ -1832,12 +2392,35 @@
     // Create form state (INSTALL & COMMERCIAL)
     private long customer, product, draftQty = 1, durationMonths = 12, createWarehouse, createInstallerEmpId, createSellerId;
     private long? pendingDraftCustomPrice;
-    private long pickedPreDeclaredActivationId;
+    private long pickedPreDeclaredActivationId, pickedConsignedLineId, createParentConsignmentId;
     private bool cod, createNoDeductStock, createNoInstallFee;
     private string contactName = "", customerPhone = "", saleSource = "", address = "", notes = "";
     private string installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
     private DateTime commercialActivatedDate = DateTime.Today;
     private string createSource = "INTERNAL", createInstallerName = "";
+
+    // Create form state (4/ CONSIGNMENT - KG7)
+    private string consignHolderType = "TECHNICIAN", consignPartnerName = "", consignRawImeis = "";
+    private long consignTechnicianEmpId, consignSupplierId;
+
+    // Process state for KG7 Consignment Order modal
+    private long kgConsumeCustomerId, kgReturnWarehouseId;
+    private string kgConsumeOrderKind = "INSTALL", kgBatchNote = "";
+    private readonly HashSet<long> selectedKgLineIds = [];
+    private readonly Dictionary<long, long> kgLineActionQtys = [];
+
+    private List<CustomerVm> SelectableCustomers =>
+        customers.Where(c => !string.Equals(c.Code, "KH_KYGUI_NOIBO", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private long SelectedKgActionTotalQty =>
+        SelectedOrder?.Lines
+            .Where(l => (string.IsNullOrWhiteSpace(l.ConsignmentLineStatus) || l.ConsignmentLineStatus == "HELD") && selectedKgLineIds.Contains(l.Id))
+            .Sum(l => GetKgActionQty(l)) ?? 0;
+
+    private long SelectedKgEstimatedTotalVnd =>
+        SelectedOrder?.Lines
+            .Where(l => (string.IsNullOrWhiteSpace(l.ConsignmentLineStatus) || l.ConsignmentLineStatus == "HELD") && selectedKgLineIds.Contains(l.Id))
+            .Sum(l => GetKgActionQty(l) * GetLinePriceInput(l)) ?? 0;
 
     // Create form state (3/ RENEWAL)
     private string renewLookupTab = "DUE", renewDeviceSearch = "", renewExpiryMode = "PACKAGE", renewSourceType = "TNM", renewPaymentMethod = "DEBT", renewNotes = "";
@@ -2011,6 +2594,10 @@
         draftQty = 1;
         pendingDraftCustomPrice = null;
         pickedPreDeclaredActivationId = 0;
+        pickedConsignedLineId = 0;
+        createParentConsignmentId = 0;
+        consignRawImeis = "";
+        consignPartnerName = "";
         SwitchCreateOrderKind(kind);
         installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
         commercialActivatedDate = DateTime.Today;
@@ -2021,6 +2608,7 @@
     {
         createOrderKind = (kind ?? "INSTALL").Trim().ToUpperInvariant() switch
         {
+            "CONSIGNMENT" => "CONSIGNMENT",
             "COMMERCIAL" => "COMMERCIAL",
             "RENEWAL" => "RENEWAL",
             _ => "INSTALL"
@@ -2033,6 +2621,15 @@
         else if (createOrderKind == "INSTALL")
         {
             createNoInstallFee = false;
+        }
+        else if (createOrderKind == "CONSIGNMENT")
+        {
+            createNoInstallFee = false;
+            durationMonths = 12;
+            if (consignTechnicianEmpId <= 0 && installers.Count > 0)
+                consignTechnicianEmpId = installers[0].Id;
+            if (consignSupplierId <= 0 && suppliers.Count > 0)
+                consignSupplierId = suppliers[0].Id;
         }
         pendingDraftCustomPrice = null;
         message = "";
@@ -2096,7 +2693,7 @@
         lastHandledQuerySig = sig;
 
         var normKind = (QueryCreateKind ?? "").Trim().ToUpperInvariant();
-        if (normKind is "INSTALL" or "COMMERCIAL" or "RENEWAL")
+        if (normKind is "INSTALL" or "COMMERCIAL" or "RENEWAL" or "CONSIGNMENT")
         {
             OpenCreateModalWithKind(normKind);
             if (QueryDeviceId is > 0)
@@ -2136,6 +2733,7 @@
                 && !activeImeis.Contains(s.Imei.Trim())
                 && s.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN")
             .ToList();
+        consignedChoices = Orders.GetActiveConsignedStockChoices();
         orders = Orders.List();
         SyncSelectedOrderLines();
     }
@@ -2722,6 +3320,14 @@
             editAddress = o.InstallAddress;
             editNotes = o.Notes;
             editCod = o.Cod;
+            kgReturnWarehouseId = o.WarehouseId ?? (warehouses.FirstOrDefault()?.Id ?? 0);
+            kgConsumeCustomerId = string.Equals(o.CustomerCode, "KH_KYGUI_NOIBO", StringComparison.OrdinalIgnoreCase)
+                ? 0
+                : (o.CustomerId > 0 ? o.CustomerId : 0);
+            kgConsumeOrderKind = o.NoInstallFee ? "COMMERCIAL" : "INSTALL";
+            kgBatchNote = "";
+            selectedKgLineIds.Clear();
+            kgLineActionQtys.Clear();
             if (!string.IsNullOrWhiteSpace(o.ActivatedAt) && DateTime.TryParse(o.ActivatedAt, out var actDt))
                 activationDateInput = actDt.Date;
             else
@@ -2980,13 +3586,16 @@
             noInst,
             orderKind: isComm ? "COMMERCIAL" : "INSTALL",
             completeImmediately: completeImmediately,
-            activatedDate: isComm ? commercialActivatedDate.ToString("yyyy-MM-dd") : DateTime.Today.ToString("yyyy-MM-dd"));
+            activatedDate: isComm ? commercialActivatedDate.ToString("yyyy-MM-dd") : DateTime.Today.ToString("yyyy-MM-dd"),
+            parentConsignmentOrderId: createParentConsignmentId > 0 ? createParentConsignmentId : null);
 
         draftLines.Clear();
         product = 0;
         draftQty = 1;
         pendingDraftCustomPrice = null;
         pickedPreDeclaredActivationId = 0;
+        pickedConsignedLineId = 0;
+        createParentConsignmentId = 0;
         selected = createdId;
         showCreateModal = false;
         showQuickPaste = false;
@@ -2996,6 +3605,228 @@
         if (completeImmediately)
             return $"Đã tạo & hoàn thành ngay Đơn thương mại {prefix}-{createdId:000000} (Giá thương mại · Không công lắp · Đã ghi nhận công nợ Kế toán).";
         return $"Đã tạo {(isComm ? "Đơn bán thương mại" : "Đơn lắp đặt")} {prefix}-{createdId:000000} thành công.";
+    });
+
+    private void OnPickConsignedDeviceForOrder(ChangeEventArgs e)
+    {
+        if (!long.TryParse(e.Value?.ToString(), out var kgLineId) || kgLineId <= 0)
+        {
+            pickedConsignedLineId = 0;
+            return;
+        }
+        var ch = consignedChoices.FirstOrDefault(x => x.ConsignmentLineId == kgLineId);
+        if (ch is null) return;
+        pickedConsignedLineId = ch.ConsignmentLineId;
+        createParentConsignmentId = ch.ConsignmentOrderId;
+
+        if (ch.CustomerId > 0 && SelectableCustomers.Any(c => c.Id == ch.CustomerId) && customer <= 0)
+        {
+            customer = ch.CustomerId;
+            OnCustomerChanged();
+        }
+        if (ch.HolderType == "TECHNICIAN" && ch.InstallerEmployeeId is > 0)
+        {
+            createSource = "INTERNAL";
+            createInstallerEmpId = ch.InstallerEmployeeId.Value;
+            OnCreateInstallerEmpChanged();
+        }
+        else if (ch.HolderType is "SUPPLIER" or "PARTNER")
+        {
+            createSource = "PARTNER";
+            createInstallerName = ch.HolderDisplay.Replace("NCC: ", "").Replace("Đối tác: ", "");
+        }
+
+        var realImei = ch.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) ? null : ch.Imei;
+        if (!draftLines.Any(d => !string.IsNullOrWhiteSpace(realImei) && string.Equals(d.Imei, realImei, StringComparison.OrdinalIgnoreCase)))
+        {
+            draftLines.Add(new V7OrderLineDraft(
+                ch.ProductId,
+                1,
+                CustomUnitPrice: ch.SuggestedUnitPrice > 0 ? ch.SuggestedUnitPrice : null,
+                Imei: realImei));
+        }
+        pickedConsignedLineId = 0;
+        message = $"Đã đưa thiết bị ký gửi từ đơn {ch.ConsignmentOrderCode} ({ch.HolderDisplay}) vào danh sách đơn hàng. Khi đơn hoàn thành, hệ thống tự động trừ từ cột Ký gửi sang Đã lắp đặt (không trừ Kho lần 2).";
+    }
+
+    private void AddConsignmentDraftLines()
+    {
+        if (product <= 0)
+        {
+            message = "Lỗi: Vui lòng chọn sản phẩm cần xuất ký gửi.";
+            return;
+        }
+        var rawImeis = (consignRawImeis ?? "")
+            .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var customP = pendingDraftCustomPrice;
+        if (rawImeis.Count > 0)
+        {
+            foreach (var im in rawImeis)
+            {
+                if (!draftLines.Any(x => string.Equals(x.Imei, im, StringComparison.OrdinalIgnoreCase)))
+                    draftLines.Add(new V7OrderLineDraft(product, 1, CustomUnitPrice: customP, Imei: im));
+            }
+            consignRawImeis = "";
+        }
+        else
+        {
+            var qty = Math.Max(1, draftQty);
+            draftLines.Add(new V7OrderLineDraft(product, qty, CustomUnitPrice: customP));
+        }
+        product = 0;
+        draftQty = 1;
+        pendingDraftCustomPrice = null;
+        message = "";
+    }
+
+    private Task CreateConsignmentSubmit() => Act(actor =>
+    {
+        var items = draftLines.ToList();
+        if (product > 0)
+        {
+            var rawImeis = (consignRawImeis ?? "")
+                .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (rawImeis.Count > 0)
+            {
+                foreach (var im in rawImeis)
+                    if (!items.Any(x => string.Equals(x.Imei, im, StringComparison.OrdinalIgnoreCase)))
+                        items.Add(new V7OrderLineDraft(product, 1, CustomUnitPrice: pendingDraftCustomPrice, Imei: im));
+            }
+            else if (draftQty > 0)
+            {
+                items.Add(new V7OrderLineDraft(product, Math.Max(1, draftQty), CustomUnitPrice: pendingDraftCustomPrice));
+            }
+        }
+
+        var (ordId, ordCode, cnt) = Orders.CreateConsignmentOrder(
+            actor: actor,
+            holderType: consignHolderType,
+            customerId: customer > 0 ? customer : null,
+            technicianEmployeeId: consignHolderType == "TECHNICIAN" && consignTechnicianEmpId > 0 ? consignTechnicianEmpId : null,
+            supplierId: consignHolderType == "SUPPLIER" && consignSupplierId > 0 ? consignSupplierId : null,
+            partnerHolderName: consignHolderType == "PARTNER" ? consignPartnerName : contactName,
+            warehouseId: createWarehouse,
+            items: items,
+            address: address,
+            notes: notes,
+            contactName: contactName,
+            customerPhone: customerPhone,
+            sellerRecordId: createSellerId > 0 ? createSellerId : null,
+            saleSource: saleSource,
+            noInstallFee: createNoInstallFee,
+            durationMonths: 12);
+
+        draftLines.Clear();
+        consignRawImeis = "";
+        product = 0;
+        draftQty = 1;
+        pendingDraftCustomPrice = null;
+        selected = ordId;
+        showCreateModal = false;
+        OnOrderSelected();
+        return $"Đã tạo Đơn ký gửi {ordCode} ({cnt} thiết bị): Đã chuyển từ Kho khả dụng sang cột Ký gửi / Kỹ thuật giữ · 0 ₫ công nợ.";
+    });
+
+    private long GetKgActionQty(V7OrderLine ln)
+    {
+        if (ln.IsSerialized) return 1;
+        return kgLineActionQtys.TryGetValue(ln.Id, out var q) ? Math.Clamp(q, 1, ln.Quantity) : ln.Quantity;
+    }
+
+    private void SetKgActionQty(V7OrderLine ln, string? rawVal)
+    {
+        if (long.TryParse((rawVal ?? "").Trim(), out var q))
+        {
+            kgLineActionQtys[ln.Id] = Math.Clamp(q, 1, ln.Quantity);
+            selectedKgLineIds.Add(ln.Id);
+        }
+    }
+
+    private void ToggleKgLineCheck(long lineId, bool check)
+    {
+        if (check) selectedKgLineIds.Add(lineId);
+        else selectedKgLineIds.Remove(lineId);
+    }
+
+    private void SelectAllHeldKgLines(bool check)
+    {
+        selectedKgLineIds.Clear();
+        if (!check || SelectedOrder is null) return;
+        foreach (var ln in SelectedOrder.Lines.Where(l => string.IsNullOrWhiteSpace(l.ConsignmentLineStatus) || l.ConsignmentLineStatus == "HELD"))
+            selectedKgLineIds.Add(ln.Id);
+    }
+
+    private void SetKgLineReportAndAutoCheck(long lineId, string? imeiVal, string? plateVal, string? vinVal)
+    {
+        SetLineReport(lineId, imeiVal, plateVal, vinVal);
+        if (!string.IsNullOrWhiteSpace(imeiVal) || !string.IsNullOrWhiteSpace(plateVal))
+            selectedKgLineIds.Add(lineId);
+    }
+
+    private Task ConsumeConsignmentSelectedBatch() => Act(actor =>
+    {
+        var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy Đơn ký gửi.");
+        var chosen = o.Lines
+            .Where(l => (string.IsNullOrWhiteSpace(l.ConsignmentLineStatus) || l.ConsignmentLineStatus == "HELD") && selectedKgLineIds.Contains(l.Id))
+            .Select(l =>
+            {
+                var rep = GetOrCreateLineReport(l);
+                return new V7ConsignmentConsumeDraft(
+                    l.Id,
+                    GetKgActionQty(l),
+                    rep.Imei,
+                    rep.PlateNo,
+                    rep.VinNo,
+                    GetLinePriceInput(l));
+            })
+            .ToList();
+
+        var res = Orders.ConsumeConsignmentBatch(
+            actor: actor,
+            consignmentOrderId: o.Id,
+            consumeItems: chosen,
+            targetCustomerId: kgConsumeCustomerId > 0 ? kgConsumeCustomerId : null,
+            consumeOrderKind: kgConsumeOrderKind,
+            activatedDate: activationDateInput.ToString("yyyy-MM-dd"),
+            durationMonthsOverride: editDurationMonths,
+            sellerRecordId: editSellerId > 0 ? editSellerId : null,
+            saleSource: editSaleSource,
+            noInstallFeeOverride: kgConsumeOrderKind == "COMMERCIAL" ? true : null,
+            contactName: editContactName,
+            customerPhone: editCustomerPhone,
+            installAddress: editAddress,
+            notes: kgBatchNote);
+
+        selectedKgLineIds.Clear();
+        kgBatchNote = "";
+        return $"Đã nghiệm thu {res.ConsumedCount} thiết bị lắp đặt → Tự động sinh đơn {res.ChildOrderCode} & Hóa đơn công nợ {res.BilledAmountVnd:N0} ₫ (Đơn ký gửi {o.Code} còn đang giữ: {res.RemainingHeldCount} SP).";
+    });
+
+    private Task ReturnConsignmentSelectedLines() => Act(actor =>
+    {
+        var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy Đơn ký gửi.");
+        var chosen = o.Lines
+            .Where(l => (string.IsNullOrWhiteSpace(l.ConsignmentLineStatus) || l.ConsignmentLineStatus == "HELD") && selectedKgLineIds.Contains(l.Id))
+            .Select(l => (l.Id, GetKgActionQty(l)))
+            .ToList();
+
+        var res = Orders.ReturnConsignmentLines(
+            actor: actor,
+            consignmentOrderId: o.Id,
+            returns: chosen,
+            returnWarehouseId: kgReturnWarehouseId > 0 ? kgReturnWarehouseId : null,
+            notes: kgBatchNote);
+
+        selectedKgLineIds.Clear();
+        kgBatchNote = "";
+        return $"Đã thu hồi {res.ReturnedCount} thiết bị về lại Kho khả dụng (0 ₫ phát sinh công nợ · Đơn ký gửi {o.Code} còn đang giữ: {res.RemainingHeldCount} SP).";
     });
 
     private Task SaveOrderAndDispatch() => Act(actor =>

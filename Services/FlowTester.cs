@@ -1215,6 +1215,98 @@ public static class FlowTester
                 Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == sp19BaseStock + 6,
                     $"Sau khi xóa mềm toàn bộ đơn test F12, cả 6 máy mới nhập (3 lô A + 3 lô C) phải hoàn trả đầy đủ về IN_STOCK (thực tế: {db.Products().First(p => p.Id == nasaProdAId).StockInHand}).");
 
+                // F13. Kiểm chứng trọn vẹn luồng Đơn Ký Gửi (KG7) chuẩn ERP:
+                // Giao 10 thiết bị ký gửi -> Lắp 4 thiết bị (ghi nhận công nợ đúng 4 TB) -> Trả lại 1 TB về kho (0 ₫ công nợ) -> CSKH lập SO7 lẻ lấy 1 TB từ mục Ký gửi -> Thu hồi nốt 4 TB còn lại -> KG7 tự động hoàn thành!
+                db.Receive(nasaProdAId, wh1Id, "1200030001\n1200030002\n1200030003", supplierId: supplierId, unitCostOverride: 500_000);
+                var stockBeforeKg = db.Products().First(p => p.Id == nasaProdAId).StockInHand; // = 10
+                Assert(stockBeforeKg == 10, $"Chuẩn bị đủ 10 thiết bị trong Kho trước khi tạo Đơn ký gửi (thực tế: {stockBeforeKg}).");
+
+                var (kgOrdId, kgOrdCode, kgCnt) = v7Orders.CreateConsignmentOrder(
+                    actor: keToanUserId,
+                    holderType: "SUPPLIER",
+                    customerId: cust3Id,
+                    technicianEmployeeId: null,
+                    supplierId: supplierId,
+                    partnerHolderName: null,
+                    warehouseId: wh1Id,
+                    items: [new V7OrderLineDraft(nasaProdAId, 10, CustomUnitPrice: 1_000_000)],
+                    address: "Kho Đối tác Tỉnh",
+                    notes: "Xuất ký gửi lô 10 thiết bị GPS",
+                    sellerRecordId: seller2Id);
+
+                var sumAfterKg = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
+                var kgDetailRows = db.ProductImeiDetails(nasaProdAId).Where(d => d.OrderCode == kgOrdCode).ToList();
+                Assert(kgOrdCode.StartsWith("KG7-") && kgCnt == 10 &&
+                       sumAfterKg.InStockQty == 0 && sumAfterKg.ConsignedOrTechQty == 10 &&
+                       kgDetailRows.Count == 10 && kgDetailRows.All(d => d.Holder.StartsWith("NCC:")) &&
+                       !db.Invoices().Any(i => i.RefCode == kgOrdCode),
+                    $"Sau khi tạo Đơn ký gửi {kgOrdCode} (10 TB): Tồn khả dụng = {sumAfterKg.InStockQty}, Ký gửi = {sumAfterKg.ConsignedOrTechQty}, Công nợ lúc mới ký gửi phải bằng 0 ₫.");
+
+                // Đợt 1: Lắp 4 thiết bị gửi BSX + IMEI về -> Nghiệm thu đợt 1 (chỉ ghi công nợ 4.000.000 ₫ cho 4 TB, còn giữ 6 TB)
+                var kgLines = v7Orders.List().First(o => o.Id == kgOrdId).Lines;
+                var batch1Drafts = kgLines.Take(4).Select((ln, idx) =>
+                    new V7ConsignmentConsumeDraft(ln.Id, 1, ln.Imei ?? "", $"60H-400.0{idx + 1}", $"Xe Ký gửi {idx + 1}", 1_000_000)).ToList();
+                var batch1Res = v7Orders.ConsumeConsignmentBatch(
+                    actor: cskhUserId,
+                    consignmentOrderId: kgOrdId,
+                    consumeItems: batch1Drafts,
+                    targetCustomerId: cust3Id,
+                    consumeOrderKind: "INSTALL",
+                    sellerRecordId: seller2Id,
+                    notes: "Báo lắp đợt 1 gồm 4 xe");
+
+                var sumAfterBatch1 = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
+                var batch1Inv = db.Invoices().First(i => i.RefCode == batch1Res.ChildOrderCode && i.Type == "SALE");
+                var kgAfterBatch1 = v7Orders.List().First(o => o.Id == kgOrdId);
+                Assert(batch1Res.ConsumedCount == 4 && batch1Res.RemainingHeldCount == 6 &&
+                       batch1Inv.Total == 4_000_000 &&
+                       sumAfterBatch1.InStockQty == 0 && sumAfterBatch1.ConsignedOrTechQty == 6 &&
+                       kgAfterBatch1.Status != "COMPLETED" && kgAfterBatch1.ConsignmentInstalledQty == 4 && kgAfterBatch1.ConsignmentHeldQty == 6 &&
+                       db.Devices().Any(d => d.Plate == "60H-400.01"),
+                    $"Sau khi lắp 4 TB: Hóa đơn công nợ phải ghi đúng 4.000.000 ₫ ({batch1Inv.Total:N0}), Ký gửi còn 6 ({sumAfterBatch1.ConsignedOrTechQty}), Tồn kho vẫn 0 ({sumAfterBatch1.InStockQty}).");
+
+                // Đợt 2: Khách trả lại 1 thiết bị về kho -> Tồn kho tăng +1, Ký gửi giảm còn 5, Công nợ vẫn giữ nguyên 4.000.000 ₫ (0 ₫ phát sinh)
+                var return1Line = v7Orders.List().First(o => o.Id == kgOrdId).Lines.First(l => l.ConsignmentLineStatus == "HELD");
+                var ret1Res = v7Orders.ReturnConsignmentLines(ownerId, kgOrdId, [(return1Line.Id, 1)], wh1Id, "Khách trả lại 1 máy");
+                var sumAfterRet1 = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
+                var kgAfterRet1 = v7Orders.List().First(o => o.Id == kgOrdId);
+                Assert(ret1Res.ReturnedCount == 1 && ret1Res.RemainingHeldCount == 5 &&
+                       sumAfterRet1.InStockQty == 1 && sumAfterRet1.ConsignedOrTechQty == 5 &&
+                       kgAfterRet1.ConsignmentInstalledQty == 4 && kgAfterRet1.ConsignmentReturnedQty == 1 && kgAfterRet1.ConsignmentHeldQty == 5 &&
+                       db.Invoices().First(i => i.RefCode == batch1Res.ChildOrderCode && i.Type == "SALE").Total == 4_000_000,
+                    $"Sau khi trả lại 1 TB: Tồn kho khả dụng tăng về 1 ({sumAfterRet1.InStockQty}), Ký gửi còn 5 ({sumAfterRet1.ConsignedOrTechQty}), Công nợ không bị biến động.");
+
+                // Đợt 3: CSKH tạo đơn SO7 lẻ bình thường như thường lệ, chọn/nhập IMEI từ mục Ký gửi -> Tự động trừ từ Ký gửi (5 -> 4), không đụng vào 1 máy IN_STOCK!
+                var consignedChoice = v7Orders.GetActiveConsignedStockChoices().First(c => c.ConsignmentOrderId == kgOrdId);
+                var cskhDirectFromKg = v7Orders.CreateMulti(
+                    cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(consignedChoice.ProductId, 1, CustomUnitPrice: 1_000_000, Imei: consignedChoice.Imei, PlateNo: "60H-400.99", VinNo: "Xe CSKH lấy từ KG")],
+                    "Đồng Nai", "CSKH báo đơn lẻ từ nguồn ký gửi", false, "0903334444", null, "Trần Sale Mới", "Chủ xe lẻ KG",
+                    durationMonths: 12, warehouseId: wh1Id, partner: true, installer: "NCC lắp", installerEmployeeId: null,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "COMMERCIAL",
+                    completeImmediately: true, parentConsignmentOrderId: kgOrdId);
+                var sumAfterDirect = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
+                var kgAfterDirect = v7Orders.List().First(o => o.Id == kgOrdId);
+                Assert(sumAfterDirect.InStockQty == 1 && sumAfterDirect.ConsignedOrTechQty == 4 &&
+                       kgAfterDirect.ConsignmentInstalledQty == 5 && kgAfterDirect.ConsignmentHeldQty == 4,
+                    $"CSKH tạo đơn lẻ lấy máy ký gửi phải trừ từ cột Ký gửi (còn {sumAfterDirect.ConsignedOrTechQty}), giữ nguyên Tồn kho khả dụng = {sumAfterDirect.InStockQty}.");
+
+                // Đợt 4: Thu hồi nốt 4 thiết bị còn lại về kho -> Còn giữ = 0 -> Đơn ký gửi KG7 tự động chuyển sang COMPLETED!
+                var remHeldLines = kgAfterDirect.Lines.Where(l => l.ConsignmentLineStatus == "HELD").Select(l => (l.Id, l.Quantity)).ToList();
+                var retRestRes = v7Orders.ReturnConsignmentLines(ownerId, kgOrdId, remHeldLines, wh1Id, "Thu hồi nốt cuối kỳ");
+                var kgCompleted = v7Orders.List().First(o => o.Id == kgOrdId);
+                Assert(retRestRes.RemainingHeldCount == 0 && kgCompleted.Status == "COMPLETED" &&
+                       kgCompleted.ConsignmentInstalledQty == 5 && kgCompleted.ConsignmentReturnedQty == 5 && kgCompleted.ConsignmentHeldQty == 0,
+                    $"Khi đã lắp 5 + trả kho 5 = 10/10, Đơn ký gửi {kgOrdCode} phải tự động chuyển sang COMPLETED (thực tế: {kgCompleted.Status}).");
+
+                // Dọn các đơn test F13 để giữ nguyên số lượng Active chuẩn cho bước kiểm toán kế tiếp
+                v7Orders.SoftDeleteOrder(ownerId, cskhDirectFromKg);
+                v7Orders.SoftDeleteOrder(ownerId, batch1Res.ChildOrderId);
+                v7Orders.SoftDeleteOrder(ownerId, kgOrdId);
+                Assert(db.Products().First(p => p.Id == nasaProdAId).StockInHand == 10 &&
+                       db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId).ConsignedOrTechQty == 0,
+                    "Sau khi dọn đơn test F13, toàn bộ 10 thiết bị hoàn về IN_STOCK và cột Ký gửi = 0.");
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

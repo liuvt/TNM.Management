@@ -137,6 +137,40 @@ public sealed class DemoDb
         if (!actSchemaCols.Any(x => string.Equals(x, "notes", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE activations ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
 
+        var suCols = Query(c, "PRAGMA table_info(stock_units)", r => S(r, 1));
+        if (!suCols.Any(x => string.Equals(x, "consigned_order_id", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE stock_units ADD COLUMN consigned_order_id INTEGER REFERENCES v7_orders(id)");
+        if (!suCols.Any(x => string.Equals(x, "consigned_holder_type", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE stock_units ADD COLUMN consigned_holder_type TEXT NOT NULL DEFAULT ''");
+        if (!suCols.Any(x => string.Equals(x, "consigned_supplier_id", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE stock_units ADD COLUMN consigned_supplier_id INTEGER REFERENCES suppliers(id)");
+        if (!suCols.Any(x => string.Equals(x, "consigned_holder_name", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE stock_units ADD COLUMN consigned_holder_name TEXT NOT NULL DEFAULT ''");
+
+        var ordSchemaCols = Query(c, "PRAGMA table_info(v7_orders)", r => S(r, 1));
+        if (ordSchemaCols.Count > 0)
+        {
+            if (!ordSchemaCols.Any(x => string.Equals(x, "consignment_holder_type", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_orders ADD COLUMN consignment_holder_type TEXT NOT NULL DEFAULT ''");
+            if (!ordSchemaCols.Any(x => string.Equals(x, "consignment_supplier_id", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_orders ADD COLUMN consignment_supplier_id INTEGER REFERENCES suppliers(id)");
+            if (!ordSchemaCols.Any(x => string.Equals(x, "parent_consignment_order_id", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_orders ADD COLUMN parent_consignment_order_id INTEGER REFERENCES v7_orders(id)");
+        }
+
+        var ordLineSchemaCols = Query(c, "PRAGMA table_info(v7_order_lines)", r => S(r, 1));
+        if (ordLineSchemaCols.Count > 0)
+        {
+            if (!ordLineSchemaCols.Any(x => string.Equals(x, "consignment_line_status", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_order_lines ADD COLUMN consignment_line_status TEXT NOT NULL DEFAULT ''");
+            if (!ordLineSchemaCols.Any(x => string.Equals(x, "consumed_by_order_id", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_order_lines ADD COLUMN consumed_by_order_id INTEGER REFERENCES v7_orders(id)");
+            if (!ordLineSchemaCols.Any(x => string.Equals(x, "returned_at", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_order_lines ADD COLUMN returned_at TEXT NOT NULL DEFAULT ''");
+            if (!ordLineSchemaCols.Any(x => string.Equals(x, "returned_warehouse_id", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE v7_order_lines ADD COLUMN returned_warehouse_id INTEGER REFERENCES warehouses(id)");
+        }
+
         var renCols = Query(c, "PRAGMA table_info(renewals)", r => S(r, 1));
         if (!renCols.Any(x => string.Equals(x, "v7_order_id", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE renewals ADD COLUMN v7_order_id INTEGER REFERENCES v7_orders(id)");
@@ -950,9 +984,13 @@ public sealed class DemoDb
               ELSE
                 COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
             END AS in_stock_qty,
-            (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status IN ('CONSIGNED','TECHNICIAN') AND u.deleted_at IS NULL) AS consigned_tech_qty,
+            (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status IN ('CONSIGNED','TECHNICIAN') AND u.deleted_at IS NULL)
+              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.ref_type='V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_CONSIGN_RETURN' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)
+                     - COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0)) AS consigned_tech_qty,
             (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='INSTALLED' AND u.deleted_at IS NULL)
-              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
+              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND COALESCE(qm.ref_type,'')<>'V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                     + COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0)
                      - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)) AS installed_qty
             FROM products p
             LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
@@ -971,17 +1009,26 @@ public sealed class DemoDb
                    u.imei,
                    u.status,
                    CASE WHEN u.status='IN_STOCK' THEN COALESCE(w.name,'Kho mặc định')
-                        WHEN u.status IN ('CONSIGNED','INSTALLED','WARRANTY') THEN COALESCE(cw.name, c.name, '-')
-                        WHEN u.status='TECHNICIAN' THEN COALESCE(e.full_name, '-')
+                        WHEN u.status='CONSIGNED' THEN COALESCE(NULLIF(u.consigned_holder_name,''), cw.name, c.name, '-')
+                        WHEN u.status='TECHNICIAN' THEN COALESCE(NULLIF(u.consigned_holder_name,''), e.full_name, '-')
+                        WHEN u.status IN ('INSTALLED','WARRANTY') THEN COALESCE(cw.name, c.name, '-')
                         ELSE 'NCC' END AS holder,
                    COALESCE(NULLIF(a.plate_no,''),
                             (SELECT COALESCE(l2.plate_no,'') FROM v7_order_lines l2 JOIN v7_orders o2 ON o2.id=l2.order_id
                              WHERE l2.stock_unit_id=u.id AND l2.deleted_at IS NULL AND o2.deleted_at IS NULL AND o2.status<>'CANCELLED'
-                             ORDER BY l2.id DESC LIMIT 1), '') AS plate_no,
+                             ORDER BY CASE WHEN o2.order_kind<>'CONSIGNMENT' THEN 0 ELSE 1 END, l2.id DESC LIMIT 1), '') AS plate_no,
                    COALESCE((SELECT o3.code FROM v7_orders o3 WHERE o3.id=a.v7_order_id AND o3.deleted_at IS NULL LIMIT 1),
-                            (SELECT o2.code FROM v7_order_lines l2 JOIN v7_orders o2 ON o2.id=l2.order_id
-                             WHERE l2.stock_unit_id=u.id AND l2.deleted_at IS NULL AND o2.deleted_at IS NULL AND o2.status<>'CANCELLED'
-                             ORDER BY l2.id DESC LIMIT 1), '') AS order_code,
+                            CASE WHEN u.status IN ('CONSIGNED','TECHNICIAN') AND u.consigned_order_id IS NOT NULL
+                                 THEN (SELECT ok.code FROM v7_orders ok WHERE ok.id=u.consigned_order_id AND ok.deleted_at IS NULL LIMIT 1)
+                                 ELSE NULL END,
+                            CASE WHEN u.status IN ('CONSIGNED','TECHNICIAN')
+                                 THEN (SELECT o2.code FROM v7_order_lines l2 JOIN v7_orders o2 ON o2.id=l2.order_id
+                                       WHERE l2.stock_unit_id=u.id AND l2.deleted_at IS NULL AND o2.deleted_at IS NULL AND o2.status<>'CANCELLED'
+                                       ORDER BY CASE WHEN o2.order_kind='CONSIGNMENT' THEN 0 ELSE 1 END, l2.id DESC LIMIT 1)
+                                 ELSE (SELECT o2.code FROM v7_order_lines l2 JOIN v7_orders o2 ON o2.id=l2.order_id
+                                       WHERE l2.stock_unit_id=u.id AND l2.deleted_at IS NULL AND o2.deleted_at IS NULL AND o2.status<>'CANCELLED'
+                                       ORDER BY CASE WHEN o2.order_kind<>'CONSIGNMENT' THEN 0 ELSE 1 END, l2.id DESC LIMIT 1)
+                            END, '') AS order_code,
                    COALESCE((SELECT tx.code FROM inventory_transaction_lines tl JOIN inventory_transactions tx ON tx.id=tl.transaction_id
                              WHERE tl.stock_unit_id=u.id AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL AND tx.movement_type='RECEIVE'
                              ORDER BY tl.id DESC LIMIT 1), '') AS recv_code,
@@ -1106,11 +1153,17 @@ public sealed class DemoDb
         using var c = Open();
         return Query(c, @"SELECT u.id,u.imei,p.sku,p.name,u.status,
          CASE WHEN u.status='IN_STOCK' THEN COALESCE(w.name,'-')
-              WHEN u.status IN ('CONSIGNED','INSTALLED','WARRANTY') THEN COALESCE(cw.name,c.name,'-')
-              WHEN u.status='TECHNICIAN' THEN COALESCE(e.full_name,'-') ELSE 'NCC' END,
+              WHEN u.status='CONSIGNED' THEN COALESCE(NULLIF(u.consigned_holder_name,''),cw.name,c.name,'-')
+              WHEN u.status='TECHNICIAN' THEN COALESCE(NULLIF(u.consigned_holder_name,''),e.full_name,'-')
+              WHEN u.status IN ('INSTALLED','WARRANTY') THEN COALESCE(cw.name,c.name,'-')
+              ELSE 'NCC' END,
          u.updated_at,u.product_id,u.warehouse_id,
-         COALESCE((SELECT tx.notes FROM inventory_transaction_lines tl JOIN inventory_transactions tx ON tx.id=tl.transaction_id
-                   WHERE tl.stock_unit_id=u.id AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL ORDER BY tl.id DESC LIMIT 1), '')
+         COALESCE(
+           CASE WHEN u.status IN ('CONSIGNED','TECHNICIAN') AND u.consigned_order_id IS NOT NULL
+                THEN (SELECT 'Đơn ký gửi ' || ok.code || CASE WHEN COALESCE(ok.notes,'')<>'' THEN ' · ' || ok.notes ELSE '' END FROM v7_orders ok WHERE ok.id=u.consigned_order_id AND ok.deleted_at IS NULL LIMIT 1)
+                ELSE NULL END,
+           (SELECT tx.notes FROM inventory_transaction_lines tl JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+            WHERE tl.stock_unit_id=u.id AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL ORDER BY tl.id DESC LIMIT 1), '')
          FROM stock_units u JOIN products p ON p.id=u.product_id
          LEFT JOIN warehouses w ON w.id=u.warehouse_id LEFT JOIN customers c ON c.id=u.customer_id
          LEFT JOIN warehouses cw ON cw.name=c.name AND cw.deleted_at IS NULL
@@ -3803,7 +3856,7 @@ public sealed class DemoDb
         var sellers = QueryTx(c, t, @"
             SELECT s.id, s.code, s.full_name, COALESCE(s.order_commission_vnd,0), COALESCE(s.renewal_commission_vnd,0),
                    (SELECT COALESCE(SUM(o.quantity),0) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
-                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL'
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT')
                       AND (COALESCE(o.seller_record_id, cu.seller_id)=s.id OR (o.seller_record_id IS NULL AND (o.sale_source LIKE '%'||s.code||'%' OR o.sale_source LIKE '%'||s.full_name||'%'))))
                    + (SELECT COALESCE(SUM(il.quantity),0) FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id JOIN products p ON p.id=il.product_id JOIN customers cu ON cu.id=i.customer_id
                       WHERE i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND p.is_serialized=1 AND i.status<>'VOID' AND cu.seller_id=s.id) AS dev_qty,
@@ -4759,7 +4812,7 @@ public sealed class DemoDb
                        COALESCE(NULLIF(substr(o.completed_at,1,10),''), NULLIF(substr(o.created_at,1,10),''), date('now')),
                        COALESCE(o.no_install_fee,0)
                 FROM v7_orders o
-                WHERE o.status='COMPLETED' AND o.deleted_at IS NULL AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL'",
+                WHERE o.status='COMPLETED' AND o.deleted_at IS NULL AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT')",
                 r => (Id: L(r, 0), Code: S(r, 1), CustId: L(r, 2), TotalPrice: L(r, 3), Fee: L(r, 4), Installer: S(r, 5), IssuedDate: S(r, 6), NoInst: L(r, 7) == 1));
 
             foreach (var ord in completedOrders)
@@ -4923,7 +4976,7 @@ public sealed class DemoDb
             JOIN customers cu ON cu.id = o.customer_id
             JOIN products p ON p.id = o.product_id
             LEFT JOIN v7_sellers sl ON sl.id = COALESCE(o.seller_record_id, cu.seller_id)
-            WHERE o.status <> 'CANCELLED' AND o.deleted_at IS NULL
+            WHERE o.status <> 'CANCELLED' AND COALESCE(o.order_kind,'INSTALL') <> 'CONSIGNMENT' AND o.deleted_at IS NULL
             ORDER BY CASE WHEN o.status='COMPLETED' THEN 0 ELSE 1 END, resolved_completed_at DESC, o.id DESC",
             r =>
             {
@@ -5024,7 +5077,7 @@ public sealed class DemoDb
         const string invTs = "CASE WHEN length(trim(COALESCE(i.issued_at,'')))>10 THEN replace(substr(trim(i.issued_at),1,19),'T',' ') WHEN i.created_at IS NOT NULL AND substr(datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(i.issued_at) THEN datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours') ELSE trim(COALESCE(i.issued_at,''))||' 00:00:00' END";
         const string renTs = "CASE WHEN length(trim(COALESCE(r.renewed_at,'')))>10 THEN replace(substr(trim(r.renewed_at),1,19),'T',' ') WHEN r.created_at IS NOT NULL AND substr(datetime(replace(substr(r.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(r.renewed_at) THEN datetime(replace(substr(r.created_at,1,19),'T',' '),'+7 hours') ELSE trim(COALESCE(r.renewed_at,''))||' 00:00:00' END";
 
-        var ordRangeCond = $"AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 AND ($from IS NULL OR ({ordTs}) >= $from) AND ($to IS NULL OR ({ordTs}) <= $to)";
+        var ordRangeCond = $"AND COALESCE(o.order_kind,'INSTALL') NOT IN ('RENEWAL','CONSIGNMENT') AND COALESCE(o.unit_price_vnd,0)>0 AND ($from IS NULL OR ({ordTs}) >= $from) AND ($to IS NULL OR ({ordTs}) <= $to)";
         var invRangeCond = $"AND ($from IS NULL OR ({invTs}) >= $from) AND ($to IS NULL OR ({invTs}) <= $to)";
         var renRangeCond = $"AND ($from IS NULL OR ({renTs}) >= $from) AND ($to IS NULL OR ({renTs}) <= $to)";
 
