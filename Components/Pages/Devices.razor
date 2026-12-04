@@ -25,6 +25,7 @@
 <div class="crud-actionbar">
     @if(canRenew || canUpdateDevice){<button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Thêm thiết bị / Khai báo xe</button>}
     @if(canRenew || canUpdateDevice){<button type="button" class="btn @(showImportPanel?"":"secondary")" data-confirm="none" @onclick="()=>ToggleForm(nameof(showImportPanel))">@(showImportPanel?"Đóng · Import Excel/CSV":"📤 Import Excel / CSV (12 cột)")</button>}
+    <button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Gửi Đối Tác (@FilteredDevicesList.Count)</button>
     <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel Thiết bị (@FilteredDevicesList.Count)</button>
 </div>
 
@@ -444,9 +445,27 @@
     var pagedDevices = devicePager.Slice(searchedDevices.Where(MatchFilter), out var totalDevices);
 }
 
-<section class="panel"><div class="panel-head"><div><h2>Danh sách Thiết bị &amp; Phương tiện</h2><p>Theo dõi hồ sơ xe, liên kết Đơn lắp đặt, số lần &amp; mốc thời gian Đơn gia hạn và cảnh báo hết hạn.</p></div>
+<section class="panel"><div class="panel-head"><div><h2>Danh sách Thiết bị &amp; Phương tiện</h2><p>Theo dõi hồ sơ xe, lọc thiết bị hết hạn theo Tháng &amp; Khách hàng và xuất biểu mẫu thông báo gia hạn gửi Đối tác.</p></div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-<input class="search-input" @bind="search" @bind:event="oninput" @bind:after="() => devicePager.Reset()" placeholder="Tìm Biển số, Số khung, IMEI, HTX/KH, Chủ xe..." />
+<select class="search-input" style="min-width:210px;width:auto" value="@expiryMonthFilter" @onchange="OnDeviceExpiryMonthChanged" title="Lọc thiết bị hết hạn theo Tháng/Năm">
+    <option value="">— Tất cả Tháng hết hạn —</option>
+    @foreach (var em in DeviceExpiryMonthOptions)
+    {
+        <option value="@em.Ym">📅 Hết hạn Tháng @em.Label (@em.Count xe)</option>
+    }
+</select>
+<select class="search-input" style="min-width:235px;width:auto" value="@customerFilterId" @onchange="OnDeviceCustomerFilterChanged" title="Lọc theo Khách hàng / Đối tác / HTX">
+    <option value="0">— Tất cả Đối tác / Khách hàng —</option>
+    @foreach (var cu in customers)
+    {
+        <option value="@cu.Id">@cu.Code — @cu.Name</option>
+    }
+</select>
+<input class="search-input" @bind="search" @bind:event="oninput" @bind:after="() => devicePager.Reset()" placeholder="Tìm Biển số, Số khung, IMEI, Chủ xe..." />
+@if (!string.IsNullOrWhiteSpace(expiryMonthFilter) || customerFilterId > 0 || !string.IsNullOrWhiteSpace(search))
+{
+    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ClearDeviceListFilters">✕ Xóa lọc</button>
+}
 <div class="tabs">
 <button class="@(filter=="ALL"?"selected":"")" @onclick='() => SetFilter("ALL")'>Tất cả (@countAll)</button>
 @if(countPreDeclared > 0 || filter == "PRE_DECLARE"){<button class="@(filter=="PRE_DECLARE"?"selected":"")" @onclick='() => SetFilter("PRE_DECLARE")'>Chờ lắp (@countPreDeclared)</button>}
@@ -461,6 +480,7 @@
 {
     <button type="button" class="btn btn-sm" data-confirm="edit" data-confirm-title="Mở khóa toàn bộ thiết bị" data-confirm-msg="@($"Bạn có chắc chắn muốn mở khóa toàn bộ {countLocked} thiết bị đang khóa để cho phép gia hạn bình thường không?")" @onclick="UnlockAllDevices">🔓 Mở khóa tất cả (@countLocked)</button>
 }
+<button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Đối Tác (@totalDevices)</button>
 <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel (@totalDevices)</button>
 </div></div>
 
@@ -1250,7 +1270,8 @@
  private int editDurationMonths=12;
  private DateTime editActivatedDate = DateTime.Today;
  private DateTime editExpiresDate = DateTime.Today.AddYears(1);
- private string editMessage="",listMessage="",historyMessage="",deletedHistoryMessage="",deletedSearch="",editPlate="",editVin="",editOwnerName="",editOwnerPhone="",editNotes="",editDeviceStatus="ACTIVE",search="",filter="ACTIVE",historySellerFilter="",historySearch="";
+ private string editMessage="",listMessage="",historyMessage="",deletedHistoryMessage="",deletedSearch="",editPlate="",editVin="",editOwnerName="",editOwnerPhone="",editNotes="",editDeviceStatus="ACTIVE",search="",filter="ACTIVE",historySellerFilter="",historySearch="",expiryMonthFilter="";
+ private long customerFilterId = 0;
  private bool canRenew,canUpdateDevice,canFinanceLock,canViewLog,canViewRowLog,canActive,canOverdue,canDue10,canDue30,canDue60,canSoftDeleteDevice,canTransferMethod1,canTransferOnRenew,isMainRole,showLogModal;
  private string? logInitialTable;
  private long? logInitialRecordId;
@@ -1341,6 +1362,100 @@
    };
   });
   await ExcelExporter.DownloadAsync(JS, $"thiet-bi-phuong-tien-{filter.ToLowerInvariant()}", "Thiết bị & Phương tiện", headers, rows);
+ }
+
+ private IEnumerable<(string Ym, string Label, int Count)> DeviceExpiryMonthOptions =>
+  devices
+   .Where(d => !d.IsPreDeclared && (customerFilterId <= 0 || d.CustomerId == customerFilterId))
+   .Select(d => ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var dt) ? (Ok: true, Ym: dt.ToString("yyyy-MM"), Dt: dt) : (Ok: false, Ym: "", Dt: default))
+   .Where(x => x.Ok)
+   .GroupBy(x => x.Ym)
+   .OrderByDescending(g => g.Key)
+   .Select(g => (Ym: g.Key, Label: $"{g.First().Dt:MM/yyyy}", Count: g.Count()));
+
+ private void OnDeviceExpiryMonthChanged(ChangeEventArgs e)
+ {
+  expiryMonthFilter = (e.Value?.ToString() ?? "").Trim();
+  if (!string.IsNullOrWhiteSpace(expiryMonthFilter) && filter == "ACTIVE")
+  {
+   filter = "ALL";
+  }
+  devicePager.Reset();
+ }
+
+ private void OnDeviceCustomerFilterChanged(ChangeEventArgs e)
+ {
+  customerFilterId = long.TryParse(e.Value?.ToString(), out var cid) && cid > 0 ? cid : 0;
+  devicePager.Reset();
+ }
+
+ private void ClearDeviceListFilters()
+ {
+  expiryMonthFilter = "";
+  customerFilterId = 0;
+  search = "";
+  devicePager.Reset();
+ }
+
+ private async Task ExportPartnerNoticeFromDevices()
+ {
+  var list = FilteredDevicesList
+   .Where(x => !x.IsPreDeclared)
+   .OrderByDescending(x => ExcelExporter.TryParseDeviceDate(x.ExpiresAt, out var dt) ? dt : DateTime.MinValue)
+   .ToList();
+
+  DateTime? fromDate = null;
+  DateTime? toDate = null;
+  if (!string.IsNullOrWhiteSpace(expiryMonthFilter) && expiryMonthFilter.Length == 7
+      && int.TryParse(expiryMonthFilter[..4], out var y)
+      && int.TryParse(expiryMonthFilter[5..7], out var m)
+      && m is >= 1 and <= 12)
+  {
+   fromDate = new DateTime(y, m, 1);
+   toDate = new DateTime(y, m, DateTime.DaysInMonth(y, m));
+  }
+  else
+  {
+   var parsedDates = list
+    .Select(x => ExcelExporter.TryParseDeviceDate(x.ExpiresAt, out var dt) ? (DateTime?)dt : null)
+    .Where(d => d.HasValue)
+    .Select(d => d!.Value)
+    .ToList();
+   if (parsedDates.Count > 0)
+   {
+    fromDate = parsedDates.Min();
+    toDate = parsedDates.Max();
+   }
+  }
+
+  string recipient = "";
+  if (customerFilterId > 0)
+  {
+   recipient = customers.FirstOrDefault(c => c.Id == customerFilterId)?.Name ?? "";
+  }
+  else
+  {
+   var distinctPartners = list
+    .Select(x => !string.IsNullOrWhiteSpace(x.AgencyName) ? x.AgencyName.Trim() : (x.Customer ?? "").Trim())
+    .Where(s => !string.IsNullOrWhiteSpace(s))
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToList();
+   recipient = distinctPartners.Count == 1 ? distinctPartners[0] : "Quý Đối tác / Khách hàng";
+  }
+
+  var items = list.Select(x => new ExcelExporter.PartnerExpiryNoticeItem(
+   PartnerName: !string.IsNullOrWhiteSpace(x.AgencyName) ? x.AgencyName.Trim() : (x.Customer ?? "").Trim(),
+   DeviceName: ExcelExporter.FormatFriendlyDeviceName(x.DeviceTypeLabel, x.Sku),
+   PlateNo: !string.IsNullOrWhiteSpace(x.Plate) ? x.Plate.Trim() : (x.VinNo ?? "").Trim(),
+   Imei: x.DisplayImei,
+   OwnerName: !string.IsNullOrWhiteSpace(x.OwnerName) ? x.OwnerName.Trim() : (x.ContactName ?? "").Trim(),
+   ActivatedAt: x.ActivatedAt,
+   ExpiresAt: x.ExpiresAt)).ToList();
+
+  var slug = !string.IsNullOrWhiteSpace(expiryMonthFilter) ? $"thang-{expiryMonthFilter}" : filter.ToLowerInvariant();
+  var sheetName = !string.IsNullOrWhiteSpace(expiryMonthFilter) ? $"Gia han {expiryMonthFilter}" : "Thông báo gia hạn";
+  await ExcelExporter.DownloadPartnerExpiryNoticeAsync(JS, $"thong-bao-gia-han-doi-tac-{slug}", sheetName, fromDate, toDate, recipient, items);
+  listMessage = $"Đã xuất file Excel mẫu thông báo gia hạn gửi Đối tác ({items.Count:N0} thiết bị).";
  }
 
  private async Task ExportRenewalsExcel()
@@ -1713,6 +1828,12 @@
  }
  private bool MatchSearch(DeviceVm x)
  {
+  if (customerFilterId > 0 && x.CustomerId != customerFilterId) return false;
+  if (!string.IsNullOrWhiteSpace(expiryMonthFilter))
+  {
+   if (x.IsPreDeclared || !ExcelExporter.TryParseDeviceDate(x.ExpiresAt, out var expDt)) return false;
+   if (expDt.ToString("yyyy-MM") != expiryMonthFilter) return false;
+  }
   if (string.IsNullOrWhiteSpace(search)) return true;
   return (x.DisplayImei + " " + x.Sku + " " + x.DeviceTypeLabel + " " + x.Customer + " " + x.AgencyName + " " + x.OwnerName + " " + x.OwnerPhone + " " + x.Plate + " " + x.ContactName + " " + x.VinNo + " " + x.SellerName + " " + x.OrderCode + " " + x.LastRenewalOrderCode + " " + x.Notes).Contains(search, StringComparison.OrdinalIgnoreCase);
  }

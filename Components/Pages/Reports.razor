@@ -2,108 +2,323 @@
 @page "/reports"
 @inject DemoDb Db
 @inject PermissionGate Gate
+@inject NavigationManager Nav
 @inject IJSRuntime JS
 <PageTitle>Báo cáo · TNM</PageTitle>
-<div class="page-head"><div><div class="eyebrow">BÁO CÁO KẾ TOÁN &amp; TỔNG HỢP</div><h1>Báo cáo Kế toán &amp; Tổng hợp</h1><p>Tổng hợp báo cáo Công nợ (Nhà cung cấp, Khách hàng, Nhân viên bán hàng) và Sổ quỹ (Thu / Chi / Tồn: Tiền mặt &amp; Ngân hàng).</p></div>
-<div class="button-group">
-    @if(canViewLog){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button>}
-    @if(canFinanceView){<button type="button" class="btn secondary" data-confirm="none" @onclick="ExportSummaryReportExcel">📥 Xuất Excel Tổng hợp Báo cáo</button>}
-    @if(canViewLog){<a class="btn secondary" data-confirm="none" href="/export/inventory.csv">↓ Tải báo cáo kho (.csv)</a>}
-    @if(canFinanceExport){<a class="btn secondary" href="/export/invoices.csv">↓ Tải báo cáo công nợ (.csv)</a><a class="btn secondary" href="/export/cashbook.csv">↓ Tải sổ quỹ Thu/Chi (.csv)</a>}
-</div></div>
-
-@if(canFinanceView)
-{
-<div class="two-column" style="margin-bottom:16px">
-    <section class="panel" style="margin-bottom:0">
-        <div class="panel-head">
-            <div>
-                <h2>1. Báo cáo Công nợ tách theo Kỳ Tháng/Năm</h2>
-                <p>Tổng hợp công nợ phải trả Nhà cung cấp, phải thu Khách hàng và hoa hồng nhân viên bán hàng.</p>
-            </div>
-            <select class="search-input" style="min-width:185px" @bind="reportPeriodKey" @bind:after="RecalcFinanceSummary">
-                <option value="">— Tất cả các kỳ —</option>
-                @foreach(var pk in reportPeriods)
-                {
-                    <option value="@pk.Key">@pk.Label @(pk.Key == DateTime.Today.ToString("yyyy-MM") ? "(Mới)" : "(Nợ cũ)")</option>
-                }
-            </select>
-        </div>
-        <div class="table-wrap">
-            <table>
-                <thead><tr><th>STT</th><th>NHÓM CÔNG NỢ</th><th>PHÁT SINH</th><th>ĐÃ THANH TOÁN</th><th>CÒN NỢ</th></tr></thead>
-                <tbody>
-                    <tr>
-                        <td><strong>1</strong></td>
-                        <td><strong>1. Nhà cung cấp (Nhập hàng)</strong></td>
-                        <td>@Money(supTotal)</td>
-                        <td>@Money(supPaid)</td>
-                        <td><strong class="orange">@Money(supTotal - supPaid)</strong></td>
-                    </tr>
-                    <tr>
-                        <td><strong>2</strong></td>
-                        <td>
-                            <strong>2. Khách hàng (Thu khách / Công nợ)</strong>
-                            @if(string.IsNullOrWhiteSpace(reportPeriodKey))
-                            {
-                                <div><small style="color:#64748b">🆕 Tháng mới: @Money(custCurrentRem) · ⏳ Nợ cũ: @Money(custOldRem)</small></div>
-                            }
-                        </td>
-                        <td>@Money(custTotal)</td>
-                        <td><strong style="color:#15803d">@Money(custPaid)</strong></td>
-                        <td><strong style="color:#0284c7">@Money(custTotal - custPaid)</strong></td>
-                    </tr>
-                    <tr>
-                        <td><strong>3</strong></td>
-                        <td><strong>3. Nhân viên bán hàng (Hoa hồng) &amp; Kỹ thuật</strong></td>
-                        <td>@Money(sellTechTotal)</td>
-                        <td>@Money(sellTechPaid)</td>
-                        <td><strong style="color:#7c3aed">@Money(Math.Max(0, sellTechTotal - sellTechPaid))</strong></td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-        <TablePager Pager="debtSummaryPager" TotalCount="3" OnChange="StateHasChanged" />
-    </section>
-
-    <section class="panel" style="margin-bottom:0">
-        <div class="panel-head">
-            <div>
-                <h2>2. Sổ quỹ: Khoản Thu / Chi / Tồn (Tiền mặt &amp; Ngân hàng)</h2>
-                <p>Khoản thu (Thu khách / công nợ) · Khoản chi (Nhập hàng / chi trả) · Tồn quỹ.</p>
-            </div>
-        </div>
-        <div class="table-wrap">
-            <table>
-                <thead><tr><th>STT</th><th>SỔ QUỸ</th><th>KHOẢN THU (+)</th><th>KHOẢN CHI (−)</th><th>TỒN QUỸ (THU − CHI)</th></tr></thead>
-                <tbody>
-                    <tr>
-                        <td><strong>1</strong></td>
-                        <td><span class="chip green-chip">Quỹ Tiền mặt</span></td>
-                        <td><strong style="color:#15803d">+@Money(cashBook.CashInVnd)</strong></td>
-                        <td><strong style="color:#dc2626">-@Money(cashBook.CashOutVnd)</strong></td>
-                        <td><strong>@Money(cashBook.CashBalanceVnd)</strong></td>
-                    </tr>
-                    <tr>
-                        <td><strong>2</strong></td>
-                        <td><span class="chip blue-chip">Quỹ Ngân hàng</span></td>
-                        <td><strong style="color:#15803d">+@Money(cashBook.BankInVnd)</strong></td>
-                        <td><strong style="color:#dc2626">-@Money(cashBook.BankOutVnd)</strong></td>
-                        <td><strong>@Money(cashBook.BankBalanceVnd)</strong></td>
-                    </tr>
-                    <tr style="background:#f8fafc;font-weight:700">
-                        <td><strong>—</strong></td>
-                        <td><strong>TỔNG SỔ QUỸ</strong></td>
-                        <td><strong style="color:#15803d">+@Money(cashBook.TotalInVnd)</strong></td>
-                        <td><strong style="color:#dc2626">-@Money(cashBook.TotalOutVnd)</strong></td>
-                        <td><strong style="color:#0f766e">@Money(cashBook.TotalBalanceVnd)</strong></td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
-        <TablePager Pager="cashSummaryPager" TotalCount="2" OnChange="StateHasChanged" />
-    </section>
+<div class="page-head">
+    <div>
+        <div class="eyebrow">BÁO CÁO TỔNG HỢP &amp; ĐỐI SOÁT ĐỐI TÁC</div>
+        <h1>Báo cáo Thiết bị Hết hạn &amp; Kế toán Tổng hợp</h1>
+        <p>Đổ báo cáo danh sách thiết bị đến hạn / hết hạn theo Tháng và Khách hàng (xuất chuẩn biểu mẫu gửi Đối tác), kết hợp tổng hợp Công nợ &amp; Sổ quỹ.</p>
+    </div>
+    <div class="button-group">
+        @if (canViewLog)
+        {
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button>
+        }
+        @if (canDevicesView)
+        {
+            <button type="button" class="btn" data-confirm="none" @onclick="ExportPartnerExpiryNoticeExcel">
+                📨 Xuất Excel Mẫu Gửi Đối Tác (@FilteredExpiryDevices.Count)
+            </button>
+        }
+        @if (canFinanceView)
+        {
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportSummaryReportExcel">📥 Xuất Excel Tổng hợp KT</button>
+        }
+        @if (canViewLog)
+        {
+            <a class="btn secondary" data-confirm="none" href="/export/inventory.csv">↓ Tải báo cáo kho (.csv)</a>
+        }
+        @if (canFinanceExport)
+        {
+            <a class="btn secondary" href="/export/invoices.csv">↓ Tải báo cáo công nợ (.csv)</a>
+            <a class="btn secondary" href="/export/cashbook.csv">↓ Tải sổ quỹ Thu/Chi (.csv)</a>
+        }
+    </div>
 </div>
+
+@if (canDevicesView)
+{
+    var filteredList = FilteredExpiryDevices;
+    var pagedExpiry = expiryPager.Slice(filteredList, out var totalExpiryCount);
+    var overdueInList = filteredList.Count(x => DaysToExpiry(x) < 0);
+    var upcomingInList = filteredList.Count - overdueInList;
+    var distinctPartnersInList = filteredList
+        .Select(ResolvePartnerName)
+        .Where(s => !string.IsNullOrWhiteSpace(s))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Count();
+    var estimatedRenewalTotal = filteredList.Sum(x => x.RenewalPriceVnd);
+
+    <section class="panel" style="margin-bottom:18px;border:1.5px solid #cbd5e1">
+        <div class="panel-head" style="align-items:flex-start">
+            <div>
+                <h2>📅 Báo cáo Thiết bị Đến hạn / Hết hạn theo Tháng &amp; Khách hàng (Gửi Đối tác)</h2>
+                <p>Lựa chọn Tháng hết hạn (hoặc khoảng Từ ngày → Đến hết ngày) và Đối tác / HTX / Khách hàng để xem danh sách và xuất file Excel mẫu thông báo gia hạn.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="btn" data-confirm="none" @onclick="ExportPartnerExpiryNoticeExcel">
+                    📨 Xuất Excel Mẫu Gửi Đối Tác (@filteredList.Count xe)
+                </button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick='() => Nav.NavigateTo("/sales-orders?create=RENEWAL")'>
+                    🔄 Lập Đơn gia hạn
+                </button>
+            </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:12px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
+            <label>Chọn nhanh Tháng / Năm hết hạn
+                <select value="@selectedExpiryMonth" @onchange="OnExpiryMonthDropdownChanged">
+                    <option value="ALL">— Tất cả các tháng (Theo khoảng ngày / Quá hạn) —</option>
+                    @foreach (var m in availableExpiryMonths)
+                    {
+                        <option value="@m.Ym">Tháng @m.DisplayLabel (@m.Count thiết bị)</option>
+                    }
+                </select>
+            </label>
+
+            <label>Hoặc chọn ô lịch Tháng / Năm
+                <input type="month" value="@(selectedExpiryMonth == "ALL" ? "" : selectedExpiryMonth)" @onchange="OnMonthInputChanged" />
+            </label>
+
+            <label>Từ ngày (hiển thị trên biểu mẫu)
+                <input type="date" @bind="expFromDate" @bind:after="OnCustomDateRangeChanged" />
+            </label>
+
+            <label>Đến hết ngày (hiển thị trên biểu mẫu)
+                <input type="date" @bind="expToDate" @bind:after="OnCustomDateRangeChanged" />
+            </label>
+
+            <label>Khách hàng / Đối tác (HTX / Đại lý / Khách lẻ)
+                <select value="@selectedCustomerId" @onchange="OnCustomerFilterChanged">
+                    <option value="0">— Tất cả Khách hàng / Đối tác (@CountDevicesInPeriod(0) xe) —</option>
+                    @foreach (var cu in CustomerFilterOptions)
+                    {
+                        <option value="@cu.Id">@cu.Code — @cu.Name (@cu.MatchCount xe)</option>
+                    }
+                </select>
+            </label>
+
+            <label>Mục "Kính gửi:" trên file Excel gửi Đối tác
+                <input @bind="recipientPartnerText" placeholder="Tự động điền theo Đối tác đã chọn hoặc nhập tùy chỉnh..." />
+            </label>
+
+            <label>Tìm nhanh (Biển số, IMEI, Chủ xe, Tên TB)
+                <input @bind="expirySearch" @bind:event="oninput" @bind:after="() => expiryPager.Reset()" placeholder="🔍 Lọc biển số, IMEI, tên chủ xe, dòng TB..." />
+            </label>
+
+            <label>Sắp xếp danh sách xuất
+                <select @bind="expirySortMode" @bind:after="() => expiryPager.Reset()">
+                    <option value="EXP_DESC">Ngày hết hạn (Mới → Cũ như file mẫu)</option>
+                    <option value="EXP_ASC">Ngày hết hạn (Cũ / Quá hạn sâu → Mới)</option>
+                    <option value="PARTNER_ASC">Tên Đối tác / HTX (A → Z) rồi Ngày hết hạn</option>
+                    <option value="PLATE_ASC">Biển số xe (A → Z)</option>
+                </select>
+            </label>
+
+            <label class="checkbox-row" style="grid-column:1 / -1;padding:6px 10px;background:#fff;border:1px solid #cbd5e1;border-radius:8px">
+                <input type="checkbox" @bind="includeOlderOverdue" @bind:after="() => expiryPager.Reset()" />
+                <span>
+                    <strong>Gộp kèm cả các thiết bị đã quá hạn từ các tháng trước đó (chưa gia hạn)</strong>
+                    <small style="display:block;color:#475569">
+                        Khi bật: Danh sách sẽ lấy toàn bộ thiết bị hết hạn trước và trong kỳ đã chọn (đúng như thông lệ gửi Đối tác rà soát cả xe tồn đọng quá hạn). Khi tắt: Chỉ lấy đúng từ ngày <strong>@(expFromDate?.ToString("dd/MM/yyyy") ?? "—")</strong> đến hết ngày <strong>@(expToDate?.ToString("dd/MM/yyyy") ?? "—")</strong>.
+                    </small>
+                </span>
+            </label>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(reportFeedback))
+        {
+            <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #86efac;color:#166534;font-weight:600">
+                @reportFeedback
+            </div>
+        }
+
+        <div class="device-summary-bar" style="margin-bottom:12px">
+            <div class="device-summary-item total">
+                <span>Tổng thiết bị trong báo cáo:</span>
+                <strong>@filteredList.Count.ToString("N0") xe</strong>
+            </div>
+            <div class="device-summary-item">
+                <span>Số Đối tác / HTX:</span>
+                <strong class="text-blue">@distinctPartnersInList.ToString("N0") đơn vị</strong>
+            </div>
+            <div class="device-summary-item warn">
+                <span>Đã quá hạn (tính đến hôm nay):</span>
+                <strong class="text-red">@overdueInList.ToString("N0") xe</strong>
+            </div>
+            <div class="device-summary-item">
+                <span>Sắp đến hạn trong kỳ:</span>
+                <strong class="text-green">@upcomingInList.ToString("N0") xe</strong>
+            </div>
+            @if (canFinanceView)
+            {
+                <div class="device-summary-item">
+                    <span>Dự kiến phí GH (12T):</span>
+                    <strong class="text-purple">@Money(estimatedRenewalTotal)</strong>
+                </div>
+            }
+            @if (HasCustomExpiryFilter)
+            {
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetExpiryFilters">↺ Đặt lại tháng hiện tại</button>
+            }
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>TÊN KHÁCH HÀNG (ĐỐI TÁC / HTX)</th>
+                        <th>TÊN THIẾT BỊ</th>
+                        <th>BIỂN SỐ XE</th>
+                        <th>SỐ EMEI THIẾT BỊ</th>
+                        <th>TÊN KHÁCH HÀNG (CHỦ XE)</th>
+                        <th>NGÀY KÍCH HOẠT</th>
+                        <th>NGÀY HẾT HẠN</th>
+                        <th>TÌNH TRẠNG HẠN</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (pagedExpiry.Count == 0)
+                    {
+                        <tr>
+                            <td colspan="9" style="text-align:center;padding:22px;color:#64748b">
+                                Không có thiết bị nào hết hạn trong kỳ <strong>@(expFromDate?.ToString("dd/MM/yyyy") ?? "...") → @(expToDate?.ToString("dd/MM/yyyy") ?? "...")</strong> theo bộ lọc hiện tại.
+                            </td>
+                        </tr>
+                    }
+                    else
+                    {
+                        @foreach (var (stt, dv) in pagedExpiry)
+                        {
+                            var days = DaysToExpiry(dv);
+                            <tr>
+                                <td><strong>@stt</strong></td>
+                                <td class="wrap-cell"><strong>@ResolvePartnerName(dv)</strong></td>
+                                <td><span class="chip blue-chip">@ExcelExporter.FormatFriendlyDeviceName(dv.DeviceTypeLabel, dv.Sku)</span></td>
+                                <td><strong>@ResolvePlateOrVin(dv)</strong></td>
+                                <td><code>@dv.DisplayImei</code></td>
+                                <td class="wrap-cell">@ResolveOwnerName(dv)</td>
+                                <td>@ExcelExporter.FormatDateDdMmYyyy(dv.ActivatedAt)</td>
+                                <td><strong style="color:@(days < 0 ? "#dc2626" : "#0369a1")">@ExcelExporter.FormatDateDdMmYyyy(dv.ExpiresAt)</strong></td>
+                                <td>
+                                    @if (days < 0)
+                                    {
+                                        <span class="chip orange-chip">Quá hạn @Math.Abs(days) ngày</span>
+                                    }
+                                    else if (days <= 10)
+                                    {
+                                        <span class="chip red-warn-chip">⚠️ Còn @days ngày</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="chip green-chip">Còn @days ngày</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        </div>
+        <TablePager Pager="expiryPager" TotalCount="totalExpiryCount" OnChange="StateHasChanged" />
+    </section>
+}
+
+@if (canFinanceView)
+{
+    <div class="two-column" style="margin-bottom:16px">
+        <section class="panel" style="margin-bottom:0">
+            <div class="panel-head">
+                <div>
+                    <h2>1. Báo cáo Công nợ tách theo Kỳ Tháng/Năm</h2>
+                    <p>Tổng hợp công nợ phải trả Nhà cung cấp, phải thu Khách hàng và hoa hồng nhân viên bán hàng.</p>
+                </div>
+                <select class="search-input" style="min-width:185px" @bind="reportPeriodKey" @bind:after="RecalcFinanceSummary">
+                    <option value="">— Tất cả các kỳ —</option>
+                    @foreach (var pk in reportPeriods)
+                    {
+                        <option value="@pk.Key">@pk.Label @(pk.Key == DateTime.Today.ToString("yyyy-MM") ? "(Mới)" : "(Nợ cũ)")</option>
+                    }
+                </select>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>STT</th><th>NHÓM CÔNG NỢ</th><th>PHÁT SINH</th><th>ĐÃ THANH TOÁN</th><th>CÒN NỢ</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>1</strong></td>
+                            <td><strong>1. Nhà cung cấp (Nhập hàng)</strong></td>
+                            <td>@Money(supTotal)</td>
+                            <td>@Money(supPaid)</td>
+                            <td><strong class="orange">@Money(supTotal - supPaid)</strong></td>
+                        </tr>
+                        <tr>
+                            <td><strong>2</strong></td>
+                            <td>
+                                <strong>2. Khách hàng (Thu khách / Công nợ)</strong>
+                                @if (string.IsNullOrWhiteSpace(reportPeriodKey))
+                                {
+                                    <div><small style="color:#64748b">🆕 Tháng mới: @Money(custCurrentRem) · ⏳ Nợ cũ: @Money(custOldRem)</small></div>
+                                }
+                            </td>
+                            <td>@Money(custTotal)</td>
+                            <td><strong style="color:#15803d">@Money(custPaid)</strong></td>
+                            <td><strong style="color:#0284c7">@Money(custTotal - custPaid)</strong></td>
+                        </tr>
+                        <tr>
+                            <td><strong>3</strong></td>
+                            <td><strong>3. Nhân viên bán hàng (Hoa hồng) &amp; Kỹ thuật</strong></td>
+                            <td>@Money(sellTechTotal)</td>
+                            <td>@Money(sellTechPaid)</td>
+                            <td><strong style="color:#7c3aed">@Money(Math.Max(0, sellTechTotal - sellTechPaid))</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <TablePager Pager="debtSummaryPager" TotalCount="3" OnChange="StateHasChanged" />
+        </section>
+
+        <section class="panel" style="margin-bottom:0">
+            <div class="panel-head">
+                <div>
+                    <h2>2. Sổ quỹ: Khoản Thu / Chi / Tồn (Tiền mặt &amp; Ngân hàng)</h2>
+                    <p>Khoản thu (Thu khách / công nợ) · Khoản chi (Nhập hàng / chi trả) · Tồn quỹ.</p>
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>STT</th><th>SỔ QUỸ</th><th>KHOẢN THU (+)</th><th>KHOẢN CHI (−)</th><th>TỒN QUỸ (THU − CHI)</th></tr></thead>
+                    <tbody>
+                        <tr>
+                            <td><strong>1</strong></td>
+                            <td><span class="chip green-chip">Quỹ Tiền mặt</span></td>
+                            <td><strong style="color:#15803d">+@Money(cashBook.CashInVnd)</strong></td>
+                            <td><strong style="color:#dc2626">-@Money(cashBook.CashOutVnd)</strong></td>
+                            <td><strong>@Money(cashBook.CashBalanceVnd)</strong></td>
+                        </tr>
+                        <tr>
+                            <td><strong>2</strong></td>
+                            <td><span class="chip blue-chip">Quỹ Ngân hàng</span></td>
+                            <td><strong style="color:#15803d">+@Money(cashBook.BankInVnd)</strong></td>
+                            <td><strong style="color:#dc2626">-@Money(cashBook.BankOutVnd)</strong></td>
+                            <td><strong>@Money(cashBook.BankBalanceVnd)</strong></td>
+                        </tr>
+                        <tr style="background:#f8fafc;font-weight:700">
+                            <td><strong>—</strong></td>
+                            <td><strong>TỔNG SỔ QUỸ</strong></td>
+                            <td><strong style="color:#15803d">+@Money(cashBook.TotalInVnd)</strong></td>
+                            <td><strong style="color:#dc2626">-@Money(cashBook.TotalOutVnd)</strong></td>
+                            <td><strong style="color:#0f766e">@Money(cashBook.TotalBalanceVnd)</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <TablePager Pager="cashSummaryPager" TotalCount="2" OnChange="StateHasChanged" />
+        </section>
+    </div>
 }
 
 @if (canViewLog)
@@ -114,64 +329,328 @@
                     ShowImeiLedgerTab="true"
                     ShowAccessLogsTab="true" />
 }
+
 @code {
- private bool canViewLog,canFinanceExport,canFinanceView;
- private bool showLogModal;
- private readonly PagerState debtSummaryPager = new();
- private readonly PagerState cashSummaryPager = new();
- private CashBookSummaryVm cashBook = new(0,0,0,0,0,0,0,0,0,0,0,0);
- private List<InvoiceVm> allReportInvoices = [];
- private List<SellerPeriodStatVm> allReportSellers = [];
- private List<(string Key, string Label)> reportPeriods = [];
- private string reportPeriodKey = "";
- private long supTotal, supPaid, custTotal, custPaid, custCurrentRem, custOldRem, sellTechTotal, sellTechPaid;
- protected override async Task OnInitializedAsync(){
- canViewLog=await Gate.CanViewSystemLogsAsync();
- canFinanceExport=await Gate.CanAsync(Permissions.FinanceExport);
- canFinanceView=await Gate.CanAsync(Permissions.FinanceView);
- if(canFinanceView){
-   cashBook = Db.CashBookSummary();
-   allReportInvoices = Db.Invoices().Where(x => x.Status != "VOID").ToList();
-   allReportSellers = Db.SellerPeriodStats();
-   reportPeriods = allReportInvoices
-     .GroupBy(x => (x.PeriodKey, x.PeriodLabel))
-     .OrderByDescending(g => g.Key.PeriodKey)
-     .Select(g => (g.Key.PeriodKey, g.Key.PeriodLabel))
-     .ToList();
-   RecalcFinanceSummary();
- }
- }
- private void RecalcFinanceSummary()
- {
-   var curYm = DateTime.Today.ToString("yyyy-MM");
-   custCurrentRem = allReportInvoices.Where(x => x.IsReceivable && x.PeriodKey == curYm).Sum(x => x.Balance);
-   custOldRem = allReportInvoices.Where(x => x.IsReceivable && string.CompareOrdinal(x.PeriodKey, curYm) < 0).Sum(x => x.Balance);
-   var invs = string.IsNullOrWhiteSpace(reportPeriodKey)
-     ? allReportInvoices
-     : allReportInvoices.Where(x => x.PeriodKey == reportPeriodKey).ToList();
-   supTotal = invs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").Sum(x => x.Total);
-   supPaid = invs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").Sum(x => x.Paid);
-   custTotal = invs.Where(x => x.IsReceivable).Sum(x => x.Total);
-   custPaid = invs.Where(x => x.IsReceivable).Sum(x => x.Paid);
-   var includeEstComm = string.IsNullOrWhiteSpace(reportPeriodKey) || reportPeriodKey == curYm;
-   sellTechTotal = invs.Where(x => x.Type == "SERVICE").Sum(x => x.Total) +
-     (includeEstComm ? Math.Max(invs.Where(x => x.Type == "COMMISSION").Sum(x => x.Total), allReportSellers.Sum(x => x.TotalEstimatedCommissionVnd)) : invs.Where(x => x.Type == "COMMISSION").Sum(x => x.Total));
-   sellTechPaid = invs.Where(x => x.Type is "SERVICE" or "COMMISSION").Sum(x => x.Paid);
- }
- private async Task ExportSummaryReportExcel()
- {
-   var periodText = string.IsNullOrWhiteSpace(reportPeriodKey) ? "Tất cả các kỳ" : reportPeriods.FirstOrDefault(p => p.Key == reportPeriodKey).Label ?? reportPeriodKey;
-   var headers = new[] { "STT", "Phân mục báo cáo", "Chỉ tiêu / Nhóm", "Phát sinh / Khoản Thu (VND)", "Đã thanh toán / Khoản Chi (VND)", "Còn nợ / Tồn quỹ (VND)", "Kỳ báo cáo", "Ghi chú" };
-   var rows = new object?[][]
-   {
-     [1, "1. Báo cáo Công nợ", "Nhà cung cấp (Nhập hàng)", supTotal, supPaid, supTotal - supPaid, periodText, "Công nợ phải trả NCC"],
-     [2, "1. Báo cáo Công nợ", "Khách hàng (Thu khách / Công nợ)", custTotal, custPaid, custTotal - custPaid, periodText, string.IsNullOrWhiteSpace(reportPeriodKey) ? $"Tháng mới: {custCurrentRem:N0} ₫ · Nợ cũ: {custOldRem:N0} ₫" : "Công nợ phải thu Khách hàng"],
-     [3, "1. Báo cáo Công nợ", "Nhân viên bán hàng (Hoa hồng) & Kỹ thuật", sellTechTotal, sellTechPaid, Math.Max(0, sellTechTotal - sellTechPaid), periodText, "Công nợ hoa hồng & công lắp đặt"],
-     [4, "2. Báo cáo Sổ quỹ", "Quỹ Tiền mặt", cashBook.CashInVnd, cashBook.CashOutVnd, cashBook.CashBalanceVnd, "Lũy kế hiện tại", "Tồn quỹ tiền mặt = Thu - Chi"],
-     [5, "2. Báo cáo Sổ quỹ", "Quỹ Ngân hàng", cashBook.BankInVnd, cashBook.BankOutVnd, cashBook.BankBalanceVnd, "Lũy kế hiện tại", "Tồn quỹ ngân hàng = Thu - Chi"],
-     [6, "2. Báo cáo Sổ quỹ", "TỔNG CỘNG SỔ QUỸ", cashBook.TotalInVnd, cashBook.TotalOutVnd, cashBook.TotalBalanceVnd, "Lũy kế hiện tại", "Tổng tồn quỹ toàn công ty"]
-   };
-   await ExcelExporter.DownloadAsync(JS, "bao-cao-ke-toan-tong-hop", "Báo cáo Tổng hợp", headers, rows);
- }
- private static string Money(long v) => v.ToString("N0") + " ₫";
+    private bool canViewLog, canFinanceExport, canFinanceView, canDevicesView;
+    private bool showLogModal;
+    private readonly PagerState expiryPager = new() { PageSize = 20 };
+    private readonly PagerState debtSummaryPager = new();
+    private readonly PagerState cashSummaryPager = new();
+
+    // State báo cáo thiết bị đến hạn / hết hạn theo Tháng & Khách hàng
+    private List<DeviceVm> allActiveDevices = [];
+    private List<CustomerVm> allCustomers = [];
+    private List<(string Ym, string DisplayLabel, int Count)> availableExpiryMonths = [];
+    private string selectedExpiryMonth = DateTime.Today.ToString("yyyy-MM");
+    private DateTime? expFromDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateTime? expToDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, DateTime.DaysInMonth(DateTime.Today.Year, DateTime.Today.Month));
+    private long selectedCustomerId = 0;
+    private string recipientPartnerText = "Quý Đối tác / Khách hàng";
+    private string expirySearch = "";
+    private string expirySortMode = "EXP_DESC";
+    private bool includeOlderOverdue = false;
+    private string reportFeedback = "";
+
+    // State báo cáo kế toán tổng hợp
+    private CashBookSummaryVm cashBook = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    private List<InvoiceVm> allReportInvoices = [];
+    private List<SellerPeriodStatVm> allReportSellers = [];
+    private List<(string Key, string Label)> reportPeriods = [];
+    private string reportPeriodKey = "";
+    private long supTotal, supPaid, custTotal, custPaid, custCurrentRem, custOldRem, sellTechTotal, sellTechPaid;
+
+    protected override async Task OnInitializedAsync()
+    {
+        canViewLog = await Gate.CanViewSystemLogsAsync();
+        canFinanceExport = await Gate.CanAsync(Permissions.FinanceExport);
+        canFinanceView = await Gate.CanAsync(Permissions.FinanceView);
+        canDevicesView = await Gate.CanAsync(Permissions.DevicesView) || await Gate.CanAsync(Permissions.ReportsView);
+
+        if (canDevicesView)
+        {
+            allCustomers = Db.Customers().OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            allActiveDevices = Db.Devices()
+                .Where(d => !d.IsPreDeclared && !string.IsNullOrWhiteSpace(d.ExpiresAt))
+                .ToList();
+
+            availableExpiryMonths = allActiveDevices
+                .Select(d => ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var dt) ? (Ok: true, Ym: dt.ToString("yyyy-MM"), Dt: dt) : (Ok: false, Ym: "", Dt: default))
+                .Where(x => x.Ok)
+                .GroupBy(x => x.Ym)
+                .OrderByDescending(g => g.Key)
+                .Select(g =>
+                {
+                    var sample = g.First().Dt;
+                    return (Ym: g.Key, DisplayLabel: $"{sample:MM/yyyy}", Count: g.Count());
+                })
+                .ToList();
+
+            var curYm = DateTime.Today.ToString("yyyy-MM");
+            ApplySelectedMonthRange(curYm);
+        }
+
+        if (canFinanceView)
+        {
+            cashBook = Db.CashBookSummary();
+            allReportInvoices = Db.Invoices().Where(x => x.Status != "VOID").ToList();
+            allReportSellers = Db.SellerPeriodStats();
+            reportPeriods = allReportInvoices
+                .GroupBy(x => (x.PeriodKey, x.PeriodLabel))
+                .OrderByDescending(g => g.Key.PeriodKey)
+                .Select(g => (g.Key.PeriodKey, g.Key.PeriodLabel))
+                .ToList();
+            RecalcFinanceSummary();
+        }
+    }
+
+    private bool HasCustomExpiryFilter =>
+        selectedExpiryMonth != DateTime.Today.ToString("yyyy-MM")
+        || selectedCustomerId != 0
+        || !string.IsNullOrWhiteSpace(expirySearch)
+        || includeOlderOverdue;
+
+    private void ApplySelectedMonthRange(string ym)
+    {
+        selectedExpiryMonth = ym;
+        if (ym != "ALL" && ym.Length == 7
+            && int.TryParse(ym[..4], out var y)
+            && int.TryParse(ym[5..7], out var m)
+            && m is >= 1 and <= 12)
+        {
+            expFromDate = new DateTime(y, m, 1);
+            expToDate = new DateTime(y, m, DateTime.DaysInMonth(y, m));
+        }
+        expiryPager.Reset();
+    }
+
+    private void OnExpiryMonthDropdownChanged(ChangeEventArgs e)
+    {
+        var val = e.Value?.ToString() ?? "ALL";
+        if (val == "ALL")
+        {
+            selectedExpiryMonth = "ALL";
+            expFromDate = null;
+            expToDate = DateTime.Today.AddMonths(1);
+            expiryPager.Reset();
+        }
+        else
+        {
+            ApplySelectedMonthRange(val);
+        }
+        reportFeedback = "";
+    }
+
+    private void OnMonthInputChanged(ChangeEventArgs e)
+    {
+        var val = (e.Value?.ToString() ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(val))
+        {
+            selectedExpiryMonth = "ALL";
+            expFromDate = null;
+            expiryPager.Reset();
+        }
+        else
+        {
+            ApplySelectedMonthRange(val);
+        }
+        reportFeedback = "";
+    }
+
+    private void OnCustomDateRangeChanged()
+    {
+        if (expFromDate.HasValue && expToDate.HasValue
+            && expFromDate.Value.Year == expToDate.Value.Year
+            && expFromDate.Value.Month == expToDate.Value.Month
+            && expFromDate.Value.Day == 1
+            && expToDate.Value.Day == DateTime.DaysInMonth(expToDate.Value.Year, expToDate.Value.Month))
+        {
+            selectedExpiryMonth = expFromDate.Value.ToString("yyyy-MM");
+        }
+        else
+        {
+            selectedExpiryMonth = "ALL";
+        }
+        expiryPager.Reset();
+        reportFeedback = "";
+    }
+
+    private void OnCustomerFilterChanged(ChangeEventArgs e)
+    {
+        if (long.TryParse(e.Value?.ToString(), out var cid) && cid > 0)
+        {
+            selectedCustomerId = cid;
+            var cust = allCustomers.FirstOrDefault(c => c.Id == cid);
+            recipientPartnerText = cust?.Name ?? "Quý Đối tác / Khách hàng";
+        }
+        else
+        {
+            selectedCustomerId = 0;
+            recipientPartnerText = "Quý Đối tác / Khách hàng";
+        }
+        expiryPager.Reset();
+        reportFeedback = "";
+    }
+
+    private void ResetExpiryFilters()
+    {
+        selectedCustomerId = 0;
+        recipientPartnerText = "Quý Đối tác / Khách hàng";
+        expirySearch = "";
+        includeOlderOverdue = false;
+        expirySortMode = "EXP_DESC";
+        ApplySelectedMonthRange(DateTime.Today.ToString("yyyy-MM"));
+        reportFeedback = "";
+    }
+
+    private bool MatchesDatePeriod(DeviceVm d)
+    {
+        if (!ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var expDt))
+            return false;
+
+        if (includeOlderOverdue)
+        {
+            if (expToDate.HasValue)
+                return expDt.Date <= expToDate.Value.Date;
+            return true;
+        }
+
+        if (expFromDate.HasValue && expDt.Date < expFromDate.Value.Date)
+            return false;
+        if (expToDate.HasValue && expDt.Date > expToDate.Value.Date)
+            return false;
+        return true;
+    }
+
+    private int CountDevicesInPeriod(long customerId) =>
+        allActiveDevices.Count(d => MatchesDatePeriod(d) && (customerId <= 0 || d.CustomerId == customerId));
+
+    private IEnumerable<(long Id, string Code, string Name, int MatchCount)> CustomerFilterOptions =>
+        allCustomers
+            .Select(c => (c.Id, c.Code, c.Name, MatchCount: CountDevicesInPeriod(c.Id)))
+            .OrderByDescending(x => x.MatchCount > 0 ? 1 : 0)
+            .ThenByDescending(x => x.MatchCount)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase);
+
+    private List<DeviceVm> FilteredExpiryDevices
+    {
+        get
+        {
+            IEnumerable<DeviceVm> q = allActiveDevices.Where(MatchesDatePeriod);
+
+            if (selectedCustomerId > 0)
+                q = q.Where(d => d.CustomerId == selectedCustomerId);
+
+            if (!string.IsNullOrWhiteSpace(expirySearch))
+            {
+                var kw = expirySearch.Trim();
+                q = q.Where(d => ($"{ResolvePartnerName(d)} {d.DeviceTypeLabel} {d.Sku} {d.Plate} {d.VinNo} {d.DisplayImei} {ResolveOwnerName(d)} {d.OwnerPhone} {d.ExpiresAt}")
+                    .Contains(kw, StringComparison.OrdinalIgnoreCase));
+            }
+
+            q = expirySortMode switch
+            {
+                "EXP_ASC" => q.OrderBy(d => ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var dt) ? dt : DateTime.MaxValue)
+                              .ThenBy(ResolvePartnerName, StringComparer.OrdinalIgnoreCase)
+                              .ThenBy(d => d.Plate, StringComparer.OrdinalIgnoreCase),
+                "PARTNER_ASC" => q.OrderBy(ResolvePartnerName, StringComparer.OrdinalIgnoreCase)
+                                  .ThenBy(d => ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var dt) ? dt : DateTime.MaxValue),
+                "PLATE_ASC" => q.OrderBy(ResolvePlateOrVin, StringComparer.OrdinalIgnoreCase),
+                _ => q.OrderByDescending(d => ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var dt) ? dt : DateTime.MinValue)
+                      .ThenBy(ResolvePartnerName, StringComparer.OrdinalIgnoreCase)
+                      .ThenBy(d => d.Plate, StringComparer.OrdinalIgnoreCase)
+            };
+
+            return q.ToList();
+        }
+    }
+
+    private static string ResolvePartnerName(DeviceVm d) =>
+        !string.IsNullOrWhiteSpace(d.AgencyName) ? d.AgencyName.Trim() : (d.Customer ?? "").Trim();
+
+    private static string ResolveOwnerName(DeviceVm d)
+    {
+        if (!string.IsNullOrWhiteSpace(d.OwnerName)) return d.OwnerName.Trim();
+        if (!string.IsNullOrWhiteSpace(d.ContactName)) return d.ContactName.Trim();
+        return "";
+    }
+
+    private static string ResolvePlateOrVin(DeviceVm d) =>
+        !string.IsNullOrWhiteSpace(d.Plate) ? d.Plate.Trim() : (d.VinNo ?? "").Trim();
+
+    private static int DaysToExpiry(DeviceVm d) =>
+        ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var dt) ? (dt.Date - DateTime.Today).Days : 0;
+
+    private async Task ExportPartnerExpiryNoticeExcel()
+    {
+        var list = FilteredExpiryDevices;
+        var exportItems = list.Select(d => new ExcelExporter.PartnerExpiryNoticeItem(
+            PartnerName: ResolvePartnerName(d),
+            DeviceName: ExcelExporter.FormatFriendlyDeviceName(d.DeviceTypeLabel, d.Sku),
+            PlateNo: ResolvePlateOrVin(d),
+            Imei: d.DisplayImei,
+            OwnerName: ResolveOwnerName(d),
+            ActivatedAt: d.ActivatedAt,
+            ExpiresAt: d.ExpiresAt)).ToList();
+
+        var effRecipient = !string.IsNullOrWhiteSpace(recipientPartnerText)
+            ? recipientPartnerText.Trim()
+            : (selectedCustomerId > 0
+                ? (allCustomers.FirstOrDefault(c => c.Id == selectedCustomerId)?.Name ?? "")
+                : "");
+
+        var periodSlug = selectedExpiryMonth != "ALL"
+            ? $"thang-{selectedExpiryMonth}"
+            : $"{(expFromDate?.ToString("yyyyMMdd") ?? "tu-dau")}-den-{(expToDate?.ToString("yyyyMMdd") ?? "nay")}";
+        var custCode = selectedCustomerId > 0
+            ? (allCustomers.FirstOrDefault(c => c.Id == selectedCustomerId)?.Code?.ToLowerInvariant() ?? $"kh{selectedCustomerId}")
+            : "tat-ca-doi-tac";
+        var sheetTitle = selectedExpiryMonth != "ALL" ? $"Gia han {selectedExpiryMonth}" : "Thông báo gia hạn";
+
+        await ExcelExporter.DownloadPartnerExpiryNoticeAsync(
+            JS,
+            $"thong-bao-thiet-bi-den-han-{custCode}-{periodSlug}",
+            sheetTitle,
+            includeOlderOverdue ? null : expFromDate,
+            expToDate,
+            effRecipient,
+            exportItems);
+
+        reportFeedback = $"Đã xuất file Excel biểu mẫu gửi Đối tác gồm {exportItems.Count:N0} thiết bị ({(string.IsNullOrWhiteSpace(effRecipient) ? "Tất cả Đối tác" : effRecipient)}).";
+    }
+
+    private void RecalcFinanceSummary()
+    {
+        var curYm = DateTime.Today.ToString("yyyy-MM");
+        custCurrentRem = allReportInvoices.Where(x => x.IsReceivable && x.PeriodKey == curYm).Sum(x => x.Balance);
+        custOldRem = allReportInvoices.Where(x => x.IsReceivable && string.CompareOrdinal(x.PeriodKey, curYm) < 0).Sum(x => x.Balance);
+        var invs = string.IsNullOrWhiteSpace(reportPeriodKey)
+            ? allReportInvoices
+            : allReportInvoices.Where(x => x.PeriodKey == reportPeriodKey).ToList();
+        supTotal = invs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").Sum(x => x.Total);
+        supPaid = invs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").Sum(x => x.Paid);
+        custTotal = invs.Where(x => x.IsReceivable).Sum(x => x.Total);
+        custPaid = invs.Where(x => x.IsReceivable).Sum(x => x.Paid);
+        var includeEstComm = string.IsNullOrWhiteSpace(reportPeriodKey) || reportPeriodKey == curYm;
+        sellTechTotal = invs.Where(x => x.Type == "SERVICE").Sum(x => x.Total) +
+            (includeEstComm ? Math.Max(invs.Where(x => x.Type == "COMMISSION").Sum(x => x.Total), allReportSellers.Sum(x => x.TotalEstimatedCommissionVnd)) : invs.Where(x => x.Type == "COMMISSION").Sum(x => x.Total));
+        sellTechPaid = invs.Where(x => x.Type is "SERVICE" or "COMMISSION").Sum(x => x.Paid);
+    }
+
+    private async Task ExportSummaryReportExcel()
+    {
+        var periodText = string.IsNullOrWhiteSpace(reportPeriodKey) ? "Tất cả các kỳ" : reportPeriods.FirstOrDefault(p => p.Key == reportPeriodKey).Label ?? reportPeriodKey;
+        var headers = new[] { "STT", "Phân mục báo cáo", "Chỉ tiêu / Nhóm", "Phát sinh / Khoản Thu (VND)", "Đã thanh toán / Khoản Chi (VND)", "Còn nợ / Tồn quỹ (VND)", "Kỳ báo cáo", "Ghi chú" };
+        var rows = new object?[][]
+        {
+            [1, "1. Báo cáo Công nợ", "Nhà cung cấp (Nhập hàng)", supTotal, supPaid, supTotal - supPaid, periodText, "Công nợ phải trả NCC"],
+            [2, "1. Báo cáo Công nợ", "Khách hàng (Thu khách / Công nợ)", custTotal, custPaid, custTotal - custPaid, periodText, string.IsNullOrWhiteSpace(reportPeriodKey) ? $"Tháng mới: {custCurrentRem:N0} ₫ · Nợ cũ: {custOldRem:N0} ₫" : "Công nợ phải thu Khách hàng"],
+            [3, "1. Báo cáo Công nợ", "Nhân viên bán hàng (Hoa hồng) & Kỹ thuật", sellTechTotal, sellTechPaid, Math.Max(0, sellTechTotal - sellTechPaid), periodText, "Công nợ hoa hồng & công lắp đặt"],
+            [4, "2. Báo cáo Sổ quỹ", "Quỹ Tiền mặt", cashBook.CashInVnd, cashBook.CashOutVnd, cashBook.CashBalanceVnd, "Lũy kế hiện tại", "Tồn quỹ tiền mặt = Thu - Chi"],
+            [5, "2. Báo cáo Sổ quỹ", "Quỹ Ngân hàng", cashBook.BankInVnd, cashBook.BankOutVnd, cashBook.BankBalanceVnd, "Lũy kế hiện tại", "Tồn quỹ ngân hàng = Thu - Chi"],
+            [6, "2. Báo cáo Sổ quỹ", "TỔNG CỘNG SỔ QUỸ", cashBook.TotalInVnd, cashBook.TotalOutVnd, cashBook.TotalBalanceVnd, "Lũy kế hiện tại", "Tổng tồn quỹ toàn công ty"]
+        };
+        await ExcelExporter.DownloadAsync(JS, "bao-cao-ke-toan-tong-hop", "Báo cáo Tổng hợp", headers, rows);
+    }
+
+    private static string Money(long v) => v.ToString("N0") + " ₫";
 }

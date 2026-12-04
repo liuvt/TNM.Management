@@ -1242,6 +1242,41 @@ public static class FlowTester
                 Assert(ensuredHeaders.Count == 3 && ensuredHeaders[2] == "Ghi chú" && ensuredRows[0].Length == 3,
                     "ExcelExporter.EnsureNoteColumn phải luôn đảm bảo bổ sung cột 'Ghi chú' ở mọi file Excel.");
 
+                var sampleLogoBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+                var partnerNoticeBytes = ExcelExporter.BuildPartnerExpiryNoticeWorkbook(
+                    "Gia han 2026-11",
+                    new DateTime(2026, 11, 1),
+                    new DateTime(2026, 11, 30),
+                    "HTX VẬN TẢI NAM THẮNG KIÊN GIANG",
+                    [
+                        new ExcelExporter.PartnerExpiryNoticeItem(
+                            "HTX VẬN TẢI NAM THẮNG KIÊN GIANG",
+                            ExcelExporter.FormatFriendlyDeviceName("XANHGPS"),
+                            "68H08931",
+                            "095AAE9FAX",
+                            "Võ Cường Em",
+                            "2025-11-29",
+                            "2026-11-29")
+                    ],
+                    sampleLogoBytes);
+                using (var zStream = new MemoryStream(partnerNoticeBytes))
+                using (var zArch = new System.IO.Compression.ZipArchive(zStream, System.IO.Compression.ZipArchiveMode.Read))
+                {
+                    Assert(zArch.GetEntry("xl/media/image1.png") is not null && zArch.GetEntry("xl/drawings/drawing1.xml") is not null,
+                        "File Excel mẫu gửi Đối tác phải nhúng đầy đủ logo image1.png & drawing1.xml chuẩn OpenXML.");
+                    using var sr = new StreamReader(zArch.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+                    var sheetXml = sr.ReadToEnd();
+                    Assert(sheetXml.Contains("CÔNG TY TNHH TM DV TRƯỜNG NHẬT MINH")
+                           && sheetXml.Contains("THÔNG BÁO CÁC THIẾT BỊ ĐẾN HẠN GIA HẠN")
+                           && sheetXml.Contains("TỪ NGÀY 01/11/2026 ĐẾN HẾT NGÀY 30/11/2026")
+                           && sheetXml.Contains("Kính gửi:")
+                           && sheetXml.Contains("HTX VẬN TẢI NAM THẮNG KIÊN GIANG")
+                           && sheetXml.Contains("095AAE9FAX")
+                           && sheetXml.Contains("29/11/2026")
+                           && sheetXml.Contains("Bộ phận Chăm sóc Khách hàng"),
+                        "Nội dung XML sheet1 của file Excel mẫu gửi Đối tác thiếu các thành phần bắt buộc.");
+                }
+
                 var dash = db.Dashboard();
                 var profit = db.ApproxGrossProfit();
                 Assert(dash.Active == 7 && dash.Revenue > 0, $"Chỉ số Dashboard không khớp: Active={dash.Active}, Revenue={dash.Revenue}");
