@@ -1307,6 +1307,35 @@ public static class FlowTester
                        db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId).ConsignedOrTechQty == 0,
                     "Sau khi dọn đơn test F13, toàn bộ 10 thiết bị hoàn về IN_STOCK và cột Ký gửi = 0.");
 
+                // F13b. Kiểm chứng Đơn Ký Gửi (KG7) với sản phẩm Số lượng không IMEI (như Camera CM035) khi kho đang chọn trên giao diện = 0 nhưng kho gốc có đủ 3 cái:
+                var whEmptyId = catalog.SaveWarehouse(ownerId, null, "KHO-EMPTY", "A Kho Phụ Chưa Có Hàng", areaId, "Q1");
+                var qtyBeforeKg = db.Products().First(p => p.Id == qtyProdId).StockInHand; // >= 37
+                var (kgQtyOrdId, kgQtyCode, kgQtyCnt) = v7Orders.CreateConsignmentOrder(
+                    actor: keToanUserId,
+                    holderType: "TECHNICIAN",
+                    customerId: null,
+                    technicianEmployeeId: installerId,
+                    supplierId: null,
+                    partnerHolderName: null,
+                    warehouseId: whEmptyId,
+                    items: [new V7OrderLineDraft(qtyProdId, 3, CustomUnitPrice: 550_000)],
+                    notes: "Ký gửi 3 Camera không IMEI (kho chọn = 0, tự rút từ kho có tồn)");
+                var qtySumAfterKg = db.ProductStockSummaries().First(s => s.ProductId == qtyProdId);
+                Assert(kgQtyCnt == 3 && qtySumAfterKg.InStockQty == qtyBeforeKg - 3 && qtySumAfterKg.ConsignedOrTechQty == 3,
+                    $"Ký gửi 3 SP không IMEI phải tự rút liên kho chuẩn xác: Tồn giảm 3 ({qtySumAfterKg.InStockQty}), Ký gửi = {qtySumAfterKg.ConsignedOrTechQty}.");
+                var kgQtyLine = v7Orders.List().First(o => o.Id == kgQtyOrdId).Lines[0];
+                var kgQtyBatch = v7Orders.ConsumeConsignmentBatch(
+                    cskhUserId, kgQtyOrdId, [new V7ConsignmentConsumeDraft(kgQtyLine.Id, 2, "", "51H-035.01", "Xe lắp 2 Cam", 550_000)],
+                    targetCustomerId: cust3Id, consumeOrderKind: "COMMERCIAL", sellerRecordId: seller2Id);
+                Assert(kgQtyBatch.ConsumedCount == 2 && kgQtyBatch.RemainingHeldCount == 1 &&
+                       db.ProductStockSummaries().First(s => s.ProductId == qtyProdId).ConsignedOrTechQty == 1,
+                    "Sau khi nghiệm thu 2/3 Camera ký gửi, cột Ký gửi còn đúng 1.");
+                v7Orders.SoftDeleteOrder(ownerId, kgQtyBatch.ChildOrderId);
+                v7Orders.SoftDeleteOrder(ownerId, kgQtyOrdId);
+                Assert(db.Products().First(p => p.Id == qtyProdId).StockInHand == qtyBeforeKg &&
+                       db.ProductStockSummaries().First(s => s.ProductId == qtyProdId).ConsignedOrTechQty == 0,
+                    "Sau khi xóa mềm đơn nghiệm thu con & đơn KG7 hàng số lượng, tồn kho khôi phục 100% không lệch.");
+
                 // F14. Kiểm chứng luồng Giá gia hạn trả NCC & Tự động treo Công nợ Phải trả NCC (GNCC) + Chốt chặn an toàn T10 (< 2026-11-01):
                 var f14ProdSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(null, prodGroupId, "Định vị F14 Test GH NCC", "GOODS", "Bộ", true, 12, CustomSku: "SPF14GH"));
                 var f14ProdId = productMaster.Products().First(p => p.Sku == f14ProdSku).Id;

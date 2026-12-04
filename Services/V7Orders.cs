@@ -1959,23 +1959,54 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 }
                 else if (ln.ProductKind == "GOODS")
                 {
-                    long targetWh = effWh;
-                    var locId = Scalar(c, @"SELECT COALESCE((SELECT l.id FROM warehouse_locations l
-                        WHERE l.warehouse_id=$w AND l.is_active=1 AND l.deleted_at IS NULL
-                        ORDER BY CASE WHEN (SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements q WHERE q.product_id=$p AND q.warehouse_id=$w AND q.location_id=l.id AND q.deleted_at IS NULL) >= $q THEN 0 ELSE 1 END,
-                                 CASE WHEN l.code='MAIN' THEN 0 ELSE 1 END, l.id LIMIT 1), 0)",
-                        ("$w", targetWh), ("$p", ln.ProductId), ("$q", ln.Qty));
-                    var availQty = locId > 0
-                        ? Scalar(c, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
-                            ("$p", ln.ProductId), ("$w", targetWh), ("$l", locId))
-                        : 0;
-                    if (locId <= 0 || availQty < ln.Qty)
-                        throw new InvalidOperationException($"Sản phẩm '{ln.ProductName}' tại kho đã chọn không đủ tồn khả dụng để ký gửi (Tồn: {availQty}, Cần ký gửi: {ln.Qty}).");
+                    var availBuckets = new List<(long WhId, long LocId, long Bal)>();
+                    using (var bq = Cmd(c, @"
+                        SELECT q.warehouse_id, q.location_id, COALESCE(SUM(q.delta_qty), 0) AS bal
+                        FROM quantity_movements q
+                        JOIN warehouses w ON w.id = q.warehouse_id
+                        JOIN warehouse_locations l ON l.id = q.location_id
+                        WHERE q.product_id = $p
+                          AND q.deleted_at IS NULL
+                          AND w.deleted_at IS NULL
+                          AND l.deleted_at IS NULL
+                        GROUP BY q.warehouse_id, q.location_id
+                        HAVING COALESCE(SUM(q.delta_qty), 0) > 0
+                        ORDER BY CASE WHEN q.warehouse_id = $w THEN 0 ELSE 1 END,
+                                 COALESCE(SUM(q.delta_qty), 0) DESC,
+                                 q.location_id ASC",
+                        ("$p", ln.ProductId), ("$w", effWh)))
+                    using (var br = bq.ExecuteReader())
+                    {
+                        while (br.Read())
+                            availBuckets.Add((br.GetInt64(0), br.GetInt64(1), br.GetInt64(2)));
+                    }
 
-                    Run(c, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,ref_type,ref_id,note,actor_user_id)
-                        VALUES('QKG-'||lower(hex(randomblob(8))),$p,$w,$l,$d,'ISSUE','V7_CONSIGN_OUT',$o,$note,$u)",
-                        ("$p", ln.ProductId), ("$w", targetWh), ("$l", locId), ("$d", -ln.Qty), ("$o", ordId),
-                        ("$note", $"Xuất ký gửi theo đơn {ordCode} ({holderLabel})"), ("$u", actor));
+                    var totalAvail = availBuckets.Sum(x => x.Bal);
+                    if (totalAvail < ln.Qty)
+                        throw new InvalidOperationException($"Sản phẩm '{ln.ProductName}' không đủ tồn khả dụng để ký gửi (Tồn khả dụng: {totalAvail}, Cần ký gửi: {ln.Qty}).");
+
+                    var remToDeduct = ln.Qty;
+                    long firstActualWh = 0;
+                    foreach (var bucket in availBuckets)
+                    {
+                        if (remToDeduct <= 0) break;
+                        var take = Math.Min(remToDeduct, bucket.Bal);
+                        if (take <= 0) continue;
+                        if (firstActualWh == 0) firstActualWh = bucket.WhId;
+
+                        Run(c, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,ref_type,ref_id,note,actor_user_id)
+                            VALUES('QKG-'||lower(hex(randomblob(8))),$p,$w,$l,$d,'ISSUE','V7_CONSIGN_OUT',$o,$note,$u)",
+                            ("$p", ln.ProductId), ("$w", bucket.WhId), ("$l", bucket.LocId), ("$d", -take), ("$o", ordId),
+                            ("$note", $"Xuất ký gửi theo đơn {ordCode} ({holderLabel})"), ("$u", actor));
+                        remToDeduct -= take;
+                    }
+
+                    // Nếu kho chọn ban đầu không có hàng và hệ thống tự rút từ kho thực tế có tồn (VD: KHO-TNM), đồng bộ lại kho xuất trên đơn KG7
+                    if (firstActualWh > 0 && firstActualWh != effWh && !availBuckets.Any(b => b.WhId == effWh))
+                    {
+                        effWh = firstActualWh;
+                        Run(c, "UPDATE v7_orders SET warehouse_id=$w WHERE id=$id", ("$w", effWh), ("$id", ordId));
+                    }
 
                     Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,consignment_line_status)
                         VALUES($o,$p,$q,$price,$cost,'HELD')",
@@ -4816,7 +4847,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 long retQtyTotal = 0;
                 using (var qq = Cmd(c, @"SELECT product_id, warehouse_id, location_id,
                     ABS(SUM(CASE WHEN ref_type='V7_CONSIGN_OUT' THEN delta_qty ELSE 0 END))
-                    - COALESCE((SELECT SUM(q2.delta_qty) FROM quantity_movements q2 WHERE q2.ref_type='V7_CONSIGN_RETURN' AND q2.ref_id=$o AND q2.product_id=quantity_movements.product_id AND q2.deleted_at IS NULL), 0) AS rem
+                    - COALESCE((SELECT SUM(q2.delta_qty) FROM quantity_movements q2 WHERE q2.ref_type='V7_CONSIGN_RETURN' AND q2.ref_id=$o AND q2.product_id=quantity_movements.product_id AND q2.warehouse_id=quantity_movements.warehouse_id AND q2.location_id=quantity_movements.location_id AND q2.deleted_at IS NULL), 0)
+                    - COALESCE((SELECT SUM(l3.quantity) FROM v7_order_lines l3 JOIN products p3 ON p3.id=l3.product_id LEFT JOIN v7_orders oc ON oc.id=l3.consumed_by_order_id WHERE l3.order_id=$o AND l3.product_id=quantity_movements.product_id AND p3.is_serialized=0 AND l3.consignment_line_status='INSTALLED' AND l3.deleted_at IS NULL AND (l3.consumed_by_order_id IS NULL OR (oc.deleted_at IS NULL AND oc.status<>'CANCELLED'))), 0) AS rem
                     FROM quantity_movements
                     WHERE ref_type='V7_CONSIGN_OUT' AND ref_id=$o AND delta_qty < 0 AND deleted_at IS NULL
                     GROUP BY product_id, warehouse_id, location_id", ("$o", id)))
@@ -4991,6 +5023,35 @@ public sealed class V7Orders(IWebHostEnvironment env)
             {
                 using (AuditRuntime.AllowCompletedOrderSync())
                 {
+                    // Đối với sản phẩm số lượng (không IMEI, VD: Camera CM035) nghiệm thu từ đơn ký gửi KG7: khi xóa mềm đơn nghiệm thu con, cộng trả số lượng về kho của đơn KG7
+                    var kgNonSerReturns = new List<(long ProdId, long Qty)>();
+                    using (var kq = Cmd(c, @"SELECT l.product_id, COALESCE(SUM(l.quantity), 0)
+                        FROM v7_order_lines l JOIN products p ON p.id=l.product_id
+                        WHERE l.order_id=$kg AND l.consumed_by_order_id=$o AND l.deleted_at IS NULL AND p.is_serialized=0
+                        GROUP BY l.product_id", ("$kg", parentKgId), ("$o", id)))
+                    using (var kr = kq.ExecuteReader())
+                    {
+                        while (kr.Read())
+                        {
+                            var q = kr.GetInt64(1);
+                            if (q > 0) kgNonSerReturns.Add((kr.GetInt64(0), q));
+                        }
+                    }
+                    foreach (var (retProdId, retQty) in kgNonSerReturns)
+                    {
+                        var kgOrigWh = Scalar(c, "SELECT COALESCE((SELECT warehouse_id FROM quantity_movements WHERE ref_type='V7_CONSIGN_OUT' AND ref_id=$kg AND product_id=$p AND deleted_at IS NULL ORDER BY id LIMIT 1), $defWh)",
+                            ("$kg", parentKgId), ("$p", retProdId), ("$defWh", defaultWh));
+                        var kgOrigLoc = Scalar(c, "SELECT COALESCE((SELECT location_id FROM quantity_movements WHERE ref_type='V7_CONSIGN_OUT' AND ref_id=$kg AND product_id=$p AND warehouse_id=$w AND deleted_at IS NULL ORDER BY id LIMIT 1), (SELECT id FROM warehouse_locations WHERE warehouse_id=$w AND is_active=1 AND deleted_at IS NULL ORDER BY CASE WHEN code='MAIN' THEN 0 ELSE 1 END, id LIMIT 1), 0)",
+                            ("$kg", parentKgId), ("$p", retProdId), ("$w", kgOrigWh));
+                        if (kgOrigLoc > 0)
+                        {
+                            Run(c, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,ref_type,ref_id,note,actor_user_id)
+                                VALUES('QTH-'||lower(hex(randomblob(8))),$p,$w,$l,$d,'RECEIVE','V7_CONSIGN_RETURN',$kg,$note,$u)",
+                                ("$p", retProdId), ("$w", kgOrigWh), ("$l", kgOrigLoc), ("$d", retQty), ("$kg", parentKgId),
+                                ("$note", $"Hoàn trả hàng ký gửi về kho do xóa mềm đơn nghiệm thu {code}"), ("$u", actor));
+                        }
+                    }
+
                     Run(c, "UPDATE v7_order_lines SET consignment_line_status='RETURNED', consumed_by_order_id=NULL, returned_at=$at, returned_warehouse_id=$w WHERE order_id=$kg AND consumed_by_order_id=$o AND deleted_at IS NULL",
                         ("$at", VnDateTimeHelper.NowVn.ToString("dd/MM/yyyy HH:mm")), ("$w", defaultWh), ("$kg", parentKgId), ("$o", id));
                     RefreshConsignmentOrderStatus(c, parentKgId);

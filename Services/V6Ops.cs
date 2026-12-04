@@ -78,9 +78,9 @@ public sealed class V6Ops(IWebHostEnvironment environment)
     public bool IsWarehouseRestricted(long user) { using var c = Open(); return !IsAdmin(c, user) && Scalar(c, "SELECT COUNT(*) FROM user_scope_settings WHERE user_id=$u AND warehouse_mode='SELECTED'", ("$u", user)) > 0; }
     public List<WarehousePick> Warehouses(long user)
     {
-        using var c = Open(); return Read(c, "SELECT id,code,name FROM warehouses WHERE deleted_at IS NULL ORDER BY name", r => new WarehousePick(r.GetInt64(0), Text(r, 1), Text(r, 2))).Where(w => CanWarehouse(c, user, w.Id)).ToList();
+        using var c = Open(); return Read(c, "SELECT id,code,name FROM warehouses WHERE deleted_at IS NULL ORDER BY CASE WHEN id=1 OR UPPER(code)='KHO-TNM' THEN 0 ELSE 1 END, name", r => new WarehousePick(r.GetInt64(0), Text(r, 1), Text(r, 2))).Where(w => CanWarehouse(c, user, w.Id)).ToList();
     }
-    public List<WarehousePick> AllWarehouses() { using var c = Open(); return Read(c, "SELECT id,code,name FROM warehouses WHERE deleted_at IS NULL ORDER BY name", r => new WarehousePick(r.GetInt64(0), Text(r, 1), Text(r, 2))); }
+    public List<WarehousePick> AllWarehouses() { using var c = Open(); return Read(c, "SELECT id,code,name FROM warehouses WHERE deleted_at IS NULL ORDER BY CASE WHEN id=1 OR UPPER(code)='KHO-TNM' THEN 0 ELSE 1 END, name", r => new WarehousePick(r.GetInt64(0), Text(r, 1), Text(r, 2))); }
     public List<LocationPick> Locations(long user)
     { using var c = Open(); return Read(c, "SELECT id,warehouse_id,code,name FROM warehouse_locations WHERE is_active=1 AND deleted_at IS NULL ORDER BY warehouse_id,code", r => new LocationPick(r.GetInt64(0), r.GetInt64(1), Text(r, 2), Text(r, 3))).Where(l => CanWarehouse(c, user, l.WarehouseId)).ToList(); }
 
