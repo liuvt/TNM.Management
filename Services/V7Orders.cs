@@ -17,11 +17,13 @@ public record V7RenewalLineDraft(
     string? CustomNewExpiry = null,
     string? NewPlateNo = null,
     string? NewOwnerName = null,
-    string? NewOwnerPhone = null);
+    string? NewOwnerPhone = null,
+    long? CustomCostVnd = null,
+    long? SupplierId = null);
 
 public record V7OrderLineReport(long LineId, string Imei, string PlateNo = "", string VinNo = "");
 public record V7OrderLineEdit(long LineId, long? UnitPriceOverride = null, string Imei = "", string PlateNo = "", string VinNo = "");
-public record V7RenewalOrderLineUpdate(long LineId, string PrevExpiry, string NewExpiry, long UnitPriceVnd, string PlateNo = "", string VinNo = "");
+public record V7RenewalOrderLineUpdate(long LineId, string PrevExpiry, string NewExpiry, long UnitPriceVnd, string PlateNo = "", string VinNo = "", long? CustomCostVnd = null, long? SupplierId = null);
 public record V7ConsignmentConsumeDraft(long ConsignmentLineId, long Quantity = 1, string Imei = "", string PlateNo = "", string VinNo = "", long? CustomUnitPrice = null);
 public record V7ConsignedStockChoice(
     long ConsignmentOrderId,
@@ -65,7 +67,9 @@ public record V7OrderLine(
     string ConsignmentLineStatus = "",
     long? ConsumedByOrderId = null,
     string ConsumedByOrderCode = "",
-    string ReturnedAt = "")
+    string ReturnedAt = "",
+    long? SupplierId = null,
+    string SupplierName = "")
 {
     public string ConsignmentLineStatusDisplay => ConsignmentLineStatus switch
     {
@@ -130,7 +134,8 @@ public record V7Order(
     string ConsignmentHolderType = "",
     long? ConsignmentSupplierId = null,
     long? ParentConsignmentOrderId = null,
-    string ParentConsignmentOrderCode = "")
+    string ParentConsignmentOrderCode = "",
+    bool RecordSupplierDebt = true)
 {
     public string OrderKindDisplay => OrderKind switch
     {
@@ -273,6 +278,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
         if (!cols.Contains("consignment_holder_type")) Run(c, "ALTER TABLE v7_orders ADD COLUMN consignment_holder_type TEXT NOT NULL DEFAULT ''");
         if (!cols.Contains("consignment_supplier_id")) Run(c, "ALTER TABLE v7_orders ADD COLUMN consignment_supplier_id INTEGER REFERENCES suppliers(id)");
         if (!cols.Contains("parent_consignment_order_id")) Run(c, "ALTER TABLE v7_orders ADD COLUMN parent_consignment_order_id INTEGER REFERENCES v7_orders(id)");
+        if (!cols.Contains("record_supplier_debt")) Run(c, "ALTER TABLE v7_orders ADD COLUMN record_supplier_debt INTEGER NOT NULL DEFAULT 1");
 
         using (var sq = Cmd(c, "PRAGMA table_info(stock_units)"))
         using (var sr = sq.ExecuteReader())
@@ -335,6 +341,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 Run(c, "ALTER TABLE v7_order_lines ADD COLUMN returned_at TEXT NOT NULL DEFAULT ''");
             if (!lineCols.Contains("returned_warehouse_id"))
                 Run(c, "ALTER TABLE v7_order_lines ADD COLUMN returned_warehouse_id INTEGER REFERENCES warehouses(id)");
+            if (!lineCols.Contains("supplier_id"))
+                Run(c, "ALTER TABLE v7_order_lines ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)");
         }
 
         Run(c, """
@@ -1077,7 +1085,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
             l.activation_id,l.renewal_id,COALESCE(l.prev_expiry,''),COALESCE(l.new_expiry,''),COALESCE(a.notes,''),
             l.stock_unit_id,COALESCE(l.consignment_line_status,''),l.consumed_by_order_id,
             COALESCE((SELECT oc.code FROM v7_orders oc WHERE oc.id=l.consumed_by_order_id LIMIT 1),''),
-            COALESCE(l.returned_at,'')
+            COALESCE(l.returned_at,''),
+            l.supplier_id,
+            COALESCE((SELECT sp.name FROM suppliers sp WHERE sp.id=l.supplier_id LIMIT 1),'')
             FROM v7_order_lines l JOIN products p ON p.id=l.product_id
             LEFT JOIN activations a ON a.id=l.activation_id AND a.deleted_at IS NULL
             WHERE l.deleted_at IS NULL ORDER BY l.order_id DESC, l.id ASC"))
@@ -1108,7 +1118,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     lr.GetString(19),
                     lr.IsDBNull(20) ? null : lr.GetInt64(20),
                     lr.GetString(21),
-                    lr.GetString(22));
+                    lr.GetString(22),
+                    lr.IsDBNull(23) ? null : lr.GetInt64(23),
+                    lr.GetString(24));
                 if (!linesByOrder.TryGetValue(line.OrderId, out var bucket))
                 {
                     bucket = [];
@@ -1140,7 +1152,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
             COALESCE(o.consignment_holder_type,''),
             o.consignment_supplier_id,
             o.parent_consignment_order_id,
-            COALESCE((SELECT op.code FROM v7_orders op WHERE op.id=o.parent_consignment_order_id LIMIT 1),'')
+            COALESCE((SELECT op.code FROM v7_orders op WHERE op.id=o.parent_consignment_order_id LIMIT 1),''),
+            COALESCE(o.record_supplier_debt, 1)
             FROM v7_orders o JOIN customers c ON c.id=o.customer_id JOIN products p ON p.id=o.product_id
             LEFT JOIN customer_groups cg ON cg.id=c.group_id
             LEFT JOIN customer_groups pg ON pg.id=cg.parent_id
@@ -1197,9 +1210,26 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 r.GetString(34),
                 r.IsDBNull(35) ? null : r.GetInt64(35),
                 r.IsDBNull(36) ? null : r.GetInt64(36),
-                r.GetString(37)));
+                r.GetString(37),
+                r.GetInt64(38) == 1));
         }
         return list;
+    }
+
+    public GroupPriceResolver.RenewalSupplierCostQuote PreviewRenewalSupplierQuote(
+        long customerId,
+        long productId,
+        int durationMonths = 12,
+        DateTime? baseExpiry = null,
+        DateTime? customTargetExpiry = null,
+        DateTime? at = null,
+        long? stockUnitId = null,
+        long? explicitSupplierId = null)
+    {
+        if (productId <= 0) return new(null, "", 0, 0);
+        using var c = Open();
+        return GroupPriceResolver.ResolveRenewalSupplierAndCost(
+            c, null, customerId, productId, durationMonths, baseExpiry, customTargetExpiry, at, stockUnitId, explicitSupplierId);
     }
 
     public static string FormatInstallDateTime(string? raw)
@@ -2471,7 +2501,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
         long? sellerRecordId = null,
         string? saleSource = null,
         string? renewedDate = null,
-        string? notes = null)
+        string? notes = null,
+        long? supplierIdOverride = null,
+        bool recordSupplierDebt = true)
     {
         if (lines is null || lines.Count == 0)
             throw new InvalidOperationException("Vui lòng chọn ít nhất 1 thiết bị / xe cần gia hạn.");
@@ -2530,9 +2562,11 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 string NextExpStr,
                 long UnitPrice,
                 long UnitCost,
+                long? SupplierId,
                 int LineDurMonths)>();
 
             long headerCustomerId = targetCustomerId is > 0 ? targetCustomerId.Value : 0;
+            GroupPriceResolver.EnsureRenewalSupplierSchema(c, null);
 
             foreach (var draft in distinctLines)
             {
@@ -2615,13 +2649,15 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var calcMonths = (int)Math.Max(1, Math.Round(GroupPriceResolver.ComputeEffectiveRenewalMonths(effDur, baseStart, lineCustomTarget)));
                 var autoPrice = GroupPriceResolver.ResolveRenewalPriceForDuration(c, null, effCustId, prodId, effDur, baseStart, lineCustomTarget, renDate);
                 var unitPrice = draft.CustomPriceVnd is >= 0 ? draft.CustomPriceVnd.Value : autoPrice;
-                var unitCost = GroupPriceResolver.ResolveRenewalCostForDuration(c, null, effCustId, prodId, effDur, baseStart, lineCustomTarget, renDate);
+                var explicitSup = draft.SupplierId is > 0 ? draft.SupplierId : (supplierIdOverride is > 0 ? supplierIdOverride : null);
+                var supQuote = GroupPriceResolver.ResolveRenewalSupplierAndCost(c, null, effCustId, prodId, effDur, baseStart, lineCustomTarget, renDate, stockUnitId, explicitSup);
+                var unitCost = draft.CustomCostVnd is >= 0 ? draft.CustomCostVnd.Value : supQuote.TotalCostVnd;
 
                 var effPlate = !string.IsNullOrWhiteSpace(draft.NewPlateNo) ? draft.NewPlateNo.Trim() : oldPlate;
                 var effOwner = draft.NewOwnerName is not null ? draft.NewOwnerName.Trim() : curOwner;
                 var effPhone = draft.NewOwnerPhone is not null ? draft.NewOwnerPhone.Trim() : curPhone;
 
-                resolvedRows.Add((actId, stockUnitId, oldCustId, oldCustName, effCustId, effCustName, prodId, devLabel, imei, oldPlate, effPlate, vin, effOwner, effPhone, prevStr, nextDt.ToString("yyyy-MM-dd"), unitPrice, unitCost, calcMonths));
+                resolvedRows.Add((actId, stockUnitId, oldCustId, oldCustName, effCustId, effCustName, prodId, devLabel, imei, oldPlate, effPlate, vin, effOwner, effPhone, prevStr, nextDt.ToString("yyyy-MM-dd"), unitPrice, unitCost, supQuote.SupplierId, calcMonths));
             }
 
             var (resolvedSellerId, resolvedSellerLabel) = ResolveOrderSeller(c, headerCustomerId, actor, sellerRecordId, saleSource);
@@ -2639,13 +2675,14 @@ public sealed class V7Orders(IWebHostEnvironment env)
             var cleanNote = (notes ?? "").Trim();
 
             // 1. Tạo bản ghi Đơn gia hạn (PENDING trước khi thêm dòng để đi qua trigger khóa đơn COMPLETED)
-            Run(c, @"INSERT INTO v7_orders(code,order_kind,customer_id,seller_id,seller_record_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,source,status,installer,installer_fee_vnd,no_install_fee,contact_name,customer_phone,sale_source,duration_months,deduct_stock,collect_on_delivery,plate_no,imei,notes,activated_at)
-                VALUES(lower(hex(randomblob(16))),'RENEWAL',$c,$actor,$sellerRec,$p,$qty,$price,$cost,'INTERNAL','PENDING','Gia hạn dịch vụ',0,1,$contact,$phone,$src,$dur,0,$cod,$plates,$imeis,$notes,$act)",
+            Run(c, @"INSERT INTO v7_orders(code,order_kind,customer_id,seller_id,seller_record_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,source,status,installer,installer_fee_vnd,no_install_fee,contact_name,customer_phone,sale_source,duration_months,deduct_stock,collect_on_delivery,plate_no,imei,notes,activated_at,record_supplier_debt)
+                VALUES(lower(hex(randomblob(16))),'RENEWAL',$c,$actor,$sellerRec,$p,$qty,$price,$cost,'INTERNAL','PENDING','Gia hạn dịch vụ',0,1,$contact,$phone,$src,$dur,0,$cod,$plates,$imeis,$notes,$act,$recSup)",
                 ("$c", headerCustomerId), ("$actor", actor), ("$sellerRec", resolvedSellerId), ("$p", primaryProdId),
                 ("$qty", totalQty), ("$price", totalPrice), ("$cost", totalCost),
                 ("$contact", firstOwner), ("$phone", firstPhone), ("$src", resolvedSellerLabel),
                 ("$dur", headerDur), ("$cod", paymentMethod == "CASH" ? 1 : 0),
-                ("$plates", allPlates), ("$imeis", allImeis), ("$notes", cleanNote), ("$act", renStr));
+                ("$plates", allPlates), ("$imeis", allImeis), ("$notes", cleanNote), ("$act", renStr),
+                ("$recSup", recordSupplierDebt ? 1 : 0));
             var ordId = Scalar(c, "SELECT last_insert_rowid()");
             var ordCode = $"GH7-{ordId:000000}";
             Run(c, "UPDATE v7_orders SET code=$code WHERE id=$id", ("$code", ordCode), ("$id", ordId));
@@ -2653,20 +2690,21 @@ public sealed class V7Orders(IWebHostEnvironment env)
             long firstRenewalId = 0;
             foreach (var row in resolvedRows)
             {
-                Run(c, @"INSERT INTO renewals(activation_id,v7_order_id,customer_id,seller_id,seller_name,source_type,duration_months,renewed_at,previous_expiry,new_expiry,amount_vnd,payment_method)
-                    VALUES($a,$o,$cust,$seller,$sellerName,$src,$dur,$renAt,$prev,$next,$amt,$pay)",
+                Run(c, @"INSERT INTO renewals(activation_id,v7_order_id,customer_id,seller_id,seller_name,source_type,duration_months,renewed_at,previous_expiry,new_expiry,amount_vnd,payment_method,renewal_supplier_id,renewal_cost_vnd,record_supplier_debt)
+                    VALUES($a,$o,$cust,$seller,$sellerName,$src,$dur,$renAt,$prev,$next,$amt,$pay,$supId,$renCost,$recSup)",
                     ("$a", row.ActId), ("$o", ordId), ("$cust", row.EffCustId), ("$seller", resolvedSellerId),
                     ("$sellerName", resolvedSellerLabel), ("$src", sourceType), ("$dur", row.LineDurMonths),
-                    ("$renAt", renStr), ("$prev", row.PrevExpStr), ("$next", row.NextExpStr), ("$amt", row.UnitPrice), ("$pay", paymentMethod));
+                    ("$renAt", renStr), ("$prev", row.PrevExpStr), ("$next", row.NextExpStr), ("$amt", row.UnitPrice), ("$pay", paymentMethod),
+                    ("$supId", row.SupplierId), ("$renCost", row.UnitCost), ("$recSup", recordSupplierDebt ? 1 : 0));
                 var renId = Scalar(c, "SELECT last_insert_rowid()");
                 if (firstRenewalId == 0) firstRenewalId = renId;
 
-                Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,installer_fee_vnd,imei,plate_no,vin_no,stock_unit_id,activation_id,renewal_id,prev_expiry,new_expiry)
-                    VALUES($o,$p,1,$price,$cost,0,$imei,$plate,$vin,$sid,$aid,$rid,$prev,$next)",
+                Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,installer_fee_vnd,imei,plate_no,vin_no,stock_unit_id,activation_id,renewal_id,prev_expiry,new_expiry,supplier_id)
+                    VALUES($o,$p,1,$price,$cost,0,$imei,$plate,$vin,$sid,$aid,$rid,$prev,$next,$supId)",
                     ("$o", ordId), ("$p", row.ProdId), ("$price", row.UnitPrice), ("$cost", row.UnitCost),
                     ("$imei", row.Imei), ("$plate", row.EffPlate), ("$vin", row.Vin),
                     ("$sid", row.StockUnitId), ("$aid", row.ActId), ("$rid", renId),
-                    ("$prev", row.PrevExpStr), ("$next", row.NextExpStr));
+                    ("$prev", row.PrevExpStr), ("$next", row.NextExpStr), ("$supId", row.SupplierId));
 
                 var isTr = row.EffCustId != row.OldCustId;
                 Run(c, @"UPDATE activations
@@ -2734,6 +2772,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 Run(c, "UPDATE invoices SET status='PAID' WHERE id=$i", ("$i", invId));
             }
 
+            // 4. Tự động treo Chứng từ Công nợ Phải trả NCC (GNCC-... · PURCHASE) bên Kế toán (/finance) theo Giá gia hạn NCC
+            GroupPriceResolver.SyncRenewalOrderSupplierInvoices(c, null, ordId, actor, IsMainDeveloper(c, actor));
+
             if (!IsMainDeveloper(c, actor))
             {
                 Run(c, "INSERT INTO audit_logs(actor_user_id,action,entity,entity_id,details) VALUES($actor,'RENEWAL_ORDER','V7_ORDER',$id,$d)",
@@ -2761,7 +2802,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
         string? saleSource,
         string? notes,
         IReadOnlyList<V7RenewalOrderLineUpdate> lineUpdates,
-        long? targetCustomerId = null)
+        long? targetCustomerId = null,
+        bool? recordSupplierDebt = null)
     {
         if (lineUpdates is null || lineUpdates.Count == 0)
             throw new InvalidOperationException("Không có dòng thiết bị nào để cập nhật trên Đơn gia hạn.");
@@ -2773,10 +2815,11 @@ public sealed class V7Orders(IWebHostEnvironment env)
         {
             Role(c, actor, "SELLER", "CSKH", "MANAGER", "ADMIN", "ACCOUNTANT", "WAREHOUSE", "TECH");
             var isMain = IsMainDeveloper(c, actor);
+            GroupPriceResolver.EnsureRenewalSupplierSchema(c, null);
 
             using var oq = Cmd(c, @"SELECT o.code, COALESCE(o.order_kind,'INSTALL'), o.status, o.customer_id,
                     COALESCE(o.activated_at,''), COALESCE(o.sale_source,''), COALESCE(o.notes,''), COALESCE(o.unit_price_vnd,0),
-                    COALESCE(cu.name,'')
+                    COALESCE(cu.name,''), COALESCE(o.record_supplier_debt, 1), COALESCE(o.unit_cost_snapshot_vnd, 0)
                 FROM v7_orders o
                 LEFT JOIN customers cu ON cu.id=o.customer_id
                 WHERE o.id=$id AND o.deleted_at IS NULL", ("$id", id));
@@ -2792,7 +2835,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
             var oldNotes = or.GetString(6);
             var oldTotalPrice = or.GetInt64(7);
             var oldCustName = or.GetString(8);
+            var oldRecSupDebt = or.GetInt64(9) == 1;
+            var oldTotalCost = or.GetInt64(10);
             or.Close();
+            var effRecSupDebt = recordSupplierDebt ?? oldRecSupDebt;
 
             if (!string.Equals(ordKind, "RENEWAL", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Thao tác này chỉ áp dụng cho Đơn gia hạn (GH7-...).");
@@ -2842,19 +2888,21 @@ public sealed class V7Orders(IWebHostEnvironment env)
             using var lq = Cmd(c, @"SELECT l.id, l.product_id, COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,''),
                     COALESCE(l.prev_expiry,''), COALESCE(l.new_expiry,''), l.unit_price_vnd,
                     COALESCE(l.activation_id,0), COALESCE(l.renewal_id,0),
-                    COALESCE(NULLIF(a.device_type_label,''), p.name, p.sku)
+                    COALESCE(NULLIF(a.device_type_label,''), p.name, p.sku),
+                    COALESCE(l.unit_cost_snapshot_vnd, 0), COALESCE(l.supplier_id, 0), COALESCE(l.stock_unit_id, 0)
                 FROM v7_order_lines l
                 JOIN products p ON p.id=l.product_id
                 LEFT JOIN activations a ON a.id=l.activation_id
                 WHERE l.order_id=$o AND l.deleted_at IS NULL
                 ORDER BY l.id ASC", ("$o", id));
-            var dbLines = new List<(long LineId, long ProdId, string Imei, string OldPlate, string OldVin, string OldPrevExp, string OldNewExp, long OldPrice, long ActId, long RenId, string DevLabel)>();
+            var dbLines = new List<(long LineId, long ProdId, string Imei, string OldPlate, string OldVin, string OldPrevExp, string OldNewExp, long OldPrice, long ActId, long RenId, string DevLabel, long OldCost, long OldSupId, long StockUnitId)>();
             using (var lr = lq.ExecuteReader())
             {
                 while (lr.Read())
                 {
                     dbLines.Add((lr.GetInt64(0), lr.GetInt64(1), lr.GetString(2), lr.GetString(3), lr.GetString(4),
-                                 lr.GetString(5), lr.GetString(6), lr.GetInt64(7), lr.GetInt64(8), lr.GetInt64(9), lr.GetString(10)));
+                                 lr.GetString(5), lr.GetString(6), lr.GetInt64(7), lr.GetInt64(8), lr.GetInt64(9), lr.GetString(10),
+                                 lr.GetInt64(11), lr.GetInt64(12), lr.GetInt64(13)));
                 }
             }
 
@@ -2864,6 +2912,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
             if (string.IsNullOrWhiteSpace(actorLabel)) actorLabel = $"User#{actor}";
 
             long newTotalPrice = 0;
+            long newTotalCost = 0;
             var allPlates = new List<string>();
             var allVins = new List<string>();
             var lineDiffLogs = new List<string>();
@@ -2891,10 +2940,20 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var calcMonths = Math.Max(1, (int)Math.Round((newDt - prevDt).TotalDays / 30.4375));
                 if (idx == 0) firstLineMonths = calcMonths;
 
+                var explicitSupId = upd?.SupplierId is > 0 ? upd.SupplierId : (ln.OldSupId > 0 ? ln.OldSupId : (long?)null);
+                var supQuote = GroupPriceResolver.ResolveRenewalSupplierAndCost(
+                    c, null, effCustId, ln.ProdId, calcMonths, prevDt > renDt ? prevDt : renDt, newDt, renDt,
+                    ln.StockUnitId > 0 ? ln.StockUnitId : null, explicitSupId);
+                var resolvedSupId = supQuote.SupplierId;
+                var datesOrCustChanged = isChangingCust || !string.Equals(ln.OldPrevExp, prevStr, StringComparison.OrdinalIgnoreCase) || !string.Equals(ln.OldNewExp, newStr, StringComparison.OrdinalIgnoreCase);
+                var unitCost = upd?.CustomCostVnd is >= 0
+                    ? upd.CustomCostVnd.Value
+                    : (datesOrCustChanged || ln.OldCost <= 0 ? supQuote.TotalCostVnd : ln.OldCost);
+
                 Run(c, @"UPDATE v7_order_lines
-                    SET prev_expiry=$prev, new_expiry=$next, unit_price_vnd=$price, plate_no=$plate, vin_no=$vin
+                    SET prev_expiry=$prev, new_expiry=$next, unit_price_vnd=$price, unit_cost_snapshot_vnd=$cost, supplier_id=$sup, plate_no=$plate, vin_no=$vin
                     WHERE id=$lid",
-                    ("$prev", prevStr), ("$next", newStr), ("$price", unitPrice), ("$plate", effPlate), ("$vin", effVin), ("$lid", ln.LineId));
+                    ("$prev", prevStr), ("$next", newStr), ("$price", unitPrice), ("$cost", unitCost), ("$sup", resolvedSupId), ("$plate", effPlate), ("$vin", effVin), ("$lid", ln.LineId));
 
                 long resolvedRenId = ln.RenId;
                 if (resolvedRenId <= 0 && ln.ActId > 0)
@@ -2907,11 +2966,13 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 {
                     Run(c, @"UPDATE renewals
                         SET customer_id=$cust, renewed_at=$renAt, previous_expiry=$prev, new_expiry=$next, duration_months=$dur,
-                            amount_vnd=$amt, seller_id=COALESCE($seller, seller_id),
+                            amount_vnd=$amt, renewal_supplier_id=$sup, renewal_cost_vnd=$cost, record_supplier_debt=$recSup,
+                            seller_id=COALESCE($seller, seller_id),
                             seller_name=CASE WHEN $sellerName<>'' THEN $sellerName ELSE seller_name END
                         WHERE id=$rid AND deleted_at IS NULL",
                         ("$cust", effCustId), ("$renAt", renStr), ("$prev", prevStr), ("$next", newStr), ("$dur", calcMonths),
-                        ("$amt", unitPrice), ("$seller", resolvedSellerId), ("$sellerName", resolvedSellerLabel), ("$rid", resolvedRenId));
+                        ("$amt", unitPrice), ("$sup", resolvedSupId), ("$cost", unitCost), ("$recSup", effRecSupDebt ? 1 : 0),
+                        ("$seller", resolvedSellerId), ("$sellerName", resolvedSellerLabel), ("$rid", resolvedRenId));
                 }
 
                 if (ln.ActId > 0)
@@ -2955,6 +3016,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     itemDiffs.Add($"Hạn cũ: {ln.OldPrevExp} → {prevStr}");
                 if (ln.OldPrice != unitPrice)
                     itemDiffs.Add($"Giá GH: {ln.OldPrice:N0} ₫ → {unitPrice:N0} ₫");
+                if (ln.OldCost != unitCost)
+                    itemDiffs.Add($"Giá GH NCC: {ln.OldCost:N0} ₫ → {unitCost:N0} ₫");
                 if (!string.Equals(ln.OldPlate, effPlate, StringComparison.Ordinal))
                     itemDiffs.Add($"Biển số: {(string.IsNullOrWhiteSpace(ln.OldPlate) ? "—" : ln.OldPlate)} → {(string.IsNullOrWhiteSpace(effPlate) ? "—" : effPlate)}");
                 if (!string.Equals(ln.OldVin, effVin, StringComparison.Ordinal))
@@ -2975,6 +3038,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 }
 
                 newTotalPrice += unitPrice;
+                newTotalCost += unitCost;
                 if (!string.IsNullOrWhiteSpace(effPlate)) allPlates.Add(effPlate);
                 if (!string.IsNullOrWhiteSpace(effVin)) allVins.Add(effVin);
                 updatedInvoiceRows.Add((ln.ProdId, ln.DevLabel, ln.Imei, effPlate, prevStr, newStr, calcMonths, unitPrice, resolvedRenId));
@@ -2983,6 +3047,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
             Run(c, @"UPDATE v7_orders
                 SET customer_id=$cust,
                     unit_price_vnd=$tot,
+                    unit_cost_snapshot_vnd=$cost,
+                    record_supplier_debt=$recSup,
                     duration_months=$dur,
                     activated_at=$renAt,
                     seller_record_id=CASE WHEN $chg=1 THEN $seller ELSE COALESCE($seller, seller_record_id) END,
@@ -2994,6 +3060,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ("$cust", effCustId),
                 ("$chg", isChangingCust ? 1 : 0),
                 ("$tot", newTotalPrice),
+                ("$cost", newTotalCost),
+                ("$recSup", effRecSupDebt ? 1 : 0),
                 ("$dur", firstLineMonths),
                 ("$renAt", renStr),
                 ("$seller", resolvedSellerId),
@@ -3046,6 +3114,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     ("$cust", effCustId), ("$amt", newTotalPrice), ("$st", nextInvSt), ("$renAt", renStr), ("$notes", summaryNote), ("$i", renInvId));
             }
 
+            // Đồng bộ Chứng từ Công nợ Phải trả NCC (GNCC-... · PURCHASE) bên Kế toán (/finance)
+            GroupPriceResolver.SyncRenewalOrderSupplierInvoices(c, null, id, actor, isMain);
+
             SyncOpenSellerCommissions(c);
             Event(c, id, actor, "UPDATED_RENEWAL_ORDER");
 
@@ -3056,6 +3127,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 headerDiffs.Add($"Ngày GH: {(string.IsNullOrWhiteSpace(oldRenAt) ? "—" : oldRenAt)} → {renStr}");
             if (oldTotalPrice != newTotalPrice)
                 headerDiffs.Add($"Tổng tiền: {oldTotalPrice:N0} ₫ → {newTotalPrice:N0} ₫");
+            if (oldTotalCost != newTotalCost || oldRecSupDebt != effRecSupDebt)
+                headerDiffs.Add($"Công nợ NCC: {(oldRecSupDebt ? $"{oldTotalCost:N0} ₫" : "Tắt")} → {(effRecSupDebt ? $"{newTotalCost:N0} ₫" : "Tắt")}");
             if (!string.IsNullOrWhiteSpace(resolvedSellerLabel) && !string.Equals(oldSaleSource, resolvedSellerLabel, StringComparison.Ordinal))
                 headerDiffs.Add($"NV bán hàng: {(string.IsNullOrWhiteSpace(oldSaleSource) ? "—" : oldSaleSource)} → {resolvedSellerLabel}");
             if (!string.Equals(oldNotes, cleanNotes, StringComparison.Ordinal))

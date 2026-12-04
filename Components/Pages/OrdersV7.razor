@@ -343,17 +343,38 @@
                             <label>Ghi chú Đơn gia hạn
                                 <input @bind="renewNotes" placeholder="VD: Gia hạn lô xe HTX tháng 11, chốt mốc đồng bộ..." />
                             </label>
+                            <label class="checkbox-row" style="grid-column:1 / -1;padding:0.55rem 0.85rem;background:@(renewRecordSupplierDebt ? "#f0f9ff" : "#fff7ed");border:1px solid @(renewRecordSupplierDebt ? "#7dd3fc" : "#fdba74");border-radius:8px">
+                                <input type="checkbox" @bind="renewRecordSupplierDebt" />
+                                <span>
+                                    <strong style="color:@(renewRecordSupplierDebt ? "#0369a1" : "#c2410c")">
+                                        @(renewRecordSupplierDebt ? "✅ Tự động treo Công nợ Phải trả NCC bên Kế toán (GNCC)" : "⚠️ Không treo công nợ NCC cho đơn gia hạn này")
+                                    </strong>
+                                    <small style="display:block;color:#475569">
+                                        Hệ thống tự lấy Giá gia hạn trả NCC từ Danh mục Bảng giá nhóm NCC (hoặc cho phép nhập tay trên từng xe bên dưới) để sinh chứng từ phải trả NCC tương ứng bên mục Tài chính &amp; Công nợ.
+                                    </small>
+                                </span>
+                            </label>
                         </div>
 
                         @if(selectedRenewIds.Count > 0)
                         {
                             var selectedDevs = SelectedRenewalDevicesList;
                             var totalRenewVnd = SelectedRenewalTotalVnd;
+                            var totalRenewCostVnd = SelectedRenewalTotalCostVnd;
+                            var estRenewProfitVnd = totalRenewVnd - (renewRecordSupplierDebt ? totalRenewCostVnd : 0);
                             <div style="margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px">
                                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-                                    <h3 style="font-size:0.95rem;margin:0">Danh sách xe trong Đơn gia hạn (@selectedDevs.Count xe) · Cho phép chỉnh linh hoạt Đơn giá thực thu</h3>
-                                    <div style="padding:6px 12px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;font-weight:800;color:#15803d">
-                                        Giá Tổng Đơn gia hạn: @totalRenewVnd.ToString("N0") ₫
+                                    <h3 style="font-size:0.95rem;margin:0">Danh sách xe trong Đơn gia hạn (@selectedDevs.Count xe) · Cho phép chỉnh linh hoạt Giá thu KH &amp; Giá trả NCC</h3>
+                                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                                        <div style="padding:6px 12px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;font-weight:800;color:#15803d">
+                                            Thu KH: @totalRenewVnd.ToString("N0") ₫
+                                        </div>
+                                        <div style="padding:6px 12px;background:@(renewRecordSupplierDebt ? "#eff6ff" : "#f8fafc");border:1px solid @(renewRecordSupplierDebt ? "#93c5fd" : "#cbd5e1");border-radius:8px;font-weight:800;color:@(renewRecordSupplierDebt ? "#1d4ed8" : "#64748b")">
+                                            Trả NCC: @(renewRecordSupplierDebt ? $"{totalRenewCostVnd:N0} ₫" : "0 ₫ (Tắt)")
+                                        </div>
+                                        <div style="padding:6px 12px;background:#fefce8;border:1px solid #fde047;border-radius:8px;font-weight:800;color:#854d0e">
+                                            Lãi gộp: @estRenewProfitVnd.ToString("N0") ₫
+                                        </div>
                                     </div>
                                 </div>
                                 <div class="table-wrap">
@@ -365,7 +386,8 @@
                                                 <th>Số IMEI &amp; Thiết bị</th>
                                                 <th>Đơn vị hiện tại @(renewTargetCustomerId > 0 ? "→ Chuyển sang" : "")</th>
                                                 <th>Hạn cũ → Mốc hạn mới</th>
-                                                <th>Đơn giá gia hạn thực thu (VND)</th>
+                                                <th>Đơn giá thực thu KH (VND)</th>
+                                                <th>NCC &amp; Giá gia hạn trả NCC (VND)</th>
                                                 <th>Xóa</th>
                                             </tr>
                                         </thead>
@@ -376,6 +398,9 @@
                                                 var nextExpPreview = PreviewDeviceNextExpiry(sd);
                                                 var autoQuote = QuoteSingleRenewalAutoPrice(sd);
                                                 var curPrice = GetRenewCustomPrice(sd.ActivationId, autoQuote);
+                                                var supQuote = QuoteSingleRenewalSupplierCost(sd);
+                                                var curSupId = GetRenewCustomSupplier(sd.ActivationId, supQuote.SupplierId ?? 0);
+                                                var curCost = GetRenewCustomCost(sd.ActivationId, supQuote.TotalCostVnd);
                                                 var targetCustObj = renewTargetCustomerId > 0 ? customers.FirstOrDefault(c => c.Id == renewTargetCustomerId) : null;
                                                 <tr>
                                                     <td><strong>@(i + 1)</strong></td>
@@ -400,19 +425,42 @@
                                                     <td>
                                                         <small style="color:#64748b">@sd.ExpiresAt</small> → <strong style="color:#15803d">@nextExpPreview</strong>
                                                     </td>
-                                                    <td style="min-width:175px">
+                                                    <td style="min-width:165px">
                                                         <div style="display:flex;gap:4px;align-items:center">
-                                                            <input type="number" min="0" step="1000" value="@curPrice" @onchange="e => SetRenewCustomPrice(sd.ActivationId, e.Value?.ToString())" style="font-weight:700;max-width:135px" />
+                                                            <input type="number" min="0" step="1000" value="@curPrice" @onchange="e => SetRenewCustomPrice(sd.ActivationId, e.Value?.ToString())" style="font-weight:700;max-width:125px" />
                                                             @if(curPrice != autoQuote)
                                                             {
                                                                 <button type="button" class="btn secondary btn-sm" title="Khôi phục giá chuẩn theo Nhóm KH" data-confirm="none" @onclick="() => ResetRenewCustomPrice(sd.ActivationId)">↺</button>
                                                             }
                                                             @if(selectedDevs.Count > 1 && i == 0)
                                                             {
-                                                                <button type="button" class="btn secondary btn-sm" title="Áp mức giá này cho toàn bộ xe trong đơn" data-confirm="none" @onclick="() => ApplyRenewPriceToAllSelected(curPrice)">Áp tất cả</button>
+                                                                <button type="button" class="btn secondary btn-sm" title="Áp mức giá thu này cho toàn bộ xe trong đơn" data-confirm="none" @onclick="() => ApplyRenewPriceToAllSelected(curPrice)">Áp tất cả</button>
                                                             }
                                                         </div>
-                                                        <small style="color:#64748b">Giá chuẩn nhóm KH: @autoQuote.ToString("N0") ₫</small>
+                                                        <small style="color:#64748b">Chuẩn KH: @autoQuote.ToString("N0") ₫</small>
+                                                    </td>
+                                                    <td style="min-width:205px">
+                                                        <select value="@curSupId" disabled="@(!renewRecordSupplierDebt)" @onchange="e => SetRenewCustomSupplier(sd, e.Value?.ToString())" style="font-size:12px;padding:3px 6px;margin-bottom:4px;max-width:195px">
+                                                            <option value="0">— Chưa gắn NCC —</option>
+                                                            @foreach(var sp in ExternalSuppliers)
+                                                            {
+                                                                <option value="@sp.Id">@sp.Name</option>
+                                                            }
+                                                        </select>
+                                                        <div style="display:flex;gap:4px;align-items:center">
+                                                            <input type="number" min="0" step="1000" disabled="@(!renewRecordSupplierDebt)" value="@curCost" @onchange="e => SetRenewCustomCost(sd.ActivationId, e.Value?.ToString())" placeholder="Nhập giá GH NCC..." style="font-weight:700;max-width:125px;color:#0369a1" />
+                                                            @if(curCost != supQuote.TotalCostVnd)
+                                                            {
+                                                                <button type="button" class="btn secondary btn-sm" title="Khôi phục giá chuẩn Bảng giá NCC" data-confirm="none" @onclick="() => ResetRenewCustomCost(sd.ActivationId)">↺</button>
+                                                            }
+                                                            @if(selectedDevs.Count > 1 && i == 0 && renewRecordSupplierDebt)
+                                                            {
+                                                                <button type="button" class="btn secondary btn-sm" title="Áp mức giá trả NCC này cho toàn bộ xe trong đơn" data-confirm="none" @onclick="() => ApplyRenewCostToAllSelected(curCost)">Áp tất cả</button>
+                                                            }
+                                                        </div>
+                                                        <small style="color:@(supQuote.TotalCostVnd > 0 ? "#0369a1" : "#d97706")">
+                                                            @(supQuote.TotalCostVnd > 0 ? $"Chuẩn NCC: {supQuote.TotalCostVnd:N0} ₫" : "Chưa có số bảng giá (nhập tay)")
+                                                        </small>
                                                     </td>
                                                     <td>
                                                         <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => SetRenewDeviceChecked(sd, false)">✕</button>
@@ -1735,19 +1783,24 @@
                     var liveRenOrdTotal = canEditRenOrd
                         ? SelectedOrder.Lines.Sum(l => GetLinePriceInput(l))
                         : SelectedOrder.Price;
+                    var liveRenOrdCost = canEditRenOrd
+                        ? (editRecordSupplierDebt ? SelectedOrder.Lines.Sum(l => GetLineCostInput(l)) : 0)
+                        : (SelectedOrder.RecordSupplierDebt ? SelectedOrder.CostSnapshot : 0);
 
-                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;padding:12px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;margin-bottom:12px">
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;padding:12px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;margin-bottom:12px">
                         <div><small style="color:#475569">Mã Đơn gia hạn</small><div><strong>@SelectedOrder.Code</strong></div></div>
                         <div><small style="color:#475569">Đơn vị / Khách hàng</small><div><strong>@SelectedOrder.CustomerB2BDisplay</strong></div></div>
-                        <div><small style="color:#475569">Tổng tiền Đơn gia hạn</small><div><strong style="color:#15803d;font-size:1.05rem">@liveRenOrdTotal.ToString("N0") ₫</strong>@(liveRenOrdTotal != SelectedOrder.Price ? $" (Trước: {SelectedOrder.Price:N0} ₫)" : "")</div></div>
-                        <div><small style="color:#475569">Trạng thái Kế toán</small><div><strong>@(SelectedOrder.IsAccountingLocked ? "🔒 Đã chốt sổ KT" : "✏️ Cho phép cập nhật hạn & thông tin")</strong></div></div>
+                        <div><small style="color:#475569">Tổng thu Khách hàng</small><div><strong style="color:#15803d;font-size:1.05rem">@liveRenOrdTotal.ToString("N0") ₫</strong>@(liveRenOrdTotal != SelectedOrder.Price ? $" (Trước: {SelectedOrder.Price:N0} ₫)" : "")</div></div>
+                        <div><small style="color:#475569">Công nợ trả NCC (GNCC)</small><div><strong style="color:#0369a1;font-size:1.05rem">@(liveRenOrdCost > 0 ? $"{liveRenOrdCost:N0} ₫" : "0 ₫")</strong></div></div>
+                        <div><small style="color:#475569">Lãi gộp gia hạn</small><div><strong style="color:#854d0e;font-size:1.05rem">@((liveRenOrdTotal - liveRenOrdCost).ToString("N0")) ₫</strong></div></div>
+                        <div><small style="color:#475569">Trạng thái Kế toán</small><div><strong>@(SelectedOrder.IsAccountingLocked ? "🔒 Đã chốt sổ KT" : "✏️ Cho phép cập nhật")</strong></div></div>
                     </div>
 
                     @if(canEditRenOrd)
                     {
                         <div style="margin-bottom:12px;padding:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px">
                             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-                                <strong style="font-size:0.9rem;color:#0f172a">✏️ Cập nhật Thời gian Gia hạn (Ngày hết hạn) &amp; Thông tin chung Đơn @SelectedOrder.Code</strong>
+                                <strong style="font-size:0.9rem;color:#0f172a">✏️ Cập nhật Thời gian Gia hạn, Giá thu KH &amp; Công nợ trả NCC — Đơn @SelectedOrder.Code</strong>
                                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                                     <small style="color:#475569;font-weight:600">Cộng nhanh hạn mới cho toàn đơn (từ Hạn cũ):</small>
                                     <button type="button" class="btn secondary btn-sm" style="padding:2px 8px;font-size:11.5px" data-confirm="none" @onclick="() => BatchExtendRenewalOrderLines(1)">+1 tháng</button>
@@ -1783,6 +1836,10 @@
                                 <label>Ghi chú Đơn gia hạn
                                     <input @bind="editNotes" placeholder="Ghi chú gia hạn..." />
                                 </label>
+                                <label class="checkbox-row" style="grid-column:1 / -1;padding:0.45rem 0.75rem;background:@(editRecordSupplierDebt ? "#eff6ff" : "#fff7ed");border:1px solid @(editRecordSupplierDebt ? "#93c5fd" : "#fdba74");border-radius:8px">
+                                    <input type="checkbox" @bind="editRecordSupplierDebt" />
+                                    <span><strong>Tự động treo / đồng bộ Công nợ Phải trả NCC (GNCC) bên Kế toán</strong></span>
+                                </label>
                             </div>
                         </div>
                     }
@@ -1798,7 +1855,8 @@
                                     <th>Số khung / Chủ xe</th>
                                     <th>Hạn cũ</th>
                                     <th>Mốc hạn mới (Ngày hết hạn) *</th>
-                                    <th>Đơn giá gia hạn (VND)</th>
+                                    <th>Đơn giá thu KH (VND)</th>
+                                    <th>NCC &amp; Giá trả NCC (VND)</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1809,6 +1867,8 @@
                                     var prevDt = GetOrInitRenewalLinePrevDate(ln);
                                     var nextDt = GetOrInitRenewalLineNewDate(ln);
                                     var linePrice = GetLinePriceInput(ln);
+                                    var lineCost = GetLineCostInput(ln);
+                                    var lineSupId = GetLineSupplierInput(ln);
                                     <tr>
                                         <td><strong>@(i + 1)</strong></td>
                                         <td><strong>@ln.ProductSku</strong> — @ln.ProductName</td>
@@ -1856,11 +1916,29 @@
                                         <td>
                                             @if(canEditRenOrd)
                                             {
-                                                <input type="number" min="0" step="10000" value="@linePrice" @onchange="e => SetLinePriceInput(ln, e.Value?.ToString(), false)" style="min-width:110px;font-weight:700" />
+                                                <input type="number" min="0" step="10000" value="@linePrice" @onchange="e => SetLinePriceInput(ln, e.Value?.ToString(), false)" style="min-width:105px;font-weight:700" />
                                             }
                                             else
                                             {
                                                 <strong>@ln.UnitPrice.ToString("N0") ₫</strong>
+                                            }
+                                        </td>
+                                        <td style="min-width:185px">
+                                            @if(canEditRenOrd)
+                                            {
+                                                <select value="@lineSupId" disabled="@(!editRecordSupplierDebt)" @onchange="e => SetLineSupplierInput(ln, e.Value?.ToString())" style="font-size:12px;padding:3px 6px;margin-bottom:4px;max-width:175px">
+                                                    <option value="0">— Tự động theo SP —</option>
+                                                    @foreach(var sp in ExternalSuppliers)
+                                                    {
+                                                        <option value="@sp.Id">@sp.Name</option>
+                                                    }
+                                                </select>
+                                                <input type="number" min="0" step="10000" disabled="@(!editRecordSupplierDebt)" value="@lineCost" @onchange="e => SetLineCostInput(ln, e.Value?.ToString())" placeholder="Giá GH NCC..." style="min-width:105px;font-weight:700;color:#0369a1" />
+                                            }
+                                            else
+                                            {
+                                                <div><small style="color:#475569">@(string.IsNullOrWhiteSpace(ln.SupplierName) ? "—" : ln.SupplierName)</small></div>
+                                                <strong style="color:#0369a1">@ln.UnitCost.ToString("N0") ₫</strong>
                                             }
                                         </td>
                                     </tr>
@@ -2426,21 +2504,29 @@
     private string renewLookupTab = "DUE", renewDeviceSearch = "", renewExpiryMode = "PACKAGE", renewSourceType = "TNM", renewPaymentMethod = "DEBT", renewNotes = "";
     private long renewFilterCustomerId, renewTargetCustomerId, renewSellerId;
     private int renewDurationMonths = 12;
+    private bool renewRecordSupplierDebt = true;
     private DateTime renewOrderDate = DateTime.Today;
     private DateTime renewMilestoneDate = DateTime.Today.AddMonths(12);
     private readonly HashSet<long> selectedRenewIds = [];
     private readonly Dictionary<long, long> renewCustomPrices = [];
+    private readonly Dictionary<long, long> renewCustomCosts = [];
+    private readonly Dictionary<long, long> renewCustomSuppliers = [];
 
     // Edit / Process form state
     private long selected, warehouse, installerEmployeeId, editDurationMonths = 12, editSellerId, editCustomerId;
-    private bool noDeductStock, editNoInstallFee, editCod, showOrderModal;
+    private bool noDeductStock, editNoInstallFee, editCod, editRecordSupplierDebt = true, showOrderModal;
     private string installer = "", source = "INTERNAL", message = "";
     private string editContactName = "", editCustomerPhone = "", editInstallAt = "", editAddress = "", editNotes = "", editSaleSource = "";
     private DateTime activationDateInput = DateTime.Today;
     private DateTime completedOrderExpiresInput = DateTime.Today.AddYears(1);
     private readonly Dictionary<long, long> linePriceInputs = [];
+    private readonly Dictionary<long, long> lineCostInputs = [];
+    private readonly Dictionary<long, long> lineSupplierInputs = [];
     private readonly Dictionary<long, DateTime> renewalLinePrevDates = [];
     private readonly Dictionary<long, DateTime> renewalLineNewDates = [];
+
+    private List<(long Id, string Name)> ExternalSuppliers =>
+        suppliers.Where(s => !s.Name.Contains("hoàn trả", StringComparison.OrdinalIgnoreCase)).ToList();
 
     private bool EffectiveCreateNoInstallFee => createOrderKind == "COMMERCIAL" || createNoInstallFee;
     private CustomerVm? SelectedCustomer => customers.FirstOrDefault(x => x.Id == customer);
@@ -2480,6 +2566,9 @@
 
     private long SelectedRenewalTotalVnd =>
         SelectedRenewalDevicesList.Sum(sd => GetRenewCustomPrice(sd.ActivationId, QuoteSingleRenewalAutoPrice(sd)));
+
+    private long SelectedRenewalTotalCostVnd =>
+        SelectedRenewalDevicesList.Sum(sd => GetRenewCustomCost(sd.ActivationId, QuoteSingleRenewalSupplierCost(sd).TotalCostVnd));
 
     private long EffectivePendingDraftPrice
     {
@@ -2819,11 +2908,16 @@
             selectedRenewIds.Add(dv.ActivationId);
             if (dv.SellerId is > 0) renewSellerId = dv.SellerId.Value;
             renewCustomPrices[dv.ActivationId] = QuoteSingleRenewalAutoPrice(dv);
+            var sq = QuoteSingleRenewalSupplierCost(dv);
+            renewCustomCosts[dv.ActivationId] = sq.TotalCostVnd;
+            if (sq.SupplierId is > 0) renewCustomSuppliers[dv.ActivationId] = sq.SupplierId.Value;
         }
         else
         {
             selectedRenewIds.Remove(dv.ActivationId);
             renewCustomPrices.Remove(dv.ActivationId);
+            renewCustomCosts.Remove(dv.ActivationId);
+            renewCustomSuppliers.Remove(dv.ActivationId);
         }
     }
 
@@ -2839,6 +2933,12 @@
             selectedRenewIds.Add(dv.ActivationId);
             if (!renewCustomPrices.ContainsKey(dv.ActivationId))
                 renewCustomPrices[dv.ActivationId] = QuoteSingleRenewalAutoPrice(dv);
+            if (!renewCustomCosts.ContainsKey(dv.ActivationId))
+            {
+                var sq = QuoteSingleRenewalSupplierCost(dv);
+                renewCustomCosts[dv.ActivationId] = sq.TotalCostVnd;
+                if (sq.SupplierId is > 0) renewCustomSuppliers[dv.ActivationId] = sq.SupplierId.Value;
+            }
             added++;
             if (added >= 50) break;
         }
@@ -2851,6 +2951,8 @@
     {
         selectedRenewIds.Clear();
         renewCustomPrices.Clear();
+        renewCustomCosts.Clear();
+        renewCustomSuppliers.Clear();
     }
 
     private void OnRenewTargetCustomerChanged()
@@ -2869,7 +2971,13 @@
         {
             var dv = ActiveDevicesForRenew.FirstOrDefault(x => x.ActivationId == id);
             if (dv is not null)
+            {
                 renewCustomPrices[id] = QuoteSingleRenewalAutoPrice(dv);
+                var sq = QuoteSingleRenewalSupplierCost(dv);
+                renewCustomCosts[id] = sq.TotalCostVnd;
+                if (!renewCustomSuppliers.ContainsKey(id) && sq.SupplierId is > 0)
+                    renewCustomSuppliers[id] = sq.SupplierId.Value;
+            }
         }
     }
 
@@ -2910,6 +3018,56 @@
             renewCustomPrices[actId] = QuoteSingleRenewalAutoPrice(dv);
     }
 
+    private GroupPriceResolver.RenewalSupplierCostQuote QuoteSingleRenewalSupplierCost(DeviceVm dv, long? explicitSupId = null)
+    {
+        var effCustId = renewTargetCustomerId > 0 ? renewTargetCustomerId : dv.CustomerId;
+        var baseStart = DateTime.TryParse(dv.ExpiresAt, out var pDt) && pDt.Date > renewOrderDate.Date
+            ? pDt.Date
+            : renewOrderDate.Date;
+        DateTime? milestone = renewExpiryMode == "MILESTONE" ? renewMilestoneDate.Date : null;
+        var supId = explicitSupId ?? (renewCustomSuppliers.TryGetValue(dv.ActivationId, out var cs) && cs > 0 ? cs : (long?)null);
+        return Orders.PreviewRenewalSupplierQuote(effCustId, dv.ProductId, renewDurationMonths, baseStart, milestone, renewOrderDate.Date, null, supId);
+    }
+
+    private long GetRenewCustomCost(long actId, long fallbackAuto) =>
+        renewCustomCosts.TryGetValue(actId, out var c) ? c : fallbackAuto;
+
+    private long GetRenewCustomSupplier(long actId, long fallbackSupId) =>
+        renewCustomSuppliers.TryGetValue(actId, out var s) ? s : fallbackSupId;
+
+    private void SetRenewCustomCost(long actId, string? raw)
+    {
+        if (long.TryParse((raw ?? "").Trim(), out var v) && v >= 0)
+            renewCustomCosts[actId] = v;
+    }
+
+    private void SetRenewCustomSupplier(DeviceVm dv, string? raw)
+    {
+        if (long.TryParse((raw ?? "").Trim(), out var supId) && supId >= 0)
+        {
+            renewCustomSuppliers[dv.ActivationId] = supId;
+            if (supId > 0)
+            {
+                var sq = QuoteSingleRenewalSupplierCost(dv, supId);
+                if (sq.TotalCostVnd > 0)
+                    renewCustomCosts[dv.ActivationId] = sq.TotalCostVnd;
+            }
+        }
+    }
+
+    private void ResetRenewCustomCost(long actId)
+    {
+        var dv = ActiveDevicesForRenew.FirstOrDefault(x => x.ActivationId == actId);
+        if (dv is not null)
+            renewCustomCosts[actId] = QuoteSingleRenewalSupplierCost(dv).TotalCostVnd;
+    }
+
+    private void ApplyRenewCostToAllSelected(long cost)
+    {
+        foreach (var id in selectedRenewIds)
+            renewCustomCosts[id] = Math.Max(0, cost);
+    }
+
     private void ApplyRenewPriceToAllSelected(long price)
     {
         foreach (var id in selectedRenewIds)
@@ -2926,10 +3084,15 @@
         {
             var autoP = QuoteSingleRenewalAutoPrice(sd);
             var curP = GetRenewCustomPrice(sd.ActivationId, autoP);
+            var supQ = QuoteSingleRenewalSupplierCost(sd);
+            var curCost = GetRenewCustomCost(sd.ActivationId, supQ.TotalCostVnd);
+            var curSup = GetRenewCustomSupplier(sd.ActivationId, supQ.SupplierId ?? 0);
             return new V7RenewalLineDraft(
                 sd.ActivationId,
                 CustomPriceVnd: curP,
-                CustomNewExpiry: renewExpiryMode == "MILESTONE" ? renewMilestoneDate.ToString("yyyy-MM-dd") : null);
+                CustomNewExpiry: renewExpiryMode == "MILESTONE" ? renewMilestoneDate.ToString("yyyy-MM-dd") : null,
+                CustomCostVnd: curCost,
+                SupplierId: curSup > 0 ? curSup : null);
         }).ToList();
 
         var pickedSeller = sellerChoices.FirstOrDefault(s => s.Id == renewSellerId);
@@ -2944,15 +3107,20 @@
             sellerRecordId: renewSellerId > 0 ? renewSellerId : null,
             saleSource: pickedSeller?.Name,
             renewedDate: renewOrderDate.ToString("yyyy-MM-dd"),
-            notes: renewNotes);
+            notes: renewNotes,
+            recordSupplierDebt: renewRecordSupplierDebt);
 
+        var totalSupAmt = renewRecordSupplierDebt ? drafts.Sum(d => d.CustomCostVnd ?? 0) : 0;
         selectedRenewIds.Clear();
         renewCustomPrices.Clear();
+        renewCustomCosts.Clear();
+        renewCustomSuppliers.Clear();
         renewNotes = "";
         selected = ordId;
         showCreateModal = false;
         OnOrderSelected();
-        return $"Đã hoàn thành Đơn gia hạn {ordCode} ({renewedCnt} thiết bị · Tổng {totalAmt:N0} ₫) — Đã cập nhật mốc hạn mới sang mục Thiết bị và sinh hóa đơn công nợ bên Kế toán.";
+        var supMsg = renewRecordSupplierDebt && totalSupAmt > 0 ? $" · Đã treo công nợ NCC {totalSupAmt:N0} ₫" : "";
+        return $"Đã hoàn thành Đơn gia hạn {ordCode} ({renewedCnt} thiết bị · Thu KH {totalAmt:N0} ₫{supMsg}) — Đã cập nhật mốc hạn mới sang mục Thiết bị và sinh chứng từ bên Kế toán.";
     });
 
     // --- Hỗ trợ Đơn lắp đặt & Đơn thương mại ---
@@ -3320,6 +3488,7 @@
             editAddress = o.InstallAddress;
             editNotes = o.Notes;
             editCod = o.Cod;
+            editRecordSupplierDebt = o.RecordSupplierDebt;
             kgReturnWarehouseId = o.WarehouseId ?? (warehouses.FirstOrDefault()?.Id ?? 0);
             kgConsumeCustomerId = string.Equals(o.CustomerCode, "KH_KYGUI_NOIBO", StringComparison.OrdinalIgnoreCase)
                 ? 0
@@ -3354,6 +3523,8 @@
     {
         lineReports.Clear();
         linePriceInputs.Clear();
+        lineCostInputs.Clear();
+        lineSupplierInputs.Clear();
         renewalLinePrevDates.Clear();
         renewalLineNewDates.Clear();
         var o = SelectedOrder;
@@ -3363,6 +3534,8 @@
             var defaultVin = !string.IsNullOrWhiteSpace(ln.VinNo) ? ln.VinNo : o.ContactName;
             lineReports[ln.Id] = new LineReportInput { Imei = ln.Imei ?? "", PlateNo = ln.PlateNo ?? "", VinNo = defaultVin ?? "" };
             linePriceInputs[ln.Id] = ln.UnitPrice;
+            lineCostInputs[ln.Id] = ln.UnitCost;
+            lineSupplierInputs[ln.Id] = ln.SupplierId ?? 0;
             if (DateTime.TryParse(ln.PrevExpiry, out var pDt))
                 renewalLinePrevDates[ln.Id] = pDt.Date;
             if (DateTime.TryParse(ln.NewExpiry, out var nDt))
@@ -3411,6 +3584,9 @@
             if (effCustId > 0)
             {
                 linePriceInputs[ln.Id] = Db.PreviewRenewalPriceForDuration(effCustId, ln.ProductId, months, effBase, nextTarget);
+                var supQ = Orders.PreviewRenewalSupplierQuote(effCustId, ln.ProductId, months, effBase, nextTarget, activationDateInput, ln.StockUnitId, GetLineSupplierInput(ln) > 0 ? GetLineSupplierInput(ln) : null);
+                if (supQ.TotalCostVnd > 0) lineCostInputs[ln.Id] = supQ.TotalCostVnd;
+                if (supQ.SupplierId is > 0 && GetLineSupplierInput(ln) <= 0) lineSupplierInputs[ln.Id] = supQ.SupplierId.Value;
             }
         }
     }
@@ -3436,6 +3612,24 @@
 
     private long GetLinePriceInput(V7OrderLine ln) =>
         linePriceInputs.TryGetValue(ln.Id, out var val) ? val : ln.UnitPrice;
+
+    private long GetLineCostInput(V7OrderLine ln) =>
+        lineCostInputs.TryGetValue(ln.Id, out var val) ? val : ln.UnitCost;
+
+    private long GetLineSupplierInput(V7OrderLine ln) =>
+        lineSupplierInputs.TryGetValue(ln.Id, out var val) ? val : (ln.SupplierId ?? 0);
+
+    private void SetLineCostInput(V7OrderLine ln, string? rawVal)
+    {
+        if (long.TryParse((rawVal ?? "").Trim(), out var parsed) && parsed >= 0)
+            lineCostInputs[ln.Id] = parsed;
+    }
+
+    private void SetLineSupplierInput(V7OrderLine ln, string? rawVal)
+    {
+        if (long.TryParse((rawVal ?? "").Trim(), out var supId) && supId >= 0)
+            lineSupplierInputs[ln.Id] = supId;
+    }
 
     private void SetLinePriceInput(V7OrderLine ln, string? rawVal, bool applySameProduct)
     {
@@ -3950,7 +4144,9 @@
             var prevStr = GetOrInitRenewalLinePrevDate(ln).ToString("yyyy-MM-dd");
             var newStr = GetOrInitRenewalLineNewDate(ln).ToString("yyyy-MM-dd");
             var price = GetLinePriceInput(ln);
-            return new V7RenewalOrderLineUpdate(ln.Id, prevStr, newStr, price, rep.PlateNo, rep.VinNo);
+            var cost = GetLineCostInput(ln);
+            var supId = GetLineSupplierInput(ln);
+            return new V7RenewalOrderLineUpdate(ln.Id, prevStr, newStr, price, rep.PlateNo, rep.VinNo, CustomCostVnd: cost, SupplierId: supId > 0 ? supId : null);
         }).ToList();
 
         var resMsg = Orders.UpdateRenewalOrder(
@@ -3961,7 +4157,8 @@
             editSaleSource,
             editNotes,
             updates,
-            editCustomerId > 0 ? editCustomerId : null);
+            editCustomerId > 0 ? editCustomerId : null,
+            recordSupplierDebt: editRecordSupplierDebt);
         showOrderModal = false;
         return resMsg;
     });

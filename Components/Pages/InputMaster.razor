@@ -2,6 +2,7 @@
 @page "/catalog/{Section}"
 @attribute [Authorize]
 @inject InputCatalog Catalog
+@inject DemoDb Db
 @inject PermissionGate Gate
 @inject IJSRuntime JS
 @inject AuditTrail Trail
@@ -402,7 +403,13 @@ else
                     <label>Ngày bắt đầu áp dụng *<input type="date" @bind="effective" @bind:format="yyyy-MM-dd" /></label>
                     @if(Section=="buy-prices")
                     {
-                        <label>Giá nhập (VND) *<input type="number" min="0" @bind="buyPrice" /></label>
+                        <label>Đơn giá nhập thiết bị (VND) *<input type="number" min="0" step="1000" @bind="buyPrice" /></label>
+                        <label>Giá gia hạn trả NCC — 12 tháng (VND)
+                            <input type="number" min="0" step="1000" @bind="buyRenewalCost" placeholder="VD: 400000 (Để 0 nếu là phụ tùng/nhớt không gia hạn)" style="border-color:#0f766e;font-weight:700;color:#0f766e" />
+                        </label>
+                        <div style="grid-column:1 / -1;padding:0.65rem 0.9rem;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;font-size:0.85rem;color:#14532d">
+                            💡 <strong>Tự động đồng bộ Công nợ NCC khi gia hạn:</strong> Khi khai báo <em>Giá gia hạn trả NCC (12T)</em> và bấm Lưu, hệ thống sẽ áp dụng tự động để treo chứng từ Phải trả NCC (<code>GNCC-...</code>) trên các Đơn gia hạn mới, đồng thời đồng bộ tự động các đơn gia hạn từ kỳ <strong>01/11/2026</strong> trở đi chưa khóa sổ (tuyệt đối không đẩy lùi vào kỳ chốt đầu kỳ T10).
+                        </div>
                     }
                     else
                     {
@@ -664,6 +671,65 @@ else
                         @if(PageRows.Count==0)
                         {
                             <tr><td colspan="11">Chưa có nhân viên bán hàng nào. Bấm <strong>“+ Khai báo nhân viên bán hàng”</strong> ở góc phải để thêm nhân viên bán hàng.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if(CurrentSection=="buy-prices")
+            {
+                <table>
+                    <thead><tr>
+                        <th>STT</th>
+                        <th><input type="checkbox" aria-label="Chọn tất cả dòng đang hiển thị" checked="@PageAllSelected" @onchange="TogglePage" /></th>
+                        <th>Sản phẩm / Dòng thiết bị</th>
+                        <th>Nhóm Nhà cung cấp</th>
+                        <th>Đơn giá nhập thiết bị</th>
+                        <th>Giá gia hạn trả NCC (12T)</th>
+                        <th>Ngày hiệu lực</th>
+                        @if(canUpdate || canViewRowLog){<th>Thao tác</th>}
+                    </tr></thead>
+                    <tbody>
+                        @foreach(var (stt, row) in pagedCatalogRows)
+                        {
+                            var pp = purchasePrices.FirstOrDefault(x => x.Id == row.Id);
+                            var isDeviceRow = pp is not null && (pp.Product.Contains("Định vị", StringComparison.OrdinalIgnoreCase) || pp.Product.Contains("GPS", StringComparison.OrdinalIgnoreCase) || pp.Product.Contains("Cam", StringComparison.OrdinalIgnoreCase)) && !pp.Product.Contains("Gia hạn", StringComparison.OrdinalIgnoreCase) && !pp.Product.Contains("Thẻ lái xe", StringComparison.OrdinalIgnoreCase);
+                            <tr @key="row.Id">
+                                <td><strong>@stt</strong></td>
+                                <td><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
+                                <td class="name-cell"><strong>@row.Name</strong></td>
+                                <td><span class="chip blue-chip">@row.Group</span></td>
+                                <td><strong style="color:#0284c7">@Money(pp?.UnitCost ?? 0)</strong></td>
+                                <td>
+                                    @if((pp?.RenewalCost ?? 0) > 0)
+                                    {
+                                        <span class="chip green-chip" style="font-weight:700;font-size:12.5px">@Money(pp!.RenewalCost) / 12T</span>
+                                    }
+                                    else if(isDeviceRow)
+                                    {
+                                        <span class="chip orange-chip" title="Bấm Sửa để nhập tay Giá gia hạn trả NCC (hệ thống tự động đồng bộ công nợ T11 & T12 ngay khi lưu)">Chưa nhập số (0 ₫)</span>
+                                    }
+                                    else
+                                    {
+                                        <small style="color:#94a3b8">—</small>
+                                    }
+                                </td>
+                                <td>@(pp?.EffectiveFrom ?? "—")</td>
+                                @if(canUpdate || canViewRowLog)
+                                {
+                                    <td class="catalog-row-actions">
+                                        @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
+                                        @if(canUpdate)
+                                        {
+                                            <button type="button" class="btn secondary btn-sm" @onclick="() => EditRow(row)">@(isDeviceRow && (pp?.RenewalCost ?? 0) == 0 ? "✏️ Nhập giá GH" : "Sửa")</button>
+                                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Group}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                        @if(PageRows.Count==0)
+                        {
+                            <tr><td colspan="@(canUpdate||canViewRowLog?8:7)">Không có dữ liệu phù hợp. Bấm “Thêm mới” để khai báo.</td></tr>
                         }
                     </tbody>
                 </table>
@@ -1127,7 +1193,7 @@ else
     private void OpenModuleLog() { logInitialTable = ActivityTable; logInitialRecordId = null; showLogModal = true; }
     private void OpenRecordLog(long id) { if (!canViewRowLog) return; logInitialTable = ActivityTable; logInitialRecordId = id; showLogModal = true; }
     private string query="",search="",message="",code="",name="",phone="",address="",tax="",sourceName="",representativeName="",department="Kỹ thuật",installerProdSearch="",quickSubGroupName="";
-    private long groupId,parentGroupId,subGroupId,productId,buyPrice,standard,installed,renewal,bulkInstallerRate=150000,selectedSellerId;
+    private long groupId,parentGroupId,subGroupId,productId,buyPrice,buyRenewalCost,standard,installed,renewal,bulkInstallerRate=150000,selectedSellerId;
     private int discount;
     private DateTime effective=DateTime.Today,until=DateTime.Today.AddDays(30);
     private readonly Dictionary<long, long> installerProductRates=[];
@@ -1172,7 +1238,7 @@ else
         "installers"=>"Quản lý hồ sơ người lắp đặt (kỹ thuật viên nội bộ, cộng tác viên, đối tác) và cấu hình định mức tiền công đi lắp theo từng sản phẩm.",
         "installer-rates"=>"Tra cứu và cập nhật bảng đơn giá đi lắp của từng người lắp đặt ứng với từng sản phẩm.",
         "areas"=>"Một khu vực có thể quản lý nhiều kho; vị trí của kho là địa chỉ kho.",
-        "buy-prices"=>"Mỗi nhóm NCC có giá mua theo từng sản phẩm và ngày hiệu lực.",
+        "buy-prices"=>"Mỗi nhóm NCC có Đơn giá nhập thiết bị và Giá gia hạn trả NCC (12 tháng) theo từng sản phẩm để tự động treo công nợ nhập kho & gia hạn.",
         "sale-prices"=>"Giá bán theo nhóm khách hàng và sản phẩm; hỗ trợ giá lắp đặt, gia hạn.",
         "campaigns"=>"Quản lý ưu đãi theo nhóm khách hàng và khoảng thời gian áp dụng.",
         _=>"Tra cứu danh sách, tìm kiếm, chọn dòng, xuất Excel và thêm/sửa khi cần."};
@@ -1203,7 +1269,7 @@ else
         "installers"=>installers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · Đơn giá lắp: {x.RateSummary}")).ToList(),
         "installer-rates"=>installerRates.Select(x=>new CatalogRow(x.Id,x.EmployeeCode,$"{x.EmployeeName} → {x.Product}",x.EmployeeName,$"Đơn giá đi lắp: {Money(x.InstallRate)} · hiệu lực {x.EffectiveFrom}")).ToList(),
         "warehouses"=>warehouses.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Area,$"{x.ImeiCount:N0} IMEI ({x.InStockCount:N0} trong kho · {x.InstalledCount:N0} đã kích hoạt){(string.IsNullOrWhiteSpace(x.Address)?"":$" · {x.Address}")}")).ToList(),
-        "buy-prices"=>purchasePrices.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Product,x.Group,$"{Money(x.UnitCost)} · hiệu lực {x.EffectiveFrom}")).ToList(),
+        "buy-prices"=>purchasePrices.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Product,x.Group,$"Nhập: {Money(x.UnitCost)}{(x.RenewalCost > 0 ? $" · Gia hạn NCC: {Money(x.RenewalCost)}" : "")} · hiệu lực {x.EffectiveFrom}")).ToList(),
         "sale-prices"=>salePrices.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Product,x.Group,$"Thường {Money(x.Standard)} / Lắp {Money(x.Installed)} / Gia hạn {Money(x.Renewal)} · {x.EffectiveFrom}")).ToList(),
         "campaigns"=>campaigns.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Name,x.Group,$"Giảm {x.Discount}% · {x.From} – {x.To} · {(x.Active?"Đang bật":"Đã tắt")}")).ToList(),
         _=>[] };
@@ -1217,6 +1283,11 @@ else
         if(Section is null && Nav.ToBaseRelativePath(Nav.Uri).TrimEnd('/')=="input-catalog")
         {
             Nav.NavigateTo("/catalog/product-groups",replace:true);
+            return;
+        }
+        if(string.Equals(Section, "purchase-prices", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/catalog/buy-prices",replace:true);
             return;
         }
         canView=await Gate.CanAsync(ReadPermission);
@@ -1264,7 +1335,7 @@ else
     private void ResetPage(){catalogPager.Reset();}
     private void ToggleRow(long id,bool value){if(value)selected.Add(id);else selected.Remove(id);}
     private void TogglePage(ChangeEventArgs e){bool check=e.Value is bool b && b;foreach(var r in PageRows){if(check)selected.Add(r.Id);else selected.Remove(r.Id);}}
-    private void ResetFields(){editingId=null;code=name=phone=tax=address=sourceName=representativeName=installerProdSearch=quickSubGroupName="";showQuickSubGroup=false;department=CurrentSection=="sellers"?"Kinh doanh nội bộ":"Kỹ thuật";groupId=parentGroupId=subGroupId=productId=buyPrice=standard=installed=renewal=selectedSellerId=0;if(CurrentSection=="sellers"){standard=100000;renewal=50000;}bulkInstallerRate=150000;discount=0;effective=DateTime.Today;until=DateTime.Today.AddDays(30);installerProductRates.Clear();pendingDelete=null;}
+    private void ResetFields(){editingId=null;code=name=phone=tax=address=sourceName=representativeName=installerProdSearch=quickSubGroupName="";showQuickSubGroup=false;department=CurrentSection=="sellers"?"Kinh doanh nội bộ":"Kỹ thuật";groupId=parentGroupId=subGroupId=productId=buyPrice=buyRenewalCost=standard=installed=renewal=selectedSellerId=0;if(CurrentSection=="sellers"){standard=100000;renewal=50000;}bulkInstallerRate=150000;discount=0;effective=DateTime.Today;until=DateTime.Today.AddDays(30);installerProductRates.Clear();pendingDelete=null;}
     private void OnCustomerMainGroupChanged()
     {
         if (subGroupId > 0 && !customerGroups.Any(x => x.Id == subGroupId && x.ParentId == groupId))
@@ -1362,7 +1433,7 @@ else
             case "installers":{var x=installers.First(i=>i.Id==row.Id);code=x.Code;name=x.Name;phone=x.Phone;department=x.Department;foreach(var kv in Catalog.InstallerRatesForEmployee(x.Id))installerProductRates[kv.Key]=kv.Value;break;}
             case "installer-rates":{var x=installerRates.First(r=>r.Id==row.Id);groupId=x.EmployeeId;productId=x.ProductId;buyPrice=x.InstallRate;effective=DateTime.ParseExact(x.EffectiveFrom,"yyyy-MM-dd",CultureInfo.InvariantCulture);break;}
             case "warehouses":{var x=warehouses.First(w=>w.Id==row.Id);code=x.Code;name=x.Name;address=x.Address;groupId=x.AreaId??0;break;}
-            case "buy-prices":{var x=purchasePrices.First(p=>p.Id==row.Id);groupId=x.GroupId;productId=x.ProductId;buyPrice=x.UnitCost;effective=DateTime.ParseExact(x.EffectiveFrom,"yyyy-MM-dd",CultureInfo.InvariantCulture);break;}
+            case "buy-prices":{var x=purchasePrices.First(p=>p.Id==row.Id);groupId=x.GroupId;productId=x.ProductId;buyPrice=x.UnitCost;buyRenewalCost=x.RenewalCost;effective=DateTime.ParseExact(x.EffectiveFrom,"yyyy-MM-dd",CultureInfo.InvariantCulture);break;}
             case "sale-prices":
             {
                 var x=salePrices.First(p=>p.Id==row.Id);
@@ -1401,7 +1472,18 @@ else
                 case "installers":Catalog.SaveInstaller(actor,editingId,code,name,phone,department,installerProductRates);break;
                 case "installer-rates":if(editingId.HasValue)Catalog.UpdateInstallerRate(actor,editingId.Value,groupId,productId,buyPrice,effective);else Catalog.SetInstallerRate(actor,groupId,productId,buyPrice,effective);break;
                 case "warehouses":Catalog.SaveWarehouse(actor,editingId,code,name,groupId,address);break;
-                case "buy-prices":if(editingId.HasValue)Catalog.UpdateSupplierGroupPrice(actor,editingId.Value,groupId,productId,buyPrice,effective);else Catalog.SetSupplierGroupPrice(actor,groupId,productId,buyPrice,effective);break;
+                case "buy-prices":
+                {
+                    var savedGroupId = groupId;
+                    if(editingId.HasValue)Catalog.UpdateSupplierGroupPrice(actor,editingId.Value,groupId,productId,buyPrice,effective,buyRenewalCost);
+                    else Catalog.SetSupplierGroupPrice(actor,groupId,productId,buyPrice,effective,buyRenewalCost);
+                    var (syncedOrds, createdInvs) = Db.SyncHistoricalRenewalSupplierDebt(savedGroupId, actor);
+                    CloseEditor();Reload();selected.Clear();
+                    message = createdInvs > 0
+                        ? $"Đã lưu bảng giá NCC & tự động sinh +{createdInvs} chứng từ công nợ gia hạn NCC (đồng bộ {syncedOrds} đơn từ T11/2026 trở đi)."
+                        : $"Đã lưu bảng giá NCC thành công (đã đối soát đồng bộ {syncedOrds} đơn gia hạn từ T11/2026 trở đi).";
+                    return;
+                }
                 case "sale-prices":if(editingId.HasValue)Catalog.UpdateCustomerGroupPrice(actor,editingId.Value,targetCustomerGroupId,productId,standard,installed,renewal,effective);else Catalog.SetCustomerGroupPrice(actor,targetCustomerGroupId,productId,standard,installed,renewal,effective);break;
                 case "campaigns":Catalog.SaveCampaign(actor,editingId,targetCustomerGroupId,name,discount,effective,until);break;
             }
@@ -1500,11 +1582,11 @@ else
             }
             case "buy-prices":
             {
-                headers = ["STT", "Sản phẩm", "Nhóm Nhà cung cấp", "Đơn giá nhập (VND)", "Ngày hiệu lực", "Ghi chú"];
+                headers = ["STT", "Sản phẩm", "Nhóm Nhà cung cấp", "Đơn giá nhập (VND)", "Giá gia hạn trả NCC 12T (VND)", "Ngày hiệu lực", "Ghi chú"];
                 var items = purchasePrices.Where(p => rowIds.Contains(p.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Product, x.Group, x.UnitCost, x.EffectiveFrom, ""
+                    idx + 1, x.Product, x.Group, x.UnitCost, x.RenewalCost, x.EffectiveFrom, ""
                 });
                 break;
             }

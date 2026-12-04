@@ -411,6 +411,7 @@ public sealed class DemoDb
         }
 
         var sgCols = Query(c, "PRAGMA table_info(supplier_groups)", r => S(r, 1));
+        GroupPriceResolver.EnsureRenewalSupplierSchema(c, null);
         if (sgCols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase)))
         {
             // Tự động đồng bộ Nhóm NCC -> Đơn vị NCC nếu nhóm đã khai báo bảng giá nhưng chưa tạo dòng trong suppliers
@@ -3188,7 +3189,10 @@ public sealed class DemoDb
         string? newPlateNo = null,
         string? newOwnerName = null,
         string? newOwnerPhone = null,
-        long actorId = 0)
+        long actorId = 0,
+        long? customSupplierCostVnd = null,
+        long? supplierIdOverride = null,
+        bool recordSupplierDebt = true)
     {
         if (!(new[]{"TNM","NCC","HTX","B2C"}).Contains(source) || !(new[]{"CASH","DEBT"}).Contains(paymentMethod))
             throw new InvalidOperationException("Nguồn gia hạn / hình thức thanh toán không hợp lệ.");
@@ -3273,28 +3277,32 @@ public sealed class DemoDb
                 var nextStr = next.ToString("yyyy-MM-dd");
                 var effPlate = newPlateNo is not null ? newPlateNo.Trim() : device.PlateNo;
                 var ordSellerActor = effActor > 0 ? effActor : N(c, t, "SELECT COALESCE((SELECT id FROM app_users ORDER BY id LIMIT 1), 1)");
-                var estRenCost = GroupPriceResolver.ResolveRenewalCostForDuration(c, t, effCustomerId, device.ProductId, 12, old.Date > renDate ? old.Date : renDate, next, renDate);
+                GroupPriceResolver.EnsureRenewalSupplierSchema(c, t);
+                var supQuote = GroupPriceResolver.ResolveRenewalSupplierAndCost(c, t, effCustomerId, device.ProductId, 12, old.Date > renDate ? old.Date : renDate, next, renDate, device.StockUnitId, supplierIdOverride);
+                var estRenCost = customSupplierCostVnd is >= 0 ? customSupplierCostVnd.Value : supQuote.TotalCostVnd;
 
-                Exec(c, t, @"INSERT INTO v7_orders(code,order_kind,customer_id,seller_id,seller_record_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,source,status,installer,installer_fee_vnd,no_install_fee,sale_source,duration_months,deduct_stock,collect_on_delivery,plate_no,imei,notes,activated_at)
-                    VALUES(lower(hex(randomblob(16))),'RENEWAL',$c,$actor,$sellerRec,$p,1,$price,$cost,'INTERNAL','PENDING','Gia hạn dịch vụ',0,1,$src,12,0,$cod,$plate,$imei,$notes,$act)",
+                Exec(c, t, @"INSERT INTO v7_orders(code,order_kind,customer_id,seller_id,seller_record_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,source,status,installer,installer_fee_vnd,no_install_fee,sale_source,duration_months,deduct_stock,collect_on_delivery,plate_no,imei,notes,activated_at,record_supplier_debt)
+                    VALUES(lower(hex(randomblob(16))),'RENEWAL',$c,$actor,$sellerRec,$p,1,$price,$cost,'INTERNAL','PENDING','Gia hạn dịch vụ',0,1,$src,12,0,$cod,$plate,$imei,$notes,$act,$recSup)",
                     ("$c", effCustomerId), ("$actor", ordSellerActor), ("$sellerRec", resolvedSellerId), ("$p", device.ProductId),
                     ("$price", price), ("$cost", estRenCost), ("$src", resolvedSellerName),
                     ("$cod", paymentMethod == "CASH" ? 1 : 0), ("$plate", effPlate), ("$imei", device.Imei),
-                    ("$notes", $"Đơn gia hạn ({source}): {device.Expires} → {nextStr}"), ("$act", renStr));
+                    ("$notes", $"Đơn gia hạn ({source}): {device.Expires} → {nextStr}"), ("$act", renStr),
+                    ("$recSup", recordSupplierDebt ? 1 : 0));
                 var renOrderId = N(c, t, "SELECT last_insert_rowid()");
                 var renOrderCode = $"GH7-{renOrderId:000000}";
                 Exec(c, t, "UPDATE v7_orders SET code=$code WHERE id=$id", ("$code", renOrderCode), ("$id", renOrderId));
 
-                Exec(c,t,@"INSERT INTO renewals(activation_id,v7_order_id,customer_id,seller_id,seller_name,source_type,duration_months,renewed_at,previous_expiry,new_expiry,amount_vnd,payment_method)
-                   VALUES($a,$ord,$cust,$seller,$sellerName,$s,12,$renAt,$old,$next,$price,$pay)",
-                   ("$a",activationId),("$ord",renOrderId),("$cust",effCustomerId),("$seller",resolvedSellerId),("$sellerName",resolvedSellerName),("$s",source),("$renAt",renStr),("$old",device.Expires),("$next",nextStr),("$price",price),("$pay",paymentMethod));
+                Exec(c,t,@"INSERT INTO renewals(activation_id,v7_order_id,customer_id,seller_id,seller_name,source_type,duration_months,renewed_at,previous_expiry,new_expiry,amount_vnd,payment_method,renewal_supplier_id,renewal_cost_vnd,record_supplier_debt)
+                   VALUES($a,$ord,$cust,$seller,$sellerName,$s,12,$renAt,$old,$next,$price,$pay,$supId,$renCost,$recSup)",
+                   ("$a",activationId),("$ord",renOrderId),("$cust",effCustomerId),("$seller",resolvedSellerId),("$sellerName",resolvedSellerName),("$s",source),("$renAt",renStr),("$old",device.Expires),("$next",nextStr),("$price",price),("$pay",paymentMethod),
+                   ("$supId", supQuote.SupplierId), ("$renCost", estRenCost), ("$recSup", recordSupplierDebt ? 1 : 0));
                 var renewalId = N(c,t,"SELECT last_insert_rowid()");
 
-                Exec(c, t, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,installer_fee_vnd,imei,plate_no,stock_unit_id,activation_id,renewal_id,prev_expiry,new_expiry)
-                    VALUES($o,$p,1,$price,$cost,0,$imei,$plate,$sid,$aid,$rid,$prev,$next)",
+                Exec(c, t, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,installer_fee_vnd,imei,plate_no,stock_unit_id,activation_id,renewal_id,prev_expiry,new_expiry,supplier_id)
+                    VALUES($o,$p,1,$price,$cost,0,$imei,$plate,$sid,$aid,$rid,$prev,$next,$supId)",
                     ("$o", renOrderId), ("$p", device.ProductId), ("$price", price), ("$cost", estRenCost),
                     ("$imei", device.Imei), ("$plate", effPlate), ("$sid", device.StockUnitId), ("$aid", activationId), ("$rid", renewalId),
-                    ("$prev", device.Expires), ("$next", nextStr));
+                    ("$prev", device.Expires), ("$next", nextStr), ("$supId", supQuote.SupplierId));
                 Exec(c, t, "UPDATE v7_orders SET status='COMPLETED', completed_at=CURRENT_TIMESTAMP WHERE id=$id", ("$id", renOrderId));
 
                 Exec(c,t,@"UPDATE activations
@@ -3339,6 +3347,7 @@ public sealed class DemoDb
                    ("$i",invoiceId),("$desc",sellerNote),("$p",device.ProductId),("$price",price));
                 if (paymentMethod == "CASH" && price > 0)
                     InsertPayment(c,t,invoiceId,price,"CASH");
+                GroupPriceResolver.SyncRenewalOrderSupplierInvoices(c, t, renOrderId, effActor, IsMainDeveloper(c, t, effActor));
                 SyncUnlockedSellerCommissionInvoices(c,t);
 
                 if (isTransferOnRenew)
@@ -3438,18 +3447,34 @@ public sealed class DemoDb
             // Đồng bộ ngược về Đơn gia hạn GH7 (v7_orders & v7_order_lines) để Đơn hàng - Thiết bị - Kế toán luôn khớp 100%
             if (cur.RenOrdId > 0)
             {
+                GroupPriceResolver.EnsureRenewalSupplierSchema(c, t);
+                var calcMonths = newExpDate > prevExpDate ? Math.Max(1, (int)Math.Round((newExpDate - prevExpDate).TotalDays / 30.4375)) : 12;
+                var datesChanged = !string.Equals(cur.OldPrevExp, prevExpStr, StringComparison.OrdinalIgnoreCase) || !string.Equals(cur.OldNewExp, newExpStr, StringComparison.OrdinalIgnoreCase);
+                var existingSupAndCost = QueryTx(c, t, "SELECT COALESCE(supplier_id,0), COALESCE(unit_cost_snapshot_vnd,0), COALESCE(stock_unit_id,0) FROM v7_order_lines WHERE order_id=$ord AND (renewal_id=$r OR activation_id=$act) AND deleted_at IS NULL LIMIT 1",
+                    r => (SupId: L(r, 0), Cost: L(r, 1), StockUnitId: L(r, 2)),
+                    ("$ord", cur.RenOrdId), ("$r", renewalId), ("$act", cur.ActId)).FirstOrDefault();
+                var supQuote = GroupPriceResolver.ResolveRenewalSupplierAndCost(
+                    c, t, cur.CustId, cur.ProdId, calcMonths, prevExpDate > renDate ? prevExpDate : renDate, newExpDate, renDate,
+                    existingSupAndCost.StockUnitId > 0 ? existingSupAndCost.StockUnitId : null,
+                    existingSupAndCost.SupId > 0 ? existingSupAndCost.SupId : null);
+                var nextCost = datesChanged || existingSupAndCost.Cost <= 0 ? supQuote.TotalCostVnd : existingSupAndCost.Cost;
+
                 Exec(c, t, @"UPDATE v7_order_lines
-                    SET prev_expiry=$prevExp, new_expiry=$newExp, unit_price_vnd=$amt
+                    SET prev_expiry=$prevExp, new_expiry=$newExp, unit_price_vnd=$amt, unit_cost_snapshot_vnd=$cost, supplier_id=$sup
                     WHERE order_id=$ord AND (renewal_id=$r OR activation_id=$act) AND deleted_at IS NULL",
-                    ("$prevExp", prevExpStr), ("$newExp", newExpStr), ("$amt", amountVnd),
+                    ("$prevExp", prevExpStr), ("$newExp", newExpStr), ("$amt", amountVnd), ("$cost", nextCost), ("$sup", supQuote.SupplierId),
                     ("$ord", cur.RenOrdId), ("$r", renewalId), ("$act", cur.ActId));
+                Exec(c, t, "UPDATE renewals SET renewal_supplier_id=$sup, renewal_cost_vnd=$cost, duration_months=$dur WHERE id=$id",
+                    ("$sup", supQuote.SupplierId), ("$cost", nextCost), ("$dur", calcMonths), ("$id", renewalId));
                 RecalculateV7OrderHeaderFromLines(c, t, cur.RenOrdId);
+                var totalOrdCost = N(c, t, "SELECT COALESCE(SUM(quantity * unit_cost_snapshot_vnd), 0) FROM v7_order_lines WHERE order_id=$ord AND deleted_at IS NULL", ("$ord", cur.RenOrdId));
                 Exec(c, t, @"UPDATE v7_orders
                     SET seller_record_id=COALESCE($seller, seller_record_id),
                         sale_source=CASE WHEN $sellerName<>'' THEN $sellerName ELSE sale_source END,
-                        activated_at=$renAt
+                        activated_at=$renAt,
+                        unit_cost_snapshot_vnd=$cost
                     WHERE id=$ord AND deleted_at IS NULL",
-                    ("$seller", resolvedSellerId), ("$sellerName", resolvedSellerName), ("$renAt", renStr), ("$ord", cur.RenOrdId));
+                    ("$seller", resolvedSellerId), ("$sellerName", resolvedSellerName), ("$renAt", renStr), ("$cost", totalOrdCost), ("$ord", cur.RenOrdId));
             }
 
             // Cập nhật lại thời gian gia hạn (expires_at) & ngày gia hạn gần nhất của thiết bị theo đợt gia hạn mới nhất còn hiệu lực
@@ -3549,6 +3574,8 @@ public sealed class DemoDb
                     InsertPayment(c, t, newInvId, amountVnd, "CASH");
             }
 
+            if (cur.RenOrdId > 0)
+                GroupPriceResolver.SyncRenewalOrderSupplierInvoices(c, t, cur.RenOrdId, effActor, IsMainDeveloper(c, t, effActor));
             SyncUnlockedSellerCommissionInvoices(c, t);
             var actorLabel = effActor > 0
                 ? QueryTx(c, t, "SELECT CASE WHEN COALESCE(TRIM(display_name),'')<>'' THEN TRIM(display_name) || ' (' || username || ')' ELSE username END FROM app_users WHERE id=$u", r => S(r, 0), ("$u", effActor)).FirstOrDefault() ?? $"User#{effActor}"
@@ -3656,6 +3683,7 @@ public sealed class DemoDb
                             }
                             RecalculateInvoiceSettlementStatus(c, t, grpInvId);
                         }
+                        GroupPriceResolver.SyncRenewalOrderSupplierInvoices(c, t, cur.RenOrdId, effActor, isMainDev: true);
                     }
                 }
             }
@@ -3711,6 +3739,7 @@ public sealed class DemoDb
                             }
                             RecalculateInvoiceSettlementStatus(c, t, grpInvId);
                         }
+                        GroupPriceResolver.SyncRenewalOrderSupplierInvoices(c, t, cur.RenOrdId, effActor, isMainDev: false);
                     }
                 }
             }
@@ -4017,7 +4046,21 @@ public sealed class DemoDb
               var lines = allLines.TryGetValue(id, out var list) ? list.ToList() : [];
               string combinedImeiPlate = "";
 
-              if (ordId > 0 && orderLinesByOrder.TryGetValue(ordId, out var oLines))
+              if (invType == "PURCHASE" && ordId > 0 && lines.Count > 0)
+              {
+                  // Đối với chứng từ công nợ gia hạn NCC (GNCC-...), tách đúng danh sách IMEI/BSX của riêng NCC đó từ dòng chi tiết hóa đơn
+                  var parsedSupDetails = lines
+                      .Select(l => l.Parsed.DetailNote.Replace("IMEI: ", "", StringComparison.OrdinalIgnoreCase).Replace("BSX:", "BS:", StringComparison.OrdinalIgnoreCase).Trim())
+                      .Where(s => !string.IsNullOrWhiteSpace(s))
+                      .ToList();
+                  if (parsedSupDetails.Count == 1)
+                      combinedImeiPlate = parsedSupDetails[0];
+                  else if (parsedSupDetails.Count > 1)
+                      combinedImeiPlate = string.Join("\n", parsedSupDetails.Select((d, idx) => $"{idx + 1}. {d}"));
+                  if (!string.IsNullOrWhiteSpace(ordNotes) && !baseNotes.Contains(ordNotes, StringComparison.OrdinalIgnoreCase))
+                      baseNotes = string.IsNullOrWhiteSpace(baseNotes) ? ordNotes.Trim() : $"{baseNotes.Trim()} · Ghi chú: {ordNotes.Trim()}";
+              }
+              else if (ordId > 0 && orderLinesByOrder.TryGetValue(ordId, out var oLines))
               {
                   var vehLines = oLines
                       .Where(x => x.IsSerialized || !string.IsNullOrWhiteSpace(x.Imei) || !string.IsNullOrWhiteSpace(x.Plate))
@@ -4711,6 +4754,8 @@ public sealed class DemoDb
                     FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id
                     WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
                       AND i.invoice_no NOT LIKE 'NK-NCC%-T__'
+                      AND i.invoice_no NOT LIKE 'GNCC-%'
+                      AND i.v7_order_id IS NULL AND i.renewal_id IS NULL
                       AND il.product_id=$prod
                       AND i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.status<>'VOID'",
                     ("$prod", prodGroup.Key));
@@ -4725,6 +4770,8 @@ public sealed class DemoDb
                         FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id
                         WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
                           AND i.invoice_no NOT LIKE 'NK-NCC%-T__'
+                          AND i.invoice_no NOT LIKE 'GNCC-%'
+                          AND i.v7_order_id IS NULL AND i.renewal_id IS NULL
                           AND i.supplier_id=$sup AND il.product_id=$prod
                           AND i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.status<>'VOID'",
                         ("$sup", row.SupId), ("$prod", row.ProdId));
@@ -4771,6 +4818,8 @@ public sealed class DemoDb
                     FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id
                     WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
                       AND i.invoice_no NOT LIKE 'NK-NCC%-T__'
+                      AND i.invoice_no NOT LIKE 'GNCC-%'
+                      AND i.v7_order_id IS NULL AND i.renewal_id IS NULL
                       AND il.product_id=$prod
                       AND i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.status<>'VOID'",
                     ("$prod", row.ProdId));
@@ -4893,12 +4942,35 @@ public sealed class DemoDb
                 renewalCreated++;
             }
 
+            // 4. Đồng bộ an toàn công nợ gia hạn trả NCC (GNCC-... · PURCHASE) cho các Đơn gia hạn GH7 từ kỳ T11/2026 trở đi (>= 2026-11-01)
+            //    Tuyệt đối bỏ qua <= 2026-10-31 để bảo toàn chứng từ chốt đầu kỳ T10 của Kế toán
+            var (_, renSupCreated) = GroupPriceResolver.SyncHistoricalRenewalSupplierDebt(
+                c, t, recalculateSupplierGroupId: null, actorId: ActorId, isMainDev: IsMainDeveloper(c, t, ActorId));
+            purchaseCreated += renSupCreated;
+
             if (purchaseCreated + saleCreated + renewalCreated + serviceCreated > 0)
             {
-                Log(c, t, "RECONCILE", "FINANCE", 0, $"Đồng bộ kế toán: +{purchaseCreated} HĐ Nhập, +{saleCreated} HĐ Khách, +{renewalCreated} HĐ Gia hạn, +{serviceCreated} HĐ Kỹ thuật");
+                Log(c, t, "RECONCILE", "FINANCE", 0, $"Đồng bộ kế toán: +{purchaseCreated} HĐ Nhập/NCC, +{saleCreated} HĐ Khách, +{renewalCreated} HĐ Gia hạn, +{serviceCreated} HĐ Kỹ thuật");
             }
             return (purchaseCreated, saleCreated, renewalCreated, serviceCreated);
         });
+    }
+
+    public (int OrdersSynced, int InvoicesCreated) SyncHistoricalRenewalSupplierDebt(long? recalculateSupplierGroupId = null, long actorId = 0)
+    {
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
+        try
+        {
+            return Tx((c, t) => GroupPriceResolver.SyncHistoricalRenewalSupplierDebt(
+                c, t, recalculateSupplierGroupId, effActor, IsMainDeveloper(c, t, effActor)));
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
     }
 
     public List<CompletedOrderSnapshotVm> CompletedOrderSnapshots()

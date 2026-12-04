@@ -134,7 +134,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
         public string StatusDisplay => VnLabels.OrderStatus(OrderStatus);
     }
     public record InstallerRate(long Id, long EmployeeId, string EmployeeCode, string EmployeeName, long ProductId, string Product, long InstallRate, string EffectiveFrom);
-    public record PurchasePrice(long Id, long GroupId, string Group, long ProductId, string Product, long UnitCost, string EffectiveFrom);
+    public record PurchasePrice(long Id, long GroupId, string Group, long ProductId, string Product, long UnitCost, string EffectiveFrom, long RenewalCost = 0);
     public record SalePrice(long Id, long GroupId, string Group, long ProductId, string Product, long Standard, long Installed, long Renewal, string EffectiveFrom);
     public record Campaign(long Id, long GroupId, string Group, string Name, int Discount, string From, string To, bool Active, string Description = "");
     public record PriceQuote(long GroupId, long ProductId, string ProductSku, long BasePrice, long FinalPrice, int DiscountPercent, long? CampaignId, string? CampaignName, string EffectiveDate);
@@ -227,12 +227,60 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             var orderCols = Read(c, "PRAGMA table_info(v7_orders)", r => Txt(r, 1));
             if (!orderCols.Any(x => string.Equals(x, "seller_record_id", StringComparison.OrdinalIgnoreCase)))
                 Do(c, "ALTER TABLE v7_orders ADD COLUMN seller_record_id INTEGER REFERENCES v7_sellers(id)");
+            if (!orderCols.Any(x => string.Equals(x, "record_supplier_debt", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE v7_orders ADD COLUMN record_supplier_debt INTEGER NOT NULL DEFAULT 1");
+
+            var orderLineCols = Read(c, "PRAGMA table_info(v7_order_lines)", r => Txt(r, 1));
+            if (!orderLineCols.Any(x => string.Equals(x, "supplier_id", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE v7_order_lines ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)");
+
+            var supPriceCols = Read(c, "PRAGMA table_info(v7_supplier_group_prices)", r => Txt(r, 1));
+            if (!supPriceCols.Any(x => string.Equals(x, "renewal_cost_vnd", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE v7_supplier_group_prices ADD COLUMN renewal_cost_vnd INTEGER NOT NULL DEFAULT 0");
 
             var renCols = Read(c, "PRAGMA table_info(renewals)", r => Txt(r, 1));
             if (!renCols.Any(x => string.Equals(x, "seller_id", StringComparison.OrdinalIgnoreCase)))
                 Do(c, "ALTER TABLE renewals ADD COLUMN seller_id INTEGER REFERENCES v7_sellers(id)");
             if (!renCols.Any(x => string.Equals(x, "seller_name", StringComparison.OrdinalIgnoreCase)))
                 Do(c, "ALTER TABLE renewals ADD COLUMN seller_name TEXT NOT NULL DEFAULT ''");
+            if (!renCols.Any(x => string.Equals(x, "renewal_supplier_id", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE renewals ADD COLUMN renewal_supplier_id INTEGER REFERENCES suppliers(id)");
+            if (!renCols.Any(x => string.Equals(x, "renewal_cost_vnd", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE renewals ADD COLUMN renewal_cost_vnd INTEGER NOT NULL DEFAULT 0");
+            if (!renCols.Any(x => string.Equals(x, "record_supplier_debt", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE renewals ADD COLUMN record_supplier_debt INTEGER NOT NULL DEFAULT 1");
+
+            // Khởi tạo tự động Giá gia hạn trả NCC (12T) trên dòng thiết bị chính từ các mã dịch vụ gia hạn cũ (nếu chưa khai báo)
+            // Lưu ý: NCC Nasa (DX00002 / SP000019 / DX00026) hiện chưa có số trên mã dịch vụ nên giữ nguyên 0 để nhân sự nhập tay
+            var supDelCond = supPriceCols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase)) ? "AND gp2.deleted_at IS NULL" : "";
+            var seedPairs = new (string MainSku, string ServiceSku)[]
+            {
+                ("SP000001", "DX00025"),
+                ("SP000005", "DX00020"),
+                ("SP000006", "DX00021"),
+                ("SP000012", "DX00018"),
+                ("CAM4CH", "DX00018"),
+                ("SP000019", "DX00022"),
+                ("DX00002", "DX00022"),
+                ("DX00026", "DX00022")
+            };
+            foreach (var (mainSku, srvSku) in seedPairs)
+            {
+                Do(c, $@"
+                    UPDATE v7_supplier_group_prices
+                    SET renewal_cost_vnd = COALESCE((
+                        SELECT MAX(gp2.unit_cost_vnd)
+                        FROM v7_supplier_group_prices gp2
+                        JOIN products p2 ON p2.id = gp2.product_id
+                        WHERE gp2.supplier_group_id = v7_supplier_group_prices.supplier_group_id
+                          AND UPPER(p2.sku) = $srvSku
+                          AND gp2.unit_cost_vnd > 0
+                          {supDelCond}
+                    ), 0)
+                    WHERE COALESCE(renewal_cost_vnd, 0) = 0
+                      AND product_id IN (SELECT id FROM products WHERE UPPER(sku) = $mainSku)",
+                    ("$mainSku", mainSku), ("$srvSku", srvSku));
+            }
 
             if (Num(c, "SELECT COUNT(*) FROM v7_sellers") == 0)
             {
@@ -848,7 +896,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             WHERE x.deleted_at IS NULL AND e.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.full_name,p.sku",
             r => new InstallerRate(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), Txt(r, 3), r.GetInt64(4), Txt(r, 5), r.GetInt64(6), Txt(r, 7)));
     }
-    public List<PurchasePrice> PurchasePrices() { using var c = Open(); return Read(c, "SELECT x.id,x.supplier_group_id,g.name,x.product_id,p.sku||' · '||p.name,x.unit_cost_vnd,x.effective_from FROM v7_supplier_group_prices x JOIN supplier_groups g ON g.id=x.supplier_group_id JOIN products p ON p.id=x.product_id WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new PurchasePrice(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), r.GetInt64(3), Txt(r, 4), r.GetInt64(5), Txt(r, 6))); }
+    public List<PurchasePrice> PurchasePrices() { using var c = Open(); return Read(c, "SELECT x.id,x.supplier_group_id,g.name,x.product_id,p.sku||' · '||p.name,x.unit_cost_vnd,x.effective_from,COALESCE(x.renewal_cost_vnd,0) FROM v7_supplier_group_prices x JOIN supplier_groups g ON g.id=x.supplier_group_id JOIN products p ON p.id=x.product_id WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new PurchasePrice(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), r.GetInt64(3), Txt(r, 4), r.GetInt64(5), Txt(r, 6), r.GetInt64(7))); }
     public List<SalePrice> SalePrices() { using var c = Open(); return Read(c, "SELECT x.id,x.group_id,CASE WHEN pg.id IS NOT NULL THEN pg.name||' › '||g.name ELSE g.name END,x.product_id,p.sku||' · '||p.name,x.standard_price_vnd,x.installed_price_vnd,x.renewal_price_vnd,x.effective_from FROM v7_group_prices x JOIN customer_groups g ON g.id=x.group_id LEFT JOIN customer_groups pg ON pg.id=g.parent_id AND pg.deleted_at IS NULL JOIN products p ON p.id=x.product_id WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new SalePrice(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), r.GetInt64(3), Txt(r, 4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), Txt(r, 8))); }
     public List<Campaign> Campaigns() { using var c = Open(); return Read(c, "SELECT x.id,x.group_id,CASE WHEN pg.id IS NOT NULL THEN pg.name||' › '||g.name ELSE g.name END,x.name,x.discount_percent,x.start_date,x.end_date,x.is_active,COALESCE(x.description,'') FROM v7_group_campaigns x JOIN customer_groups g ON g.id=x.group_id LEFT JOIN customer_groups pg ON pg.id=g.parent_id AND pg.deleted_at IS NULL WHERE x.deleted_at IS NULL ORDER BY x.id DESC", r => new Campaign(r.GetInt64(0), r.GetInt64(1), Txt(r, 2), Txt(r, 3), r.GetInt32(4), Txt(r, 5), Txt(r, 6), r.GetInt64(7) == 1, Txt(r, 8))); }
 
@@ -1242,16 +1290,17 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             throw new InvalidOperationException("Đối tượng đang có chứng từ / thiết bị gắn trực tiếp, không thể xóa cứng trước khi xóa các đơn/chứng từ liên quan.", ex);
         }
     }
-    public void UpdateSupplierGroupPrice(long actor, long id, long groupId, long productId, long amount, DateTime effective)
+    public void UpdateSupplierGroupPrice(long actor, long id, long groupId, long productId, long amount, DateTime effective, long renewalCost = 0)
     {
-        if (amount < 0) throw new InvalidOperationException("Giá không được âm.");
+        if (amount < 0 || renewalCost < 0) throw new InvalidOperationException("Giá không được âm.");
         Write(actor, c => {
             Exists(c, "supplier_groups", groupId); Exists(c, "products", productId);
             if (Num(c, "SELECT COUNT(*) FROM v7_supplier_group_prices WHERE id=$id AND deleted_at IS NULL", ("$id", id)) == 0) throw new InvalidOperationException("Dòng giá nhập không tồn tại.");
-            Do(c, "UPDATE v7_supplier_group_prices SET supplier_group_id=$g,product_id=$p,unit_cost_vnd=$v,effective_from=$d WHERE id=$id",
-                ("$g", groupId), ("$p", productId), ("$v", amount), ("$d", effective.ToString("yyyy-MM-dd")), ("$id", id));
+            Do(c, "UPDATE v7_supplier_group_prices SET supplier_group_id=$g,product_id=$p,unit_cost_vnd=$v,renewal_cost_vnd=$rc,effective_from=$d WHERE id=$id",
+                ("$g", groupId), ("$p", productId), ("$v", amount), ("$rc", renewalCost), ("$d", effective.ToString("yyyy-MM-dd")), ("$id", id));
             if (amount > 0) Do(c, "UPDATE products SET base_cost_vnd=$v WHERE id=$p", ("$v", amount), ("$p", productId));
-            Audit(c, actor, "UPDATE_PRICE", "SUPPLIER_GROUP_PRICE", id, $"group={groupId};product={productId}"); return 0;
+            PropagateSiblingRenewalCostIfZero(c, groupId, productId, renewalCost);
+            Audit(c, actor, "UPDATE_PRICE", "SUPPLIER_GROUP_PRICE", id, $"group={groupId};product={productId};renewal={renewalCost}"); return 0;
         });
     }
     public void UpdateCustomerGroupPrice(long actor, long id, long groupId, long productId, long standard, long installed, long renewal, DateTime effective)
@@ -1317,14 +1366,53 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             return 0;
         });
     }
-    public void SetSupplierGroupPrice(long actor, long groupId, long productId, long amount, DateTime effective)
+    private static void PropagateSiblingRenewalCostIfZero(SqliteConnection c, long groupId, long productId, long renewalCost)
     {
-        if (amount < 0) throw new InvalidOperationException("Giá không được âm."); var date = effective.ToString("yyyy-MM-dd"); Write(actor, c => {
+        if (renewalCost <= 0) return;
+        var sku = (Convert.ToString(Cell(c, "SELECT sku FROM products WHERE id=$p", ("$p", productId))) ?? "").Trim().ToUpperInvariant();
+        string[] siblings = sku switch
+        {
+            "SP000019" or "DX00002" or "DX00026" or "DX00022" => ["SP000019", "DX00002", "DX00026"],
+            "SP000012" or "CAM4CH" or "DX00018" => ["SP000012", "CAM4CH"],
+            _ => []
+        };
+        foreach (var sib in siblings)
+        {
+            Do(c, @"
+                UPDATE v7_supplier_group_prices
+                SET renewal_cost_vnd = $rc
+                WHERE supplier_group_id = $g
+                  AND deleted_at IS NULL
+                  AND COALESCE(renewal_cost_vnd, 0) = 0
+                  AND product_id IN (SELECT id FROM products WHERE UPPER(sku) = $sib AND deleted_at IS NULL)",
+                ("$rc", renewalCost), ("$g", groupId), ("$sib", sib));
+        }
+    }
+
+    public void SetSupplierGroupPrice(long actor, long groupId, long productId, long amount, DateTime effective, long renewalCost = 0)
+    {
+        if (amount < 0 || renewalCost < 0) throw new InvalidOperationException("Giá không được âm."); var date = effective.ToString("yyyy-MM-dd"); Write(actor, c => {
             Exists(c, "supplier_groups", groupId); Exists(c, "products", productId);
-            Do(c, "INSERT INTO v7_supplier_group_prices(supplier_group_id,product_id,unit_cost_vnd,effective_from) VALUES($g,$p,$v,$d) ON CONFLICT(supplier_group_id,product_id,effective_from) DO UPDATE SET unit_cost_vnd=excluded.unit_cost_vnd,deleted_at=NULL,deleted_by=NULL", ("$g", groupId), ("$p", productId), ("$v", amount), ("$d", date));
+            Do(c, "INSERT INTO v7_supplier_group_prices(supplier_group_id,product_id,unit_cost_vnd,renewal_cost_vnd,effective_from) VALUES($g,$p,$v,$rc,$d) ON CONFLICT(supplier_group_id,product_id,effective_from) DO UPDATE SET unit_cost_vnd=excluded.unit_cost_vnd,renewal_cost_vnd=excluded.renewal_cost_vnd,deleted_at=NULL,deleted_by=NULL", ("$g", groupId), ("$p", productId), ("$v", amount), ("$rc", renewalCost), ("$d", date));
             if (amount > 0) Do(c, "UPDATE products SET base_cost_vnd=$v WHERE id=$p", ("$v", amount), ("$p", productId));
-            Audit(c, actor, "SET_PRICE", "SUPPLIER_GROUP", groupId, $"product={productId}; from={date}"); return 0;
+            PropagateSiblingRenewalCostIfZero(c, groupId, productId, renewalCost);
+            Audit(c, actor, "SET_PRICE", "SUPPLIER_GROUP", groupId, $"product={productId}; from={date}; renewal={renewalCost}"); return 0;
         });
+    }
+
+    public GroupPriceResolver.RenewalSupplierCostQuote QuoteSupplierRenewal(
+        long customerId,
+        long productId,
+        int durationMonths = 12,
+        DateTime? baseExpiry = null,
+        DateTime? customTargetExpiry = null,
+        DateTime? at = null,
+        long? stockUnitId = null,
+        long? explicitSupplierId = null)
+    {
+        using var c = Open();
+        return GroupPriceResolver.ResolveRenewalSupplierAndCost(
+            c, null, customerId, productId, durationMonths, baseExpiry, customTargetExpiry, at, stockUnitId, explicitSupplierId);
     }
     public void SetCustomerGroupPrice(long actor, long groupId, long productId, long standard, long installed, long renewal, DateTime effective)
     {

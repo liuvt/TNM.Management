@@ -324,7 +324,7 @@
               <option value="0">— Ghi phiếu @(payDirection == "IN" ? "Thu" : "Chi") trực tiếp vào Sổ quỹ (Không gắn chứng từ công nợ) —</option>
               @foreach (var x in FilteredOpenInvoicesForPayment)
               {
-                <option value="@x.Id">[@TypeLabel(x.Type)] @x.Code — @x.Customer (Còn nợ: @Money(x.Balance))</option>
+                <option value="@x.Id">[@InvoiceDisplayLabel(x)] @x.Code — @x.Customer (Còn nợ: @Money(x.Balance))</option>
               }
             </select>
           </label>
@@ -654,7 +654,7 @@
       <div class="so-modal-header">
         <div>
           <div class="eyebrow">BIỂU MẪU CHI TIẾT CHỨNG TỪ CÔNG NỢ · KỲ @selectedInvoice.PeriodLabel.ToUpperInvariant()</div>
-          <h2>@selectedInvoice.Code — @TypeLabel(selectedInvoice.Type)</h2>
+          <h2>@selectedInvoice.Code — @InvoiceDisplayLabel(selectedInvoice)</h2>
           <p>
             Đối tác / Thụ hưởng: <strong>@selectedInvoice.Customer</strong>
             @if (!string.IsNullOrWhiteSpace(selectedInvoice.RefCode))
@@ -1636,7 +1636,7 @@ else
               </td>
               <td><strong>@x.Code</strong></td>
               <td>
-                <span class="chip @(x.IsReceivable ? "blue-chip" : x.Type is "PURCHASE" or "SUPPLIER" ? "orange-chip" : "purple-chip")">@TypeLabel(x.Type)</span>
+                <span class="chip @(x.IsReceivable ? "blue-chip" : x.Code.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ? "green-chip" : x.Type is "PURCHASE" or "SUPPLIER" ? "orange-chip" : "purple-chip")">@InvoiceDisplayLabel(x)</span>
               </td>
               <td class="wrap-cell" style="max-width:260px;white-space:normal;word-break:break-word;overflow-wrap:anywhere;overflow:hidden"><strong>@x.Customer</strong></td>
               <td class="col-detail-only">
@@ -2305,7 +2305,7 @@ else
     .Where(x => string.IsNullOrWhiteSpace(statusFilter) ||
       (statusFilter == "UNPAID" ? x.Balance > 0 && x.Status != "VOID" : x.Status == statusFilter))
       .Where(x => string.IsNullOrWhiteSpace(search) ||
-      (x.PeriodLabel + " " + x.DisplayTimestamp + " " + x.Code + " " + x.Customer + " " + x.Notes + " " + x.RefCode + " " + x.CombinedImeiAndPlate + " " + TypeLabel(x.Type) + " " +
+      (x.PeriodLabel + " " + x.DisplayTimestamp + " " + x.Code + " " + x.Customer + " " + x.Notes + " " + x.RefCode + " " + x.CombinedImeiAndPlate + " " + InvoiceDisplayLabel(x) + " " +
        (x.Lines is { Count: > 0 } ? string.Join(" ", x.Lines.Select(l => l.ProductSku + " " + l.Description)) : ""))
         .Contains(search, StringComparison.OrdinalIgnoreCase));
 
@@ -2940,11 +2940,14 @@ else
 
   private static string TypeLabel(string type) => VnLabels.InvoiceType(type);
 
+  private static string InvoiceDisplayLabel(InvoiceVm x) =>
+    x.Code.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ? "Phí gia hạn NCC" : TypeLabel(x.Type);
+
   private static string StatusLabel(string status) => VnLabels.InvoiceStatus(status);
 
   private static string TabHeading(string tab) => tab switch
   {
-    "PURCHASE" => "1. Công nợ Nhà cung cấp (Chi nhập hàng & thiết bị)",
+    "PURCHASE" => "1. Công nợ Nhà cung cấp (Chi nhập hàng, thiết bị & phí gia hạn NCC)",
     "SALE" => "2. Công nợ Khách hàng (Khoản thu khách hàng: Đơn lắp đặt & Gia hạn)",
     "RENEWAL" => "2b. Công nợ Gia hạn thiết bị",
     "OTHER" => "3B. Chứng từ Công nợ Nhân viên bán hàng (Hoa hồng) & Kỹ thuật lắp đặt",
@@ -3138,7 +3141,7 @@ else
         x.PeriodKey == CurrentPeriodKey ? "Công nợ mới" : "Công nợ cũ",
         x.DisplayTimestamp,
         x.Code,
-        TypeLabel(x.Type),
+        InvoiceDisplayLabel(x),
         x.Customer,
         x.RefCode,
         itemContent,

@@ -1307,6 +1307,61 @@ public static class FlowTester
                        db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId).ConsignedOrTechQty == 0,
                     "Sau khi dọn đơn test F13, toàn bộ 10 thiết bị hoàn về IN_STOCK và cột Ký gửi = 0.");
 
+                // F14. Kiểm chứng luồng Giá gia hạn trả NCC & Tự động treo Công nợ Phải trả NCC (GNCC) + Chốt chặn an toàn T10 (< 2026-11-01):
+                var f14ProdSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(null, prodGroupId, "Định vị F14 Test GH NCC", "GOODS", "Bộ", true, 12, CustomSku: "SPF14GH"));
+                var f14ProdId = productMaster.Products().First(p => p.Sku == f14ProdSku).Id;
+                catalog.SetSupplierGroupPrice(ownerId, supGroupId, f14ProdId, 500_000, DateTime.Today, renewalCost: 0);
+                var f14BaseOrdId = v7Orders.CreateMulti(
+                    cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(f14ProdId, 1, CustomUnitPrice: 1_000_000, Imei: "1200091401", PlateNo: "60H-914.01", VinNo: "Xe Test Gia Hạn NCC")],
+                    "Đồng Nai", "Đơn gốc F14", false, "0903334444", null, "Trần Sale Mới", "Chủ xe F14",
+                    durationMonths: 12, warehouseId: wh1Id, partner: true, installer: "NCC lắp", installerEmployeeId: null,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "COMMERCIAL", completeImmediately: true);
+                var f14ActId = db.Devices().First(d => d.Plate == "60H-914.01").ActivationId;
+
+                // 1) Lập 1 đơn gia hạn kỳ T10 (2026-10-20) và 1 đơn gia hạn kỳ T11 (2026-11-15) khi NCC chưa nhập Giá gia hạn (= 0 ₫)
+                var (f14OctOrdId, f14OctCode, _, _) = v7Orders.CreateRenewalOrder(
+                    cskhUserId, null, [new V7RenewalLineDraft(f14ActId, CustomPriceVnd: 960_000)],
+                    durationMonths: 12, renewedDate: "2026-10-20", sellerRecordId: seller2Id, notes: "GH kỳ T10 (trước mốc khóa)");
+                var (f14NovOrdId, f14NovCode, _, _) = v7Orders.CreateRenewalOrder(
+                    cskhUserId, null, [new V7RenewalLineDraft(f14ActId, CustomPriceVnd: 960_000)],
+                    durationMonths: 12, renewedDate: "2026-11-15", sellerRecordId: seller2Id, notes: "GH kỳ T11 chờ nhập số NCC");
+                Assert(db.Invoices().Any(i => i.RefCode == f14NovCode && i.Type == "RENEWAL" && i.Total == 960_000) &&
+                       !db.Invoices().Any(i => i.RefCode == f14NovCode && i.Type == "PURCHASE"),
+                    "Khi chưa khai báo Giá gia hạn NCC (= 0 ₫), đơn T11 chỉ tạo hóa đơn phải thu KH, chưa tạo GNCC.");
+
+                // 2) Nhân sự nhập tay Giá gia hạn trả NCC = 420.000 ₫ vào Bảng giá nhóm NCC & kích hoạt đồng bộ tự động
+                catalog.SetSupplierGroupPrice(ownerId, supGroupId, f14ProdId, 500_000, DateTime.Today, renewalCost: 420_000);
+                var (f14SyncedCnt, f14CreatedCnt) = db.SyncHistoricalRenewalSupplierDebt(supGroupId, keToanUserId);
+                var f14NovSupInv = db.Invoices().FirstOrDefault(i => i.RefCode == f14NovCode && i.Type == "PURCHASE");
+                Assert(f14CreatedCnt >= 1 && f14NovSupInv is not null && f14NovSupInv.Code.StartsWith("GNCC-") && f14NovSupInv.Total == 420_000 &&
+                       !db.Invoices().Any(i => i.RefCode == f14OctCode && i.Type == "PURCHASE"),
+                    $"Sau khi nhập Giá gia hạn NCC 420k: Đơn T11 phải tự sinh GNCC 420.000 ₫ (thực tế: {f14NovSupInv?.Total ?? 0:N0}), còn đơn T10 phải bị chặn tuyệt đối không đẩy lùi công nợ.");
+
+                // 3) Tạo mới 1 Đơn gia hạn phát sinh mới hôm nay -> Tự động treo song song cả Phải thu KH (960k) lẫn Phải trả NCC (420k), cho phép sửa giá NCC sang 450k
+                var (f14NewOrdId, f14NewCode, _, _) = v7Orders.CreateRenewalOrder(
+                    cskhUserId, null, [new V7RenewalLineDraft(f14ActId, CustomPriceVnd: 960_000)],
+                    durationMonths: 12, renewedDate: "2026-12-04", sellerRecordId: seller2Id, notes: "GH phát sinh mới T12");
+                var f14NewSupInv = db.Invoices().FirstOrDefault(i => i.RefCode == f14NewCode && i.Type == "PURCHASE");
+                Assert(f14NewSupInv is not null && f14NewSupInv.Total == 420_000,
+                    $"Đơn gia hạn phát sinh mới phải tự động treo ngay công nợ NCC 420.000 ₫ ({f14NewSupInv?.Code}).");
+
+                var f14Line = v7Orders.List().First(o => o.Id == f14NewOrdId).Lines[0];
+                v7Orders.UpdateRenewalOrder(
+                    keToanUserId, f14NewOrdId, "2026-12-04", seller2Id, null, "Cập nhật giá GH NCC",
+                    [new V7RenewalOrderLineUpdate(f14Line.Id, f14Line.PrevExpiry, f14Line.NewExpiry, 960_000, f14Line.PlateNo, f14Line.VinNo, CustomCostVnd: 450_000)]);
+                Assert(db.Invoices().First(i => i.RefCode == f14NewCode && i.Type == "PURCHASE").Total == 450_000,
+                    "Khi sửa Giá trả NCC trên Đơn gia hạn chưa chốt số, chứng từ GNCC bên Kế toán phải cập nhật đồng bộ sang 450.000 ₫.");
+
+                // Dọn sạch các đơn test F14 trước khi chạy đối soát cuối bước
+                v7Orders.SoftDeleteOrder(ownerId, f14NewOrdId);
+                v7Orders.SoftDeleteOrder(ownerId, f14NovOrdId);
+                v7Orders.SoftDeleteOrder(ownerId, f14OctOrdId);
+                v7Orders.SoftDeleteOrder(ownerId, f14BaseOrdId);
+                Assert(!db.Invoices().Any(i => i.RefCode == f14NewCode || i.RefCode == f14NovCode) &&
+                       db.Products().First(p => p.Id == nasaProdAId).StockInHand == 10,
+                    "Sau khi xóa mềm đơn gia hạn F14, cả chứng từ RENEWAL lẫn GNCC phải được hủy sạch và tồn kho giữ nguyên 10.");
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,
