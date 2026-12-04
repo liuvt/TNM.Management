@@ -47,7 +47,77 @@ public sealed class InputCatalog(IWebHostEnvironment env)
         public long EstimatedCommissionVnd => (CompletedDevices * OrderCommissionVnd) + (RenewalCount * RenewalCommissionVnd);
     }
     public record InstallerRateChip(long ProductId, string Sku, string ProductName, long Rate);
-    public record Installer(long Id, string Code, string Name, string Department, string Phone, string RateSummary, List<InstallerRateChip>? RateChips = null);
+    public record Installer(
+        long Id,
+        string Code,
+        string Name,
+        string Department,
+        string Phone,
+        string RateSummary,
+        List<InstallerRateChip>? RateChips = null,
+        long TotalOrders = 0,
+        long CompletedOrders = 0,
+        long CompletedDevices = 0,
+        long OpenOrders = 0,
+        long OpenDevices = 0,
+        long TotalInstallerFeeVnd = 0,
+        string LastInstalledAt = "");
+
+    public record InstallerWorkLogItem(
+        long OrderId,
+        string OrderCode,
+        string OrderKind,
+        string OrderStatus,
+        string InstallAt,
+        string ActivatedAt,
+        string CompletedAt,
+        string CreatedAt,
+        string CustomerCode,
+        string CustomerName,
+        string ContactName,
+        string InstallAddress,
+        long ProductId,
+        string ProductSku,
+        string ProductName,
+        long Quantity,
+        string Imei,
+        string PlateNo,
+        string VinNo,
+        long InstallerFeeVnd,
+        string OrderNotes)
+    {
+        public bool IsPendingImei =>
+            string.IsNullOrWhiteSpace(Imei) || string.Equals(Imei.Trim(), "CHỜ-NHẬP-IMEI", StringComparison.OrdinalIgnoreCase);
+
+        public string DisplayImei => IsPendingImei ? "" : Imei.Trim();
+
+        public string DisplayTime =>
+            !string.IsNullOrWhiteSpace(InstallAt) ? InstallAt.Trim()
+            : !string.IsNullOrWhiteSpace(ActivatedAt) ? ExcelExporter.FormatDateDdMmYyyy(ActivatedAt)
+            : !string.IsNullOrWhiteSpace(CompletedAt) ? VnDateTimeHelper.FormatDisplay(CompletedAt)
+            : VnDateTimeHelper.FormatDisplay(CreatedAt);
+
+        public string CompletedOrActivatedDisplay =>
+            !string.IsNullOrWhiteSpace(ActivatedAt) ? ExcelExporter.FormatDateDdMmYyyy(ActivatedAt)
+            : !string.IsNullOrWhiteSpace(CompletedAt) ? VnDateTimeHelper.FormatDisplay(CompletedAt)
+            : "—";
+
+        public string PeriodYm
+        {
+            get
+            {
+                if (ExcelExporter.TryParseDeviceDate(ActivatedAt, out var actDt))
+                    return actDt.ToString("yyyy-MM");
+                if (ExcelExporter.TryParseDeviceDate(CompletedAt, out var cmpDt))
+                    return cmpDt.ToString("yyyy-MM");
+                if (ExcelExporter.TryParseDeviceDate(CreatedAt, out var crtDt))
+                    return crtDt.ToString("yyyy-MM");
+                return "";
+            }
+        }
+
+        public string StatusDisplay => VnLabels.OrderStatus(OrderStatus);
+    }
     public record InstallerRate(long Id, long EmployeeId, string EmployeeCode, string EmployeeName, long ProductId, string Product, long InstallRate, string EffectiveFrom);
     public record PurchasePrice(long Id, long GroupId, string Group, long ProductId, string Product, long UnitCost, string EffectiveFrom);
     public record SalePrice(long Id, long GroupId, string Group, long ProductId, string Product, long Standard, long Installed, long Renewal, string EffectiveFrom);
@@ -425,13 +495,117 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             r => new { EmpId = r.GetInt64(0), Chip = new InstallerRateChip(r.GetInt64(1), Txt(r, 2), Txt(r, 3), r.GetInt64(4)) });
         var chipMap = rates.GroupBy(x => x.EmpId).ToDictionary(g => g.Key, g => g.Select(x => x.Chip).ToList());
         var rateMap = chipMap.ToDictionary(kv => kv.Key, kv => string.Join(" · ", kv.Value.Select(x => $"{x.Sku}: {x.Rate:N0} đ")));
-        return Read(c, "SELECT id,code,full_name,department,COALESCE(phone,'') FROM employees WHERE deleted_at IS NULL ORDER BY id DESC, full_name ASC",
+
+        const string matchInstallerWhere = @"
+            o.deleted_at IS NULL
+            AND o.status <> 'CANCELLED'
+            AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+            AND (o.installer_employee_id = e.id OR (o.installer_employee_id IS NULL AND LOWER(TRIM(COALESCE(o.installer, ''))) = LOWER(TRIM(e.full_name))))";
+
+        return Read(c, $@"
+            SELECT e.id,
+                   e.code,
+                   e.full_name,
+                   e.department,
+                   COALESCE(e.phone, ''),
+                   (SELECT COUNT(*) FROM v7_orders o WHERE {matchInstallerWhere}) AS total_orders,
+                   (SELECT COUNT(*) FROM v7_orders o WHERE {matchInstallerWhere} AND o.status = 'COMPLETED') AS completed_orders,
+                   (SELECT COALESCE(SUM(COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l WHERE l.order_id = o.id AND l.deleted_at IS NULL), o.quantity, 1)), 0)
+                    FROM v7_orders o WHERE {matchInstallerWhere} AND o.status = 'COMPLETED') AS completed_devices,
+                   (SELECT COUNT(*) FROM v7_orders o WHERE {matchInstallerWhere} AND o.status <> 'COMPLETED') AS open_orders,
+                   (SELECT COALESCE(SUM(COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l WHERE l.order_id = o.id AND l.deleted_at IS NULL), o.quantity, 1)), 0)
+                    FROM v7_orders o WHERE {matchInstallerWhere} AND o.status <> 'COMPLETED') AS open_devices,
+                   (SELECT COALESCE(SUM(COALESCE(o.installer_fee_vnd, 0)), 0)
+                    FROM v7_orders o WHERE {matchInstallerWhere} AND o.status = 'COMPLETED') AS total_fee_vnd,
+                   COALESCE((SELECT COALESCE(NULLIF(TRIM(o.activated_at), ''), NULLIF(TRIM(o.install_at), ''), o.completed_at, o.created_at)
+                             FROM v7_orders o WHERE {matchInstallerWhere} ORDER BY o.id DESC LIMIT 1), '') AS last_installed_at
+            FROM employees e
+            WHERE e.deleted_at IS NULL
+            ORDER BY e.id DESC, e.full_name ASC",
             r => {
                 var id = r.GetInt64(0);
                 var chips = chipMap.TryGetValue(id, out var list) ? list : [];
                 var summary = rateMap.TryGetValue(id, out var s) && !string.IsNullOrWhiteSpace(s) ? s : "Chưa khai báo đơn giá SP";
-                return new Installer(id, Txt(r, 1), Txt(r, 2), Txt(r, 3), Txt(r, 4), summary, chips);
+                return new Installer(
+                    id,
+                    Txt(r, 1),
+                    Txt(r, 2),
+                    Txt(r, 3),
+                    Txt(r, 4),
+                    summary,
+                    chips,
+                    TotalOrders: r.GetInt64(5),
+                    CompletedOrders: r.GetInt64(6),
+                    CompletedDevices: r.GetInt64(7),
+                    OpenOrders: r.GetInt64(8),
+                    OpenDevices: r.GetInt64(9),
+                    TotalInstallerFeeVnd: r.GetInt64(10),
+                    LastInstalledAt: Txt(r, 11));
             });
+    }
+
+    public List<InstallerWorkLogItem> InstallerWorkLogs(long employeeId)
+    {
+        using var c = Open();
+        var empName = Convert.ToString(Cell(c, "SELECT COALESCE(full_name, '') FROM employees WHERE id=$e", ("$e", employeeId))) ?? "";
+        return Read(c, @"
+            SELECT o.id,
+                   COALESCE(o.code, ''),
+                   COALESCE(o.order_kind, 'INSTALL'),
+                   COALESCE(o.status, ''),
+                   COALESCE(o.install_at, ''),
+                   COALESCE(o.activated_at, ''),
+                   COALESCE(o.completed_at, ''),
+                   COALESCE(o.created_at, ''),
+                   COALESCE(cu.code, ''),
+                   COALESCE(cu.name, ''),
+                   COALESCE(o.contact_name, ''),
+                   COALESCE(o.install_address, ''),
+                   COALESCE(l.product_id, o.product_id, 0),
+                   COALESCE(p.sku, ''),
+                   COALESCE(p.name, ''),
+                   COALESCE(l.quantity, o.quantity, 1),
+                   CASE WHEN l.id IS NOT NULL THEN COALESCE(l.imei, '') ELSE COALESCE(o.imei, '') END,
+                   CASE WHEN l.id IS NOT NULL THEN COALESCE(l.plate_no, '') ELSE COALESCE(o.plate_no, '') END,
+                   CASE WHEN l.id IS NOT NULL THEN COALESCE(l.vin_no, '') ELSE COALESCE(o.vin_no, '') END,
+                   CASE
+                       WHEN l.id IS NOT NULL THEN COALESCE(l.installer_fee_vnd, 0) * COALESCE(l.quantity, 1)
+                       ELSE COALESCE(o.installer_fee_vnd, 0)
+                   END,
+                   COALESCE(o.notes, '')
+            FROM v7_orders o
+            LEFT JOIN customers cu ON cu.id = o.customer_id
+            LEFT JOIN v7_order_lines l ON l.order_id = o.id AND l.deleted_at IS NULL
+            LEFT JOIN products p ON p.id = COALESCE(l.product_id, o.product_id)
+            WHERE o.deleted_at IS NULL
+              AND o.status <> 'CANCELLED'
+              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND (o.installer_employee_id = $e OR (o.installer_employee_id IS NULL AND $ename <> '' AND LOWER(TRIM(COALESCE(o.installer, ''))) = LOWER(TRIM($ename))))
+            ORDER BY o.id DESC, l.id ASC",
+            r => new InstallerWorkLogItem(
+                OrderId: r.GetInt64(0),
+                OrderCode: Txt(r, 1),
+                OrderKind: Txt(r, 2),
+                OrderStatus: Txt(r, 3),
+                InstallAt: Txt(r, 4),
+                ActivatedAt: Txt(r, 5),
+                CompletedAt: Txt(r, 6),
+                CreatedAt: Txt(r, 7),
+                CustomerCode: Txt(r, 8),
+                CustomerName: Txt(r, 9),
+                ContactName: Txt(r, 10),
+                InstallAddress: Txt(r, 11),
+                ProductId: r.GetInt64(12),
+                ProductSku: Txt(r, 13),
+                ProductName: Txt(r, 14),
+                Quantity: r.GetInt64(15),
+                Imei: Txt(r, 16),
+                PlateNo: Txt(r, 17),
+                VinNo: Txt(r, 18),
+                InstallerFeeVnd: r.GetInt64(19),
+                OrderNotes: Txt(r, 20)),
+            ("$e", employeeId),
+            ("$ename", empName.Trim()));
     }
     public Dictionary<long, long> InstallerRatesForEmployee(long employeeId)
     {
