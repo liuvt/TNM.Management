@@ -3,7 +3,8 @@ param(
     [int]$VpsPort = 22,
     [string]$VpsUser = "root",
     [string]$VpsPass = $env:TNM_VPS_PASS,
-    [string]$RemoteDataDir = "/var/www/tnm-datas"
+    [string]$RemoteDataDir = "/var/www/tnm-datas",
+    [switch]$CleanOldLocal
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,7 +17,12 @@ $ts = Get-Date -Format "yyyyMMdd-HHmmss"
 $LocalDbPath = Join-Path $LocalAppData "tnm-local.db"
 $LocalArchivePath = Join-Path $LocalBackupDir "tnm-vps-$ts.db"
 
-if (Test-Path $LocalDbPath) {
+if ($CleanOldLocal) {
+    Remove-Item "$LocalDbPath*" -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $LocalBackupDir "*.db") -Force -ErrorAction SilentlyContinue
+    Write-Host "[1/4] Cleaned old local database and old local backup snapshots." -ForegroundColor Yellow
+}
+elseif (Test-Path $LocalDbPath) {
     $PreSyncPath = Join-Path $LocalBackupDir "tnm-local-before-sync-$ts.db"
     Copy-Item -Path $LocalDbPath -Destination $PreSyncPath -Force
     Write-Host "[1/4] Backed up existing local DB to: $PreSyncPath" -ForegroundColor DarkGray
