@@ -5024,7 +5024,7 @@ public sealed class DemoDb
         const string invTs = "CASE WHEN length(trim(COALESCE(i.issued_at,'')))>10 THEN replace(substr(trim(i.issued_at),1,19),'T',' ') WHEN i.created_at IS NOT NULL AND substr(datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(i.issued_at) THEN datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours') ELSE trim(COALESCE(i.issued_at,''))||' 00:00:00' END";
         const string renTs = "CASE WHEN length(trim(COALESCE(r.renewed_at,'')))>10 THEN replace(substr(trim(r.renewed_at),1,19),'T',' ') WHEN r.created_at IS NOT NULL AND substr(datetime(replace(substr(r.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(r.renewed_at) THEN datetime(replace(substr(r.created_at,1,19),'T',' '),'+7 hours') ELSE trim(COALESCE(r.renewed_at,''))||' 00:00:00' END";
 
-        var ordRangeCond = $"AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND ($from IS NULL OR ({ordTs}) >= $from) AND ($to IS NULL OR ({ordTs}) <= $to)";
+        var ordRangeCond = $"AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 AND ($from IS NULL OR ({ordTs}) >= $from) AND ($to IS NULL OR ({ordTs}) <= $to)";
         var invRangeCond = $"AND ($from IS NULL OR ({invTs}) >= $from) AND ($to IS NULL OR ({invTs}) <= $to)";
         var renRangeCond = $"AND ($from IS NULL OR ({renTs}) >= $from) AND ($to IS NULL OR ({renTs}) <= $to)";
 

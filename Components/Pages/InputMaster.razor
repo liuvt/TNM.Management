@@ -132,6 +132,27 @@ else
     }
     else if(CurrentSection=="sellers")
     {
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 14px;margin-bottom:12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px">
+            <div>
+                <strong style="color:#0f172a;font-size:0.95rem">📅 Kỳ thống kê kết quả kinh doanh &amp; hoa hồng: <span style="color:#0284c7">@CurrentSellerPeriodDisplay</span></strong>
+                <div style="font-size:12.5px;color:#475569">Mặc định thống kê theo Tháng hiện tại (chỉ tính đơn bán mới thực tế có doanh thu, tách riêng hoàn toàn khỏi Đơn gia hạn GH7 &amp; công nợ đầu kỳ).</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                <select class="search-input" style="min-width:255px;width:auto;font-weight:600" value="@sellerPeriodYm" @onchange="OnSellerPeriodDropdownChanged">
+                    @foreach(var sp in sellerPeriods)
+                    {
+                        <option value="@sp.Ym">@sp.Label @(sp.Ym == DateTime.Today.ToString("yyyy-MM") ? "(Tháng hiện tại)" : "") — @sp.CompletedOrders đơn (@sp.CompletedDevices TB) · @sp.RenewalCount GH</option>
+                    }
+                    <option value="ALL">— Tất cả các kỳ (Lũy kế) —</option>
+                </select>
+                <input type="month" class="search-input" style="width:auto" value="@(sellerPeriodYm == "ALL" ? "" : sellerPeriodYm)" @onchange="OnSellerMonthInputChanged" title="Chọn nhanh Tháng/Năm" />
+                @if(sellerPeriodYm != DateTime.Today.ToString("yyyy-MM"))
+                {
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetSellerPeriodToCurrentMonth">↺ Tháng hiện tại</button>
+                }
+            </div>
+        </div>
+
         <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:16px">
             <div class="stat">
                 <small>Tổng nhân viên bán hàng</small>
@@ -139,19 +160,19 @@ else
                 <span>Phụ trách @sellers.Sum(x => x.CustomerCount) khách hàng / đơn vị</span>
             </div>
             <div class="stat">
-                <small>Đơn hàng hoàn thành</small>
+                <small>Đơn bán mới hoàn thành (@CurrentSellerPeriodDisplay)</small>
                 <strong style="color:#0284c7">@sellers.Sum(x => x.CompletedOrders) đơn · @sellers.Sum(x => x.CompletedDevices) TB</strong>
                 <span>Doanh thu bán mới: @Money(sellers.Sum(x => x.SalesRevenueVnd))</span>
             </div>
             <div class="stat">
-                <small>Thống kê Gia hạn thiết bị</small>
+                <small>Gia hạn thiết bị (@CurrentSellerPeriodDisplay)</small>
                 <strong style="color:#15803d">@sellers.Sum(x => x.RenewalCount) lượt gia hạn</strong>
                 <span>Doanh thu gia hạn: @Money(sellers.Sum(x => x.RenewalRevenueVnd))</span>
             </div>
             <div class="stat">
-                <small>Hoa hồng dự kiến cuối kỳ</small>
+                <small>Hoa hồng dự kiến (@CurrentSellerPeriodDisplay)</small>
                 <strong class="orange">@Money(sellers.Sum(x => x.EstimatedCommissionVnd))</strong>
-                <span>Tổng hợp bán mới + gia hạn thiết bị</span>
+                <span>Nhấp “Xem chi tiết” trên dòng để đối chiếu từng đơn</span>
             </div>
         </div>
     }
@@ -582,7 +603,7 @@ else
             }
             else if(CurrentSection=="sellers")
             {
-                <table>
+                <table data-custom-dblclick="1">
                     <thead><tr>
                         <th>STT</th>
                         <th><input type="checkbox" aria-label="Chọn tất cả dòng đang hiển thị" checked="@PageAllSelected" @onchange="TogglePage" /></th>
@@ -590,19 +611,19 @@ else
                         <th>Họ tên Nhân viên bán hàng</th>
                         <th>SĐT &amp; Bộ phận</th>
                         <th>KH phụ trách</th>
-                        <th>Đơn hoàn thành (SL lắp)</th>
+                        <th>Đơn bán mới (@CurrentSellerPeriodDisplay)</th>
                         <th>Doanh thu bán mới</th>
-                        <th>Gia hạn thiết bị (Doanh thu)</th>
+                        <th>Gia hạn (@CurrentSellerPeriodDisplay)</th>
                         <th>Định mức &amp; Hoa hồng dự kiến</th>
-                        @if(canUpdate || canViewRowLog){<th>Thao tác</th>}
+                        <th>Thao tác</th>
                     </tr></thead>
                     <tbody>
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
                             var sl = sellers.FirstOrDefault(x => x.Id == row.Id);
-                            <tr @key="row.Id">
+                            <tr @key="row.Id" class="inv-summary-row @(selectedSellerDetail?.Id == row.Id && showSellerDetailModal ? "is-selected" : "")" title="Nhấp đúp hoặc bấm Xem chi tiết để đối chiếu từng đơn bán mới &amp; gia hạn trong kỳ" @ondblclick="() => OpenSellerDetailAsync(row.Id)">
                                 <td><strong>@stt</strong></td>
-                                <td><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
+                                <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td><span class="chip blue-chip">@row.Code</span></td>
                                 <td class="name-cell">
                                     <div><strong>@row.Name</strong></div>
@@ -618,7 +639,7 @@ else
                                 <td><strong>@(sl?.CustomerCount ?? 0)</strong> KH</td>
                                 <td>
                                     <div><strong>@(sl?.CompletedOrders ?? 0)</strong> / @(sl?.TotalOrders ?? 0) đơn</div>
-                                    <span class="chip green-chip">@(sl?.CompletedDevices ?? 0) thiết bị</span>
+                                    <span class="chip @((sl?.CompletedDevices ?? 0) > 0 ? "green-chip" : "")">@(sl?.CompletedDevices ?? 0) thiết bị</span>
                                 </td>
                                 <td><strong style="color:#0284c7">@Money(sl?.SalesRevenueVnd ?? 0)</strong></td>
                                 <td>
@@ -629,22 +650,20 @@ else
                                     <div><strong style="color:#d97706">@Money(sl?.EstimatedCommissionVnd ?? 0)</strong></div>
                                     <small style="color:#64748b">Bán: @Money(sl?.OrderCommissionVnd ?? 0)/TB · GH: @Money(sl?.RenewalCommissionVnd ?? 0)/lượt</small>
                                 </td>
-                                @if(canUpdate || canViewRowLog)
-                                {
-                                    <td class="catalog-row-actions">
-                                        @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
-                                        @if(canUpdate)
-                                        {
-                                            <button type="button" class="btn secondary btn-sm" @onclick="() => EditRow(row)">Sửa</button>
-                                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Code}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
-                                        }
-                                    </td>
-                                }
+                                <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenSellerDetailAsync(row.Id)">👁 Xem chi tiết</button>
+                                    @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
+                                    @if(canUpdate)
+                                    {
+                                        <button type="button" class="btn secondary btn-sm" @onclick="() => EditRow(row)">Sửa</button>
+                                        <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Code}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
+                                    }
+                                </td>
                             </tr>
                         }
                         @if(PageRows.Count==0)
                         {
-                            <tr><td colspan="@(canUpdate||canViewRowLog?11:10)">Chưa có nhân viên bán hàng nào. Bấm <strong>“+ Khai báo nhân viên bán hàng”</strong> ở góc phải để thêm nhân viên bán hàng.</td></tr>
+                            <tr><td colspan="11">Chưa có nhân viên bán hàng nào. Bấm <strong>“+ Khai báo nhân viên bán hàng”</strong> ở góc phải để thêm nhân viên bán hàng.</td></tr>
                         }
                     </tbody>
                 </table>
@@ -957,6 +976,118 @@ else
         </div>
     </div>
 }
+@if(showSellerDetailModal && selectedSellerDetail is not null)
+{
+    var dSl = selectedSellerDetail;
+    var filteredSlLogs = FilteredSellerDetailLogs;
+    var pagedSlLogs = sellerLogPager.Slice(filteredSlLogs, out var totalSlLogs);
+    var slOrderLogs = filteredSlLogs.Where(x => x.Kind != "Gia hạn thiết bị").ToList();
+    var slRenLogs = filteredSlLogs.Where(x => x.Kind == "Gia hạn thiết bị").ToList();
+
+    <div class="so-modal-overlay" @onclick="CloseSellerDetail">
+        <div class="so-modal-dialog" style="max-width:1120px;width:96vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT NHÂN VIÊN BÁN HÀNG · KỲ @CurrentSellerPeriodDisplay.ToUpperInvariant()</div>
+                    <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>@dSl.Code — @dSl.Name</span>
+                        <span class="chip blue-chip">@dSl.Department</span>
+                        @if(!string.IsNullOrWhiteSpace(dSl.Phone))
+                        {
+                            <span class="chip">📞 @dSl.Phone</span>
+                        }
+                    </h2>
+                    <p>Đối chiếu chi tiết từng Đơn bán mới (SO7/TM7) và Lượt gia hạn (GH7) phát sinh trong kỳ @CurrentSellerPeriodDisplay.</p>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportSellerDetailLogsExcel">📥 Xuất Excel Chi tiết (@filteredSlLogs.Count)</button>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseSellerDetail">✕ Đóng</button>
+                </div>
+            </div>
+
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                <div class="device-summary-bar">
+                    <div class="device-summary-item total">
+                        <span>Đơn bán mới:</span>
+                        <strong>@slOrderLogs.Count đơn (@slOrderLogs.Sum(x => x.DeviceQty) TB)</strong>
+                        <small style="color:#64748b">Doanh thu: @Money(slOrderLogs.Sum(x => x.RevenueVnd))</small>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Lượt gia hạn:</span>
+                        <strong class="text-green">@slRenLogs.Count lượt</strong>
+                        <small style="color:#64748b">Doanh thu: @Money(slRenLogs.Sum(x => x.RevenueVnd))</small>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Tổng hoa hồng dự kiến:</span>
+                        <strong class="text-orange">@Money(filteredSlLogs.Sum(x => x.EstimatedCommissionVnd))</strong>
+                    </div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <div class="tabs">
+                        <button type="button" class="@(sellerDetailKindFilter == "ALL" ? "selected" : "")" data-confirm="none" @onclick='() => SetSellerDetailKindFilter("ALL")'>Tất cả (@sellerDetailLogs.Count)</button>
+                        <button type="button" class="@(sellerDetailKindFilter == "ORDER" ? "selected" : "")" data-confirm="none" @onclick='() => SetSellerDetailKindFilter("ORDER")'>Đơn bán mới (@sellerDetailLogs.Count(x => x.Kind != "Gia hạn thiết bị"))</button>
+                        <button type="button" class="@(sellerDetailKindFilter == "RENEWAL" ? "selected" : "")" data-confirm="none" @onclick='() => SetSellerDetailKindFilter("RENEWAL")'>Gia hạn (@sellerDetailLogs.Count(x => x.Kind == "Gia hạn thiết bị"))</button>
+                    </div>
+                    <input class="search-input" style="min-width:260px" @bind="sellerDetailSearch" @bind:event="oninput" @bind:after="() => sellerLogPager.Reset()" placeholder="🔍 Tìm mã đơn, KH, biển số, sản phẩm..." />
+                </div>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>STT</th>
+                                <th>PHÂN LOẠI</th>
+                                <th>MÃ ĐƠN / CHỨNG TỪ</th>
+                                <th>THỜI GIAN / KỲ</th>
+                                <th>KHÁCH HÀNG / ĐƠN VỊ</th>
+                                <th>CHỦ XE / BIỂN SỐ</th>
+                                <th>SẢN PHẨM &amp; SL</th>
+                                <th>DOANH THU</th>
+                                <th>HOA HỒNG DỰ KIẾN</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if(pagedSlLogs.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="9" style="text-align:center;padding:22px;color:#64748b">Không có phát sinh đơn bán mới hoặc gia hạn nào trong kỳ @CurrentSellerPeriodDisplay theo bộ lọc hiện tại.</td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @foreach(var (stt, item) in pagedSlLogs)
+                                {
+                                    <tr>
+                                        <td><strong>@stt</strong></td>
+                                        <td><span class="chip @(item.Kind == "Gia hạn thiết bị" ? "green-chip" : "blue-chip")">@item.Kind</span></td>
+                                        <td>
+                                            <a href="/sales-orders" style="font-weight:800;color:#1d4ed8;text-decoration:underline;text-underline-offset:2px">@item.Code</a>
+                                            <div><small style="color:#64748b">@item.Status</small></div>
+                                        </td>
+                                        <td>
+                                            <div><strong>@item.OccurredAt</strong></div>
+                                            <small style="color:#64748b">Kỳ: @item.PeriodYm</small>
+                                        </td>
+                                        <td class="wrap-cell"><strong>@(string.IsNullOrWhiteSpace(item.CustomerName) ? "—" : item.CustomerName)</strong></td>
+                                        <td class="wrap-cell">@(string.IsNullOrWhiteSpace(item.ContactOrPlate) ? "—" : item.ContactOrPlate)</td>
+                                        <td class="wrap-cell">
+                                            <div>@item.ProductSummary</div>
+                                            <small style="color:#0369a1;font-weight:700">SL: @item.DeviceQty</small>
+                                        </td>
+                                        <td><strong style="color:#0284c7">@Money(item.RevenueVnd)</strong></td>
+                                        <td><strong style="color:#d97706">@Money(item.EstimatedCommissionVnd)</strong></td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <TablePager Pager="sellerLogPager" TotalCount="totalSlLogs" OnChange="StateHasChanged" />
+            </div>
+        </div>
+    </div>
+}
 @if(canAudit && IsValidSection)
 {
     <SystemLogModal IsOpen="showLogModal"
@@ -974,6 +1105,14 @@ else
     private readonly PagerState instProdPager = new();
     private readonly PagerState catalogPager = new();
     private readonly PagerState installerLogPager = new() { PageSize = 15 };
+    private readonly PagerState sellerLogPager = new() { PageSize = 15 };
+    private List<InputCatalog.SellerPeriodOption> sellerPeriods = [];
+    private string sellerPeriodYm = DateTime.Today.ToString("yyyy-MM");
+    private bool showSellerDetailModal;
+    private InputCatalog.Seller? selectedSellerDetail;
+    private List<InputCatalog.SellerActivityLogItem> sellerDetailLogs = [];
+    private string sellerDetailKindFilter = "ALL";
+    private string sellerDetailSearch = "";
     private bool showInstallerDetailModal;
     private InputCatalog.Installer? selectedInstallerDetail;
     private List<InputCatalog.InstallerWorkLogItem> installerDetailLogs = [];
@@ -1102,7 +1241,7 @@ else
             case "areas":areas=Catalog.Areas();warehouses=Catalog.Warehouses();break;
             case "suppliers":suppliers=Catalog.Suppliers();supplierGroups=Catalog.SupplierGroups();supplierGroupChoices=Catalog.SupplierGroupChoices();break;
             case "customers":customers=Catalog.Customers();customerGroups=Catalog.CustomerGroupChoices();sellerChoices=Catalog.SellerChoices();break;
-            case "sellers":sellers=Catalog.Sellers();break;
+            case "sellers":sellerPeriods=Catalog.SellerAvailablePeriods();sellers=Catalog.Sellers(sellerPeriodYm);break;
             case "installers":installers=Catalog.Installers();installerRates=Catalog.InstallerRates();products=Catalog.Products();break;
             case "installer-rates":installerRates=Catalog.InstallerRates();installers=Catalog.Installers();installerChoices=Catalog.InstallerChoices();products=Catalog.Products();break;
             case "warehouses":warehouses=Catalog.Warehouses();areas=Catalog.Areas();break;
@@ -1311,11 +1450,11 @@ else
             }
             case "sellers":
             {
-                headers = ["STT", "Mã NV", "Họ tên Nhân viên bán hàng", "Số điện thoại", "Bộ phận", "Số KH phụ trách", "Đơn hoàn thành", "Số thiết bị hoàn thành", "Doanh thu bán mới (VND)", "Lượt gia hạn", "Doanh thu gia hạn (VND)", "Định mức HH đơn (VND)", "Định mức HH gia hạn (VND)", "Hoa hồng dự kiến (VND)", "Ghi chú"];
+                headers = ["STT", "Kỳ thống kê", "Mã NV", "Họ tên Nhân viên bán hàng", "Số điện thoại", "Bộ phận", "Số KH phụ trách", "Đơn bán mới hoàn thành", "Số thiết bị bán mới", "Doanh thu bán mới (VND)", "Lượt gia hạn", "Doanh thu gia hạn (VND)", "Định mức HH đơn (VND)", "Định mức HH gia hạn (VND)", "Hoa hồng dự kiến (VND)", "Ghi chú"];
                 var items = sellers.Where(s => rowIds.Contains(s.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Phone, x.Department, x.CustomerCount, x.CompletedOrders, x.CompletedDevices, x.SalesRevenueVnd, x.RenewalCount, x.RenewalRevenueVnd, x.OrderCommissionVnd, x.RenewalCommissionVnd, x.EstimatedCommissionVnd, x.Notes
+                    idx + 1, CurrentSellerPeriodDisplay, x.Code, x.Name, x.Phone, x.Department, x.CustomerCount, x.CompletedOrders, x.CompletedDevices, x.SalesRevenueVnd, x.RenewalCount, x.RenewalRevenueVnd, x.OrderCommissionVnd, x.RenewalCommissionVnd, x.EstimatedCommissionVnd, x.Notes
                 });
                 break;
             }
@@ -1515,6 +1654,101 @@ else
             lg.OrderNotes
         });
         await ExcelExporter.DownloadAsync(JS, $"lich-su-lap-dat-{dInst.Code.ToLowerInvariant()}", $"Lịch sử {dInst.Code}", headers, rows);
+    }
+
+    private string CurrentSellerPeriodDisplay =>
+        sellerPeriodYm == "ALL" || string.IsNullOrWhiteSpace(sellerPeriodYm)
+            ? "Tất cả các kỳ (Lũy kế)"
+            : (sellerPeriodYm.Length == 7 ? $"Tháng {sellerPeriodYm[5..7]}/{sellerPeriodYm[..4]}" : sellerPeriodYm);
+
+    private void OnSellerPeriodDropdownChanged(ChangeEventArgs e)
+    {
+        var val = (e.Value?.ToString() ?? "").Trim();
+        sellerPeriodYm = string.IsNullOrWhiteSpace(val) ? "ALL" : val;
+        sellers = Catalog.Sellers(sellerPeriodYm);
+        catalogPager.Reset();
+    }
+
+    private void OnSellerMonthInputChanged(ChangeEventArgs e)
+    {
+        var val = (e.Value?.ToString() ?? "").Trim();
+        sellerPeriodYm = string.IsNullOrWhiteSpace(val) ? "ALL" : val;
+        sellers = Catalog.Sellers(sellerPeriodYm);
+        catalogPager.Reset();
+    }
+
+    private void ResetSellerPeriodToCurrentMonth()
+    {
+        sellerPeriodYm = DateTime.Today.ToString("yyyy-MM");
+        sellers = Catalog.Sellers(sellerPeriodYm);
+        catalogPager.Reset();
+    }
+
+    private async Task OpenSellerDetailAsync(long sellerId)
+    {
+        var target = sellers.FirstOrDefault(x => x.Id == sellerId);
+        if (target is null) return;
+        selectedSellerDetail = target;
+        sellerDetailLogs = Catalog.SellerWorkLogs(sellerId, sellerPeriodYm);
+        sellerDetailKindFilter = "ALL";
+        sellerDetailSearch = "";
+        sellerLogPager.Reset();
+        showSellerDetailModal = true;
+        try
+        {
+            await JS.InvokeVoidAsync("eval", "if(window.tnmCloseRowDetail){window.tnmCloseRowDetail();}var rd=document.getElementById('tnm-row-detail-overlay');if(rd){rd.hidden=true;}");
+        }
+        catch { }
+    }
+
+    private void CloseSellerDetail()
+    {
+        showSellerDetailModal = false;
+    }
+
+    private void SetSellerDetailKindFilter(string kind)
+    {
+        sellerDetailKindFilter = kind;
+        sellerLogPager.Reset();
+    }
+
+    private List<InputCatalog.SellerActivityLogItem> FilteredSellerDetailLogs
+    {
+        get
+        {
+            IEnumerable<InputCatalog.SellerActivityLogItem> q = sellerDetailLogs;
+            if (sellerDetailKindFilter == "ORDER")
+                q = q.Where(x => x.Kind != "Gia hạn thiết bị");
+            else if (sellerDetailKindFilter == "RENEWAL")
+                q = q.Where(x => x.Kind == "Gia hạn thiết bị");
+
+            if (!string.IsNullOrWhiteSpace(sellerDetailSearch))
+            {
+                var kw = sellerDetailSearch.Trim();
+                q = q.Where(x => ($"{x.Kind} {x.Code} {x.Status} {x.OccurredAt} {x.CustomerName} {x.ContactOrPlate} {x.ProductSummary}")
+                    .Contains(kw, StringComparison.OrdinalIgnoreCase));
+            }
+            return q.ToList();
+        }
+    }
+
+    private async Task ExportSellerDetailLogsExcel()
+    {
+        if (selectedSellerDetail is null) return;
+        var dSl = selectedSellerDetail;
+        var list = FilteredSellerDetailLogs;
+        var headers = new[]
+        {
+            "STT", "Kỳ", "Phân loại", "Mã Đơn / Chứng từ", "Trạng thái", "Thời gian", "Khách hàng / Đơn vị",
+            "Chủ xe / Biển số", "Sản phẩm", "Số lượng TB", "Doanh thu (VND)", "Hoa hồng dự kiến (VND)", "Ghi chú"
+        };
+        var rows = list.Select((x, idx) => new object?[]
+        {
+            idx + 1, x.PeriodYm, x.Kind, x.Code, x.Status, x.OccurredAt, x.CustomerName,
+            x.ContactOrPlate, x.ProductSummary, x.DeviceQty, x.RevenueVnd, x.EstimatedCommissionVnd, ""
+        });
+        var slug = sellerPeriodYm == "ALL" ? "luy-ke" : sellerPeriodYm;
+        await ExcelExporter.DownloadAsync(JS, $"chi-tiet-doanh-so-{dSl.Code.ToLowerInvariant()}-{slug}", $"{dSl.Code} {slug}", headers, rows);
     }
 
     private static string Money(long value)=>value.ToString("N0",CultureInfo.GetCultureInfo("vi-VN"))+" đ";

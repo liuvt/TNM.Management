@@ -46,6 +46,21 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     {
         public long EstimatedCommissionVnd => (CompletedDevices * OrderCommissionVnd) + (RenewalCount * RenewalCommissionVnd);
     }
+    public record SellerPeriodOption(string Ym, string Label, long CompletedOrders, long CompletedDevices, long SalesRevenueVnd, long RenewalCount, long RenewalRevenueVnd);
+    public record SellerActivityLogItem(
+        string Kind,
+        long RecordId,
+        string Code,
+        string Status,
+        string OccurredAt,
+        string PeriodYm,
+        string CustomerName,
+        string ContactOrPlate,
+        string ProductSummary,
+        long DeviceQty,
+        long RevenueVnd,
+        long EstimatedCommissionVnd);
+
     public record InstallerRateChip(long ProductId, string Sku, string ProductName, long Rate);
     public record Installer(
         long Id,
@@ -440,23 +455,136 @@ public sealed class InputCatalog(IWebHostEnvironment env)
         return $"SL{n:D3}";
     }
 
-    public List<Seller> Sellers()
+    private const string SellerOrderPeriodYmSql =
+        "substr(CASE WHEN length(trim(COALESCE(o.activated_at,'')))>=7 AND substr(trim(COALESCE(o.activated_at,'')),5,1)='-' THEN trim(o.activated_at) WHEN o.completed_at IS NOT NULL THEN datetime(o.completed_at,'+7 hours') ELSE datetime(o.created_at,'+7 hours') END, 1, 7)";
+
+    private const string SellerInvPeriodYmSql =
+        "substr(CASE WHEN length(trim(COALESCE(i.issued_at,'')))>=7 AND substr(trim(COALESCE(i.issued_at,'')),5,1)='-' THEN trim(i.issued_at) ELSE datetime(i.created_at,'+7 hours') END, 1, 7)";
+
+    private const string SellerRenPeriodYmSql =
+        "substr(CASE WHEN length(trim(COALESCE(r.renewed_at,'')))>=7 AND substr(trim(COALESCE(r.renewed_at,'')),5,1)='-' THEN trim(r.renewed_at) ELSE datetime(r.created_at,'+7 hours') END, 1, 7)";
+
+    private const string ResolvedOrderSellerIdSql = @"
+        COALESCE(
+            o.seller_record_id,
+            cu.seller_id,
+            (SELECT s2.id FROM v7_sellers s2
+             WHERE s2.deleted_at IS NULL AND o.sale_source LIKE '%'||s2.code||'%'
+             ORDER BY s2.id ASC LIMIT 1),
+            (SELECT s2.id FROM v7_sellers s2
+             WHERE s2.deleted_at IS NULL AND o.sale_source LIKE '%'||s2.full_name||'%'
+             ORDER BY s2.id ASC LIMIT 1)
+        )";
+
+    private const string ResolvedRenewalSellerIdSql = @"
+        COALESCE(
+            r.seller_id,
+            (SELECT s2.id FROM v7_sellers s2
+             WHERE s2.deleted_at IS NULL AND r.seller_name LIKE '%'||s2.code||'%'
+             ORDER BY s2.id ASC LIMIT 1),
+            (SELECT s2.id FROM v7_sellers s2
+             WHERE s2.deleted_at IS NULL AND r.seller_name LIKE '%'||s2.full_name||'%'
+             ORDER BY s2.id ASC LIMIT 1)
+        )";
+
+    public List<SellerPeriodOption> SellerAvailablePeriods()
     {
         using var c = Open();
-        return Read(c, @"
+        var map = new Dictionary<string, (long OrdCnt, long DevQty, long OrdRev, long RenCnt, long RenRev)>(StringComparer.OrdinalIgnoreCase);
+        var curYm = DateTime.Today.ToString("yyyy-MM");
+        map[curYm] = (0, 0, 0, 0, 0);
+
+        var ordRows = Read(c, $@"
+            SELECT {SellerOrderPeriodYmSql} AS ym,
+                   COUNT(*),
+                   COALESCE(SUM(COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l WHERE l.order_id = o.id AND l.deleted_at IS NULL), o.quantity, 1)), 0),
+                   COALESCE(SUM(o.unit_price_vnd), 0)
+            FROM v7_orders o
+            WHERE o.deleted_at IS NULL
+              AND o.status = 'COMPLETED'
+              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND COALESCE(o.unit_price_vnd, 0) > 0
+            GROUP BY ym",
+            r => (Ym: Txt(r, 0), Cnt: r.GetInt64(1), Qty: r.GetInt64(2), Rev: r.GetInt64(3)));
+
+        foreach (var x in ordRows.Where(x => x.Ym.Length == 7))
+        {
+            map.TryGetValue(x.Ym, out var cur);
+            map[x.Ym] = (cur.OrdCnt + x.Cnt, cur.DevQty + x.Qty, cur.OrdRev + x.Rev, cur.RenCnt, cur.RenRev);
+        }
+
+        var renRows = Read(c, $@"
+            SELECT {SellerRenPeriodYmSql} AS ym,
+                   COUNT(*),
+                   COALESCE(SUM(r.amount_vnd), 0)
+            FROM renewals r
+            JOIN activations a ON a.id = r.activation_id
+            WHERE r.deleted_at IS NULL AND a.deleted_at IS NULL
+            GROUP BY ym",
+            r => (Ym: Txt(r, 0), Cnt: r.GetInt64(1), Rev: r.GetInt64(2)));
+
+        foreach (var x in renRows.Where(x => x.Ym.Length == 7))
+        {
+            map.TryGetValue(x.Ym, out var cur);
+            map[x.Ym] = (cur.OrdCnt, cur.DevQty, cur.OrdRev, cur.RenCnt + x.Cnt, cur.RenRev + x.Rev);
+        }
+
+        return map
+            .OrderByDescending(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv =>
+            {
+                var ym = kv.Key;
+                var lbl = ym.Length == 7 ? $"Tháng {ym[5..7]}/{ym[..4]}" : ym;
+                var v = kv.Value;
+                return new SellerPeriodOption(ym, lbl, v.OrdCnt, v.DevQty, v.OrdRev, v.RenCnt, v.RenRev);
+            })
+            .ToList();
+    }
+
+    public List<Seller> Sellers(string? periodYm = null)
+    {
+        using var c = Open();
+        var normYm = string.IsNullOrWhiteSpace(periodYm) || string.Equals(periodYm.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : periodYm.Trim();
+
+        var ordPeriodCond = $"AND ($ym IS NULL OR ({SellerOrderPeriodYmSql}) = $ym)";
+        var invPeriodCond = $"AND ($ym IS NULL OR ({SellerInvPeriodYmSql}) = $ym)";
+        var renPeriodCond = $"AND ($ym IS NULL OR ({SellerRenPeriodYmSql}) = $ym)";
+
+        return Read(c, $@"
             SELECT s.id, s.code, s.full_name, COALESCE(s.phone,''), COALESCE(s.department,'Kinh doanh / Sale'),
                    COALESCE(s.order_commission_vnd,0), COALESCE(s.renewal_commission_vnd,0), COALESCE(s.notes,''),
-                   (SELECT COUNT(*) FROM customers cu WHERE cu.deleted_at IS NULL AND (cu.seller_id=s.id OR cu.source_name LIKE '%'||s.code||'%' OR cu.source_name LIKE '%'||s.full_name||'%')),
-                   (SELECT COUNT(*) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id WHERE o.deleted_at IS NULL AND (COALESCE(o.seller_record_id, cu.seller_id)=s.id OR (o.seller_record_id IS NULL AND (o.sale_source LIKE '%'||s.code||'%' OR o.sale_source LIKE '%'||s.full_name||'%'))))
-                   + (SELECT COUNT(*) FROM invoices i JOIN customers cu ON cu.id=i.customer_id WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.status<>'VOID' AND cu.seller_id=s.id),
-                   (SELECT COUNT(*) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (COALESCE(o.seller_record_id, cu.seller_id)=s.id OR (o.seller_record_id IS NULL AND (o.sale_source LIKE '%'||s.code||'%' OR o.sale_source LIKE '%'||s.full_name||'%'))))
-                   + (SELECT COUNT(*) FROM invoices i JOIN customers cu ON cu.id=i.customer_id WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.status<>'VOID' AND cu.seller_id=s.id),
-                   (SELECT COALESCE(SUM(o.quantity),0) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (COALESCE(o.seller_record_id, cu.seller_id)=s.id OR (o.seller_record_id IS NULL AND (o.sale_source LIKE '%'||s.code||'%' OR o.sale_source LIKE '%'||s.full_name||'%'))))
-                   + (SELECT COALESCE(SUM(il.quantity),0) FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id JOIN customers cu ON cu.id=i.customer_id WHERE i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.status<>'VOID' AND cu.seller_id=s.id),
-                   (SELECT COALESCE(SUM(o.unit_price_vnd),0) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (COALESCE(o.seller_record_id, cu.seller_id)=s.id OR (o.seller_record_id IS NULL AND (o.sale_source LIKE '%'||s.code||'%' OR o.sale_source LIKE '%'||s.full_name||'%'))))
-                   + (SELECT COALESCE(SUM(i.amount_vnd),0) FROM invoices i JOIN customers cu ON cu.id=i.customer_id WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.status<>'VOID' AND cu.seller_id=s.id),
-                   (SELECT COUNT(*) FROM renewals r WHERE r.deleted_at IS NULL AND (r.seller_id=s.id OR (r.seller_id IS NULL AND (r.seller_name LIKE '%'||s.code||'%' OR r.seller_name LIKE '%'||s.full_name||'%')))),
-                   (SELECT COALESCE(SUM(r.amount_vnd),0) FROM renewals r WHERE r.deleted_at IS NULL AND (r.seller_id=s.id OR (r.seller_id IS NULL AND (r.seller_name LIKE '%'||s.code||'%' OR r.seller_name LIKE '%'||s.full_name||'%'))))
+                   (SELECT COUNT(*) FROM customers cu
+                    WHERE cu.deleted_at IS NULL
+                      AND COALESCE(cu.seller_id, (SELECT s2.id FROM v7_sellers s2 WHERE s2.deleted_at IS NULL AND (cu.source_name LIKE '%'||s2.code||'%' OR cu.source_name LIKE '%'||s2.full_name||'%') ORDER BY s2.id ASC LIMIT 1)) = s.id),
+                   (SELECT COUNT(*) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
+                    WHERE o.deleted_at IS NULL AND o.status<>'CANCELLED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                      AND ({ResolvedOrderSellerIdSql})=s.id)
+                   + (SELECT COUNT(*) FROM invoices i JOIN customers cu ON cu.id=i.customer_id
+                      WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
+                   (SELECT COUNT(*) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                      AND ({ResolvedOrderSellerIdSql})=s.id)
+                   + (SELECT COUNT(*) FROM invoices i JOIN customers cu ON cu.id=i.customer_id
+                      WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
+                   (SELECT COALESCE(SUM(COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l WHERE l.order_id=o.id AND l.deleted_at IS NULL), o.quantity, 1)), 0)
+                    FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                      AND ({ResolvedOrderSellerIdSql})=s.id)
+                   + (SELECT COALESCE(SUM(il.quantity),0) FROM invoices i JOIN invoice_lines il ON il.invoice_id=i.id JOIN products p ON p.id=il.product_id JOIN customers cu ON cu.id=i.customer_id
+                      WHERE i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND p.is_serialized=1 AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
+                   (SELECT COALESCE(SUM(o.unit_price_vnd),0) FROM v7_orders o LEFT JOIN customers cu ON cu.id=o.customer_id
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND COALESCE(o.order_kind,'INSTALL')<>'RENEWAL' AND COALESCE(o.unit_price_vnd,0)>0 {ordPeriodCond}
+                      AND ({ResolvedOrderSellerIdSql})=s.id)
+                   + (SELECT COALESCE(SUM(i.amount_vnd),0) FROM invoices i JOIN customers cu ON cu.id=i.customer_id
+                      WHERE i.deleted_at IS NULL AND i.invoice_type='SALE' AND i.v7_order_id IS NULL AND i.invoice_no NOT LIKE 'HD-KH%' AND i.status<>'VOID' AND cu.seller_id=s.id {invPeriodCond}),
+                   (SELECT COUNT(*) FROM renewals r JOIN activations a ON a.id=r.activation_id
+                    WHERE r.deleted_at IS NULL AND a.deleted_at IS NULL {renPeriodCond}
+                      AND ({ResolvedRenewalSellerIdSql})=s.id),
+                   (SELECT COALESCE(SUM(r.amount_vnd),0) FROM renewals r JOIN activations a ON a.id=r.activation_id
+                    WHERE r.deleted_at IS NULL AND a.deleted_at IS NULL {renPeriodCond}
+                      AND ({ResolvedRenewalSellerIdSql})=s.id)
             FROM v7_sellers s
             WHERE s.deleted_at IS NULL
             ORDER BY s.id ASC",
@@ -475,7 +603,106 @@ public sealed class InputCatalog(IWebHostEnvironment env)
                 r.GetInt64(11),
                 r.GetInt64(12),
                 r.GetInt64(13),
-                r.GetInt64(14)));
+                r.GetInt64(14)),
+            ("$ym", normYm));
+    }
+
+    public List<SellerActivityLogItem> SellerWorkLogs(long sellerId, string? periodYm = null)
+    {
+        using var c = Open();
+        var normYm = string.IsNullOrWhiteSpace(periodYm) || string.Equals(periodYm.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : periodYm.Trim();
+
+        var rates = Read(c, "SELECT COALESCE(order_commission_vnd,0), COALESCE(renewal_commission_vnd,0) FROM v7_sellers WHERE id=$s",
+            r => (OrdRate: r.GetInt64(0), RenRate: r.GetInt64(1)), ("$s", sellerId)).FirstOrDefault();
+
+        var list = new List<SellerActivityLogItem>();
+
+        var orders = Read(c, $@"
+            SELECT o.id,
+                   COALESCE(o.code, ''),
+                   COALESCE(o.order_kind, 'INSTALL'),
+                   COALESCE(o.status, ''),
+                   COALESCE(NULLIF(TRIM(o.activated_at), ''), datetime(COALESCE(o.completed_at, o.created_at), '+7 hours'), ''),
+                   {SellerOrderPeriodYmSql},
+                   COALESCE(cu.name, ''),
+                   COALESCE(NULLIF(TRIM(o.plate_no), ''), COALESCE(o.contact_name, '')),
+                   COALESCE((SELECT GROUP_CONCAT(p.sku||' ×'||l.quantity, ', ') FROM v7_order_lines l JOIN products p ON p.id=l.product_id WHERE l.order_id=o.id AND l.deleted_at IS NULL), ''),
+                   COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l WHERE l.order_id=o.id AND l.deleted_at IS NULL), o.quantity, 1),
+                   COALESCE(o.unit_price_vnd, 0)
+            FROM v7_orders o
+            LEFT JOIN customers cu ON cu.id = o.customer_id
+            WHERE o.deleted_at IS NULL
+              AND o.status <> 'CANCELLED'
+              AND COALESCE(o.order_kind, 'INSTALL') <> 'RENEWAL'
+              AND COALESCE(o.unit_price_vnd, 0) > 0
+              AND ($ym IS NULL OR ({SellerOrderPeriodYmSql}) = $ym)
+              AND ({ResolvedOrderSellerIdSql}) = $sid
+            ORDER BY o.id DESC",
+            r =>
+            {
+                var st = Txt(r, 3);
+                var qty = r.GetInt64(9);
+                return new SellerActivityLogItem(
+                    Kind: Txt(r, 2) == "COMMERCIAL" ? "Đơn thương mại" : "Đơn lắp đặt",
+                    RecordId: r.GetInt64(0),
+                    Code: Txt(r, 1),
+                    Status: VnLabels.OrderStatus(st),
+                    OccurredAt: Txt(r, 4),
+                    PeriodYm: Txt(r, 5),
+                    CustomerName: Txt(r, 6),
+                    ContactOrPlate: Txt(r, 7),
+                    ProductSummary: Txt(r, 8),
+                    DeviceQty: qty,
+                    RevenueVnd: r.GetInt64(10),
+                    EstimatedCommissionVnd: st == "COMPLETED" ? qty * rates.OrdRate : 0);
+            },
+            ("$ym", normYm), ("$sid", sellerId));
+
+        list.AddRange(orders);
+
+        var rens = Read(c, $@"
+            SELECT r.id,
+                   COALESCE(NULLIF(TRIM(vo.code), ''), 'GH#' || r.id),
+                   COALESCE(NULLIF(TRIM(r.renewed_at), ''), datetime(r.created_at, '+7 hours'), ''),
+                   {SellerRenPeriodYmSql},
+                   COALESCE(cu.name, ''),
+                   COALESCE(NULLIF(TRIM(a.plate_no), ''), COALESCE(u.imei, '')),
+                   COALESCE(p.sku || ' — ' || p.name, ''),
+                   COALESCE(r.amount_vnd, 0)
+            FROM renewals r
+            JOIN activations a ON a.id = r.activation_id
+            LEFT JOIN stock_units u ON u.id = a.stock_unit_id
+            LEFT JOIN products p ON p.id = a.product_id
+            LEFT JOIN customers cu ON cu.id = a.customer_id
+            LEFT JOIN v7_orders vo ON vo.id = r.v7_order_id AND vo.deleted_at IS NULL
+            WHERE r.deleted_at IS NULL
+              AND a.deleted_at IS NULL
+              AND ($ym IS NULL OR ({SellerRenPeriodYmSql}) = $ym)
+              AND ({ResolvedRenewalSellerIdSql}) = $sid
+            ORDER BY r.id DESC",
+            r => new SellerActivityLogItem(
+                Kind: "Gia hạn thiết bị",
+                RecordId: r.GetInt64(0),
+                Code: Txt(r, 1),
+                Status: "Đã gia hạn",
+                OccurredAt: Txt(r, 2),
+                PeriodYm: Txt(r, 3),
+                CustomerName: Txt(r, 4),
+                ContactOrPlate: Txt(r, 5),
+                ProductSummary: Txt(r, 6),
+                DeviceQty: 1,
+                RevenueVnd: r.GetInt64(7),
+                EstimatedCommissionVnd: rates.RenRate),
+            ("$ym", normYm), ("$sid", sellerId));
+
+        list.AddRange(rens);
+        return list
+            .OrderByDescending(x => x.PeriodYm, StringComparer.OrdinalIgnoreCase)
+            .ThenByDescending(x => x.OccurredAt, StringComparer.OrdinalIgnoreCase)
+            .ThenByDescending(x => x.RecordId)
+            .ToList();
     }
     public string PeekNextInstallerCode()
     {

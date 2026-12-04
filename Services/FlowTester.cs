@@ -1158,6 +1158,20 @@ public static class FlowTester
                        db.Products().First(p => p.Id == nasaProdAId).StockInHand == 0,
                     "Với đơn giữ chỗ 0 ₫ của Kế toán, CSKH nhập BSX + IMEI vẫn tiếp nhận và hoàn thành mượt mà.");
 
+                // Kiểm chứng thống kê Seller theo tháng: Không cộng trùng đơn gia hạn GH7 vào Đơn bán mới, không đếm đơn giữ chỗ 0 ₫ (ktZeroHoldOrd) và không cộng bảng kê nợ cũ HD-KH%
+                var curSellerYm = DateTime.Today.ToString("yyyy-MM");
+                var sellerPeriods = catalog.SellerAvailablePeriods();
+                var seller2MonthRow = catalog.Sellers(curSellerYm).First(s => s.Id == seller2Id);
+                var seller2Logs = catalog.SellerWorkLogs(seller2Id, curSellerYm);
+                var zeroHoldCode = v7Orders.List().First(o => o.Id == ktZeroHoldOrd).Code;
+                var completedNewSaleLogs = seller2Logs.Where(l => l.Kind != "Gia hạn thiết bị" && l.Status == VnLabels.OrderStatus("COMPLETED")).ToList();
+                Assert(sellerPeriods.Any(p => p.Ym == curSellerYm) &&
+                       !seller2Logs.Any(l => l.Code == zeroHoldCode) &&
+                       !completedNewSaleLogs.Any(l => l.Code.StartsWith("GH7-", StringComparison.OrdinalIgnoreCase)) &&
+                       seller2MonthRow.CompletedOrders >= completedNewSaleLogs.Count &&
+                       seller2MonthRow.CompletedDevices >= completedNewSaleLogs.Sum(l => l.DeviceQty),
+                    $"Thống kê Seller theo tháng ({curSellerYm}) phải khớp số đơn bán mới ({seller2MonthRow.CompletedOrders}), loại trừ đơn giữ chỗ 0 ₫ ({zeroHoldCode}) và không cộng trùng đơn gia hạn GH7.");
+
                 // F12-C: Kiểm chứng Chốt ERP #2 (Strict Inbound-First khi chọn Trừ tồn kho; chỉ mở khi chọn Không trừ tồn kho & tự đối khớp nếu KT nhập lô sau)
                 var cskhTypoOrd = v7Orders.CreateMulti(cskhUserId, cust3Id,
                     [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 700_000)],
