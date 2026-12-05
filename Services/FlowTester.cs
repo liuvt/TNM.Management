@@ -1526,7 +1526,7 @@ public static class FlowTester
             // =========================================================================
             // 8. KIỂM TOÁN TỰ ĐỘNG, CHỐNG XÓA CỨNG & TOÀN VẸN DỮ LIỆU
             // =========================================================================
-            Step("8. Kiểm toán & Toàn vẹn DB", "Kiểm tra Chống xóa cứng (SOFT_DELETE_ONLY), Nhật ký JSON & Xuất CSV", () =>
+            Step("8. Kiểm toán & Toàn vẹn DB", "Kiểm tra Chống xóa cứng (SOFT_DELETE_ONLY), Nhật ký JSON & Xuất Excel (.xlsx)", () =>
             {
                 // Chặn xóa cứng
                 AssertThrows(() =>
@@ -1542,19 +1542,29 @@ public static class FlowTester
                 var eventCount = audit.Count();
                 Assert(eventCount > 25, $"Bảng activity_events phải ghi nhận đầy đủ các sự kiện (hiện có {eventCount}).");
 
-                var invCsv = CsvExports.Inventory(db);
-                var prodCsv = CsvExports.ProductCatalog(productMaster);
-                var finCsv = CsvExports.Invoices(db);
-                var qtyCsv = CsvExports.QuantityLedger(ops, ownerId);
-                var cashCsv = CsvExports.CashBook(db);
-                Assert(invCsv.Length > 50 && prodCsv.Length > 50 && finCsv.Length > 50 && qtyCsv.Length > 50 && cashCsv.Length > 50, "Dữ liệu xuất CSV không được rỗng.");
+                var invXlsx = ExcelExporter.BuildInventoryWorkbook(db);
+                var prodXlsx = ExcelExporter.BuildProductCatalogWorkbook(productMaster);
+                var finXlsx = ExcelExporter.BuildInvoicesWorkbook(db);
+                var qtyXlsx = ExcelExporter.BuildQuantityLedgerWorkbook(ops, ownerId);
+                var cashXlsx = ExcelExporter.BuildCashBookWorkbook(db);
+                Assert(invXlsx.Length > 200 && prodXlsx.Length > 200 && finXlsx.Length > 200 && qtyXlsx.Length > 200 && cashXlsx.Length > 200, "Dữ liệu xuất Excel (.xlsx) không được rỗng.");
+
+                static bool HasExcelNoteColumn(byte[] xlsxBytes)
+                {
+                    using var ms = new MemoryStream(xlsxBytes);
+                    using var za = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read);
+                    var sheet = za.GetEntry("xl/worksheets/sheet1.xml");
+                    if (sheet is null) return false;
+                    using var sr = new StreamReader(sheet.Open(), System.Text.Encoding.UTF8);
+                    return sr.ReadToEnd().Contains("Ghi chú");
+                }
                 Assert(
-                    System.Text.Encoding.UTF8.GetString(invCsv).Contains("Ghi chú") &&
-                    System.Text.Encoding.UTF8.GetString(prodCsv).Contains("Ghi chú") &&
-                    System.Text.Encoding.UTF8.GetString(finCsv).Contains("Ghi chú") &&
-                    System.Text.Encoding.UTF8.GetString(qtyCsv).Contains("Ghi chú") &&
-                    System.Text.Encoding.UTF8.GetString(cashCsv).Contains("Ghi chú"),
-                    "Tất cả luồng xuất CSV bắt buộc phải có cột 'Ghi chú'.");
+                    HasExcelNoteColumn(invXlsx) &&
+                    HasExcelNoteColumn(prodXlsx) &&
+                    HasExcelNoteColumn(finXlsx) &&
+                    HasExcelNoteColumn(qtyXlsx) &&
+                    HasExcelNoteColumn(cashXlsx),
+                    "Tất cả luồng xuất báo cáo Excel (.xlsx) bắt buộc phải có cột 'Ghi chú'.");
 
                 var (ensuredHeaders, ensuredRows) = ExcelExporter.EnsureNoteColumn(["STT", "Mã"], [[1, "A"]]);
                 Assert(ensuredHeaders.Count == 3 && ensuredHeaders[2] == "Ghi chú" && ensuredRows[0].Length == 3,
@@ -1599,7 +1609,7 @@ public static class FlowTester
                 var profit = db.ApproxGrossProfit();
                 Assert(dash.Active == 7 && dash.Revenue > 0, $"Chỉ số Dashboard không khớp: Active={dash.Active}, Revenue={dash.Revenue}");
 
-                return $"Đã ghi {eventCount} sự kiện Audit JSON · Chặn xóa cứng thành công · Dashboard & 4 luồng CSV hoạt động chuẩn.";
+                return $"Đã ghi {eventCount} sự kiện Audit JSON · Chặn xóa cứng thành công · Dashboard & 5 luồng xuất Excel (.xlsx) hoạt động chuẩn.";
             });
 
             // =========================================================================

@@ -1046,4 +1046,132 @@ public static class ExcelExporter
 
         return new XDocument(new XDeclaration("1.0", "UTF-8", "yes"), worksheetEl);
     }
+
+    public static async Task DownloadBytesAsync(IJSRuntime js, string fileNamePrefix, byte[] workbookBytes)
+    {
+        var cleanPrefix = SanitizeFileName(fileNamePrefix);
+        var fileName = $"{cleanPrefix}-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx";
+        var base64 = Convert.ToBase64String(workbookBytes);
+        await js.InvokeVoidAsync("tnmDownloadExcel", fileName, base64);
+    }
+
+    public static byte[] BuildInventoryWorkbook(DemoDb db)
+    {
+        var headers = new[] { "STT", "Số IMEI", "Mã sản phẩm", "Tên thiết bị", "Trạng thái", "Nơi giữ", "Cập nhật", "Ghi chú" };
+        var rows = db.Stock().Select((x, idx) => new object?[]
+        {
+            idx + 1, x.Imei, x.Sku, x.Product, VnLabels.StockStatus(x.Status), x.Holder, VnDateTimeHelper.FormatDisplay(x.UpdatedAt), x.Notes
+        });
+        var (h, r) = EnsureNoteColumn(headers, rows);
+        return BuildWorkbook("Báo cáo Kho IMEI", h, r);
+    }
+
+    public static byte[] BuildProductCatalogWorkbook(ProductMaster master)
+    {
+        var headers = new[] { "STT", "Mã sản phẩm", "Tên sản phẩm", "Nhóm sản phẩm", "Phân loại", "Đơn vị tính", "Quản lý IMEI", "Bảo hành (tháng)", "Trạng thái", "Ghi chú" };
+        var rows = master.Products(includeInactive: true).Select((x, idx) => new object?[]
+        {
+            idx + 1, x.Sku, x.Name, x.GroupName, VnLabels.ProductKind(x.Kind), x.Unit, x.UsesImei ? "Có" : "Không", x.WarrantyMonths, x.IsActive ? "Đang kinh doanh" : "Ngừng kinh doanh", x.Notes
+        });
+        var (h, r) = EnsureNoteColumn(headers, rows);
+        return BuildWorkbook("Danh mục Sản phẩm", h, r);
+    }
+
+    public static byte[] BuildQuantityLedgerWorkbook(V6Ops ops, long userId)
+    {
+        var headers = new[] { "STT", "Thời gian", "Số phiếu", "Mã sản phẩm", "Kho", "Vị trí", "Số lượng +/-", "Nghiệp vụ kho", "Ghi chú" };
+        var rows = ops.Movements(userId, 200000).Select((x, idx) => new object?[]
+        {
+            idx + 1, VnDateTimeHelper.FormatDisplay(x.When), x.Document, x.Sku, x.Warehouse, x.Location, x.Delta, VnLabels.QuantityMovementType(x.Type), x.Note
+        });
+        var (h, r) = EnsureNoteColumn(headers, rows);
+        return BuildWorkbook("Sổ Kho Số lượng", h, r);
+    }
+
+    public static byte[] BuildInvoicesWorkbook(DemoDb db, IEnumerable<string>? visibleTypes = null, string? categoryFilter = null)
+    {
+        var list = db.Invoices().Where(x => visibleTypes is null || visibleTypes.Contains(x.Type));
+        if (!string.IsNullOrWhiteSpace(categoryFilter) && categoryFilter != "ALL")
+        {
+            list = categoryFilter.ToUpperInvariant() switch
+            {
+                "PURCHASE" => list.Where(x => x.Type is "PURCHASE" or "SUPPLIER"),
+                "SALE" => list.Where(x => x.Type == "SALE"),
+                "RENEWAL" => list.Where(x => x.Type == "RENEWAL"),
+                "OTHER" => list.Where(x => x.Type is "SERVICE" or "COMMISSION" || x.Type is not ("SALE" or "RENEWAL" or "PURCHASE" or "SUPPLIER")),
+                _ => list.Where(x => string.Equals(x.Type, categoryFilter, StringComparison.OrdinalIgnoreCase))
+            };
+        }
+
+        var headers = new[]
+        {
+            "STT", "Kỳ Tháng/Năm", "Số chứng từ", "Loại công nợ", "Tính chất", "Đối tác / Thụ hưởng", "Tham chiếu",
+            "Chi tiết mặt hàng / Nội dung", "Số EMEI & Biển số", "Phát sinh (VND)", "Đã thanh toán (VND)", "Còn nợ (VND)",
+            "Trạng thái", "Ngày lập", "Đến hạn", "Ghi chú"
+        };
+
+        var rows = list.Select((x, idx) =>
+        {
+            var lineSummary = x.Lines is { Count: > 0 }
+                ? string.Join(" | ", x.Lines.Select(l => $"{(string.IsNullOrWhiteSpace(l.ProductSku) ? "" : $"[{l.ProductSku}] ")}{l.Description} (SL: {l.Quantity} × {l.UnitPrice:N0})"))
+                : x.Notes;
+            var nature = x.IsReceivable ? "Khoản phải thu" : "Khoản phải trả";
+            return new object?[]
+            {
+                idx + 1, x.PeriodLabel, x.Code, VnLabels.InvoiceType(x.Type), nature, x.Customer, x.RefCode, lineSummary, x.CombinedImeiAndPlate,
+                x.Total, x.Paid, x.Balance,
+                VnLabels.InvoiceStatus(x.Status), VnDateTimeHelper.FormatDisplay(x.CreatedAt), VnDateTimeHelper.FormatDisplay(x.DueAt, false), x.Notes
+            };
+        });
+
+        var (h, r) = EnsureNoteColumn(headers, rows);
+        return BuildWorkbook("Báo cáo Công nợ", h, r);
+    }
+
+    public static byte[] BuildCashBookWorkbook(DemoDb db)
+    {
+        var summary = db.CashBookSummary();
+        var headers = new[]
+        {
+            "STT", "Số phiếu", "Loại giao dịch", "Hạng mục Thu/Chi", "Nguồn quỹ", "Chứng từ công nợ",
+            "Đối tác / Khách hàng / NCC / NV bán hàng", "Số tiền Thu (+)", "Số tiền Chi (-)", "Tồn quỹ sau GD", "Ngày giao dịch", "Ghi chú"
+        };
+
+        var rows = new List<object?[]>
+        {
+            new object?[] { "—", "TỔNG HỢP", "1. Quỹ Tiền mặt", "Cân đối quỹ tiền mặt", "Tiền mặt", "", "", summary.CashInVnd, summary.CashOutVnd, summary.CashBalanceVnd, "", "Tồn quỹ Tiền mặt hiện tại" },
+            new object?[] { "—", "TỔNG HỢP", "2. Quỹ Ngân hàng", "Cân đối quỹ ngân hàng", "Ngân hàng", "", "", summary.BankInVnd, summary.BankOutVnd, summary.BankBalanceVnd, "", "Tồn quỹ Ngân hàng hiện tại" },
+            new object?[] { "—", "TỔNG CỘNG", "TOÀN BỘ SỔ QUỸ", "Tổng Thu - Tổng Chi", "Tất cả", "", "", summary.TotalInVnd, summary.TotalOutVnd, summary.TotalBalanceVnd, "", "Tổng tồn quỹ toàn công ty" }
+        };
+
+        int stt = 1;
+        foreach (var p in db.Payments())
+        {
+            var itemCat = !string.IsNullOrWhiteSpace(p.CategoryName)
+                ? p.CategoryName
+                : (p.Direction == "IN"
+                    ? "Khoản thu: Thu khách / Công nợ"
+                    : p.InvoiceType is "PURCHASE" or "SUPPLIER"
+                        ? "Khoản chi: Nhập hàng NCC"
+                        : "Khoản chi: Hoa hồng NV bán hàng / Kỹ thuật");
+            rows.Add(new object?[]
+            {
+                stt++,
+                p.PaymentNo,
+                VnLabels.PaymentDirection(p.Direction),
+                itemCat,
+                VnLabels.PaymentMethod(p.Method),
+                p.InvoiceNo,
+                p.Partner,
+                p.Direction == "IN" ? p.Amount : 0L,
+                p.Direction == "OUT" ? p.Amount : 0L,
+                p.BalanceAfterTotalVnd,
+                VnDateTimeHelper.FormatDisplay(p.PaidAt),
+                p.Notes
+            });
+        }
+
+        var (h, r) = EnsureNoteColumn(headers, rows);
+        return BuildWorkbook("Sổ quỹ Thu Chi Tồn", h, r);
+    }
 }

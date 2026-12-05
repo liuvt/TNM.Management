@@ -24,7 +24,7 @@
 </div>
 <div class="crud-actionbar">
     @if(canRenew || canUpdateDevice){<button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Thêm thiết bị / Khai báo xe</button>}
-    @if(canRenew || canUpdateDevice){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => showImportPanel = true">📤 Import Excel / CSV (12 cột)</button>}
+    @if(canRenew || canUpdateDevice){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => showImportPanel = true">📤 Import Excel (12 cột)</button>}
     <button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Gửi Đối Tác (@FilteredDevicesList.Count)</button>
     <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel Thiết bị (@FilteredDevicesList.Count)</button>
 </div>
@@ -35,7 +35,7 @@
     <div class="so-modal-header">
         <div>
             <div class="eyebrow">NHẬP LIỆU HỒ SƠ HÀNG LOẠT</div>
-            <h2>📤 Import Hồ sơ Thiết bị &amp; Phương tiện Chuẩn 12 Cột (.xlsx / .csv)</h2>
+            <h2>📤 Import Hồ sơ Thiết bị &amp; Phương tiện Chuẩn 12 Cột (.xlsx)</h2>
             <p>Kiểm định nghiêm ngặt dữ liệu đầu vào trước khi ghi — Đảm bảo đồng nhất 100% thông luồng <strong>Thiết bị ↔ Đơn hàng (SO7/TM7/GH7) ↔ Kho ↔ Kế toán</strong> (không trừ kho trùng, không ghi đè đơn gia hạn ERP, không sinh công nợ ảo).</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -51,11 +51,11 @@
     </div>
 
     <div class="form-grid">
-        <label>Chọn file Excel (.xlsx) hoặc CSV (.csv) chuẩn 12 cột
-            <InputFile OnChange="OnImportFileSelected" accept=".xlsx,.csv,.tsv" />
+        <label>Chọn file Excel (.xlsx) chuẩn 12 cột
+            <InputFile OnChange="OnImportFileSelected" accept=".xlsx" />
         </label>
-        <label>Hoặc dán trực tiếp dữ liệu CSV (bao gồm dòng tiêu đề 12 cột)
-            <textarea rows="3" @bind="importCsvPaste" placeholder="STT,Biển số xe/Số khung,Số EMEI Thiết bị,Tên Thiết bị,Tên Đại lý,Tên Khách hàng,SĐT Khách hàng,Trạng thái thiết bị,Ngày kích hoạt,Ngày hết hạn,Ngày gia hạn gần nhất (nếu có),Số lần gia hạn"></textarea>
+        <label>Hoặc dán trực tiếp bảng dữ liệu từ Excel (bao gồm dòng tiêu đề 12 cột)
+            <textarea rows="3" @bind="importCsvPaste" placeholder="STT	Biển số xe/Số khung	Số EMEI Thiết bị	Tên Thiết bị	Tên Đại lý	Tên Khách hàng	SĐT Khách hàng	Trạng thái thiết bị	Ngày kích hoạt	Ngày hết hạn	Ngày gia hạn gần nhất (nếu có)	Số lần gia hạn"></textarea>
         </label>
     </div>
 
@@ -1250,7 +1250,7 @@
   try
   {
    pendingImportBytes = System.Text.Encoding.UTF8.GetBytes(importCsvPaste);
-   importSourceName = "du-lieu-dan-truc-tiep.csv";
+   importSourceName = "du-lieu-dan-tu-excel";
    using var ms = new MemoryStream(pendingImportBytes);
    importReport = DeviceImporter.ImportFromStream(ms, importSourceName, dryRun: true, actorId: currentActorId);
    importStatusMsg = importReport.RejectedErrorCount == 0

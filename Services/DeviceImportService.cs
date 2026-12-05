@@ -177,7 +177,7 @@ public sealed class DeviceImportService
         }
         catch (Exception ex)
         {
-            errors.Add(new DeviceImportRowError(fileName, 1, "", "", $"Không thể đọc cấu trúc file ({ex.Message}). Vui lòng sử dụng file .xlsx hoặc .csv chuẩn UTF-8 12 cột."));
+            errors.Add(new DeviceImportRowError(fileName, 1, "", "", $"Không thể đọc cấu trúc file ({ex.Message}). Vui lòng sử dụng file Excel (.xlsx) chuẩn 12 cột."));
             return EmptyFailedReport(dryRun, errors, notes);
         }
 

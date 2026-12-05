@@ -1084,7 +1084,6 @@ else if (activeTab == "QUANTITY" && canQtyView)
         <div style="font-size:13px;color:#475569">Đang hiển thị <strong>@FilteredMovements.Count</strong> / <strong>@movements.Count</strong> giao dịch kho số lượng.</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <input class="search-input" style="min-width:240px" @bind="moveSearch" @bind:event="oninput" @bind:after="() => movePager.Reset()" placeholder="Lọc phiếu, mã hàng, kho, nghiệp vụ, ghi chú..." />
-          <a class="btn secondary btn-sm" data-confirm="none" href="/export/quantity.csv">↓ Tải CSV</a>
           <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportMovementsExcel">📥 Xuất Excel (@FilteredMovements.Count)</button>
         </div>
       </div>

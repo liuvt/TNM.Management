@@ -28,12 +28,12 @@
         }
         @if (canViewLog)
         {
-            <a class="btn secondary" data-confirm="none" href="/export/inventory.csv">↓ Tải báo cáo kho (.csv)</a>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportInventoryExcel">📥 Xuất Excel Báo cáo Kho</button>
         }
         @if (canFinanceExport)
         {
-            <a class="btn secondary" href="/export/invoices.csv">↓ Tải báo cáo công nợ (.csv)</a>
-            <a class="btn secondary" href="/export/cashbook.csv">↓ Tải sổ quỹ Thu/Chi (.csv)</a>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportInvoicesReportExcel">📥 Xuất Excel Công nợ</button>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportCashBookReportExcel">📥 Xuất Excel Sổ quỹ Thu/Chi</button>
         }
     </div>
 </div>
@@ -332,6 +332,7 @@
 
 @code {
     private bool canViewLog, canFinanceExport, canFinanceView, canDevicesView;
+    private bool canFinCustomer, canFinRenew, canFinSupplier, canFinOther;
     private bool showLogModal;
     private readonly PagerState expiryPager = new() { PageSize = 20 };
     private readonly PagerState debtSummaryPager = new();
@@ -364,6 +365,10 @@
         canViewLog = await Gate.CanViewSystemLogsAsync();
         canFinanceExport = await Gate.CanAsync(Permissions.FinanceExport);
         canFinanceView = await Gate.CanAsync(Permissions.FinanceView);
+        canFinCustomer = await Gate.CanAsync(Permissions.FinanceCustomerView);
+        canFinRenew = await Gate.CanAsync(Permissions.FinanceRenewView);
+        canFinSupplier = await Gate.CanAsync(Permissions.FinanceSupplierView);
+        canFinOther = await Gate.CanAsync(Permissions.FinanceOtherView);
         canDevicesView = await Gate.CanAsync(Permissions.DevicesView) || await Gate.CanAsync(Permissions.ReportsView);
 
         if (canDevicesView)
@@ -650,6 +655,37 @@
             [6, "2. Báo cáo Sổ quỹ", "TỔNG CỘNG SỔ QUỸ", cashBook.TotalInVnd, cashBook.TotalOutVnd, cashBook.TotalBalanceVnd, "Lũy kế hiện tại", "Tổng tồn quỹ toàn công ty"]
         };
         await ExcelExporter.DownloadAsync(JS, "bao-cao-ke-toan-tong-hop", "Báo cáo Tổng hợp", headers, rows);
+    }
+
+    private async Task ExportInventoryExcel()
+    {
+        if (!canViewLog) return;
+        var bytes = ExcelExporter.BuildInventoryWorkbook(Db);
+        await ExcelExporter.DownloadBytesAsync(JS, "tnm-bao-cao-kho-imei", bytes);
+    }
+
+    private async Task ExportInvoicesReportExcel()
+    {
+        if (!canFinanceExport) return;
+        var types = new List<string>();
+        if (canFinCustomer) types.Add("SALE");
+        if (canFinRenew) types.Add("RENEWAL");
+        if (canFinSupplier) { types.Add("PURCHASE"); types.Add("SUPPLIER"); }
+        if (canFinOther)
+        {
+            types.Add("SERVICE");
+            types.Add("COMMISSION");
+            types.AddRange(Db.Invoices().Select(x => x.Type).Where(x => x is not ("SALE" or "RENEWAL" or "PURCHASE" or "SUPPLIER")).Distinct());
+        }
+        var bytes = ExcelExporter.BuildInvoicesWorkbook(Db, types);
+        await ExcelExporter.DownloadBytesAsync(JS, "tnm-bao-cao-cong-no", bytes);
+    }
+
+    private async Task ExportCashBookReportExcel()
+    {
+        if (!canFinanceExport) return;
+        var bytes = ExcelExporter.BuildCashBookWorkbook(Db);
+        await ExcelExporter.DownloadBytesAsync(JS, "tnm-so-quy-thu-chi-ton", bytes);
     }
 
     private static string Money(long v) => v.ToString("N0") + " ₫";

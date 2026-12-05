@@ -303,38 +303,6 @@ app.MapPost("/account/logout", async (HttpContext http, IAntiforgery xsrf, Audit
 }).RequireAuthorization();
 app.MapGet("/account/denied", () => Results.Content(AuthPages.Denied(),"text/html; charset=utf-8")).AllowAnonymous();
 
-app.MapGet("/export/inventory.csv", (DemoDb db, V6Ops ops, AuthRepository repository, HttpContext http) =>
-    !repository.CanViewSystemLogs(http.User) || ops.IsWarehouseRestricted(AuthRepository.PrincipalId(http.User)) ? (IResult)Results.Forbid()
-    : Results.File(CsvExports.Inventory(db), "text/csv; charset=utf-8", "tnm-inventory.csv"))
-    .RequireAuthorization(Permissions.InventoryLedgerExport,Permissions.InventoryView);
-app.MapGet("/export/invoices.csv", (DemoDb db, AuthRepository repository, HttpContext http, string? type) =>
-{
-    var types = new List<string>();
-    if (repository.HasPermission(http.User,Permissions.FinanceCustomerView)) types.Add("SALE");
-    if (repository.HasPermission(http.User,Permissions.FinanceRenewView)) types.Add("RENEWAL");
-    if (repository.HasPermission(http.User,Permissions.FinanceSupplierView)) {types.Add("PURCHASE");types.Add("SUPPLIER");}
-    if (repository.HasPermission(http.User,Permissions.FinanceOtherView))
-    {
-        types.Add("SERVICE");
-        types.Add("COMMISSION");
-        types.AddRange(db.Invoices().Select(x=>x.Type).Where(x=>x is not ("SALE" or "RENEWAL" or "PURCHASE" or "SUPPLIER")).Distinct());
-    }
-    var suffix = string.IsNullOrWhiteSpace(type) || type == "ALL" ? "all" : type.ToLowerInvariant();
-    return Results.File(CsvExports.Invoices(db,types,type), "text/csv; charset=utf-8", $"tnm-cong-no-{suffix}.csv");
-}).RequireAuthorization(Permissions.FinanceExport,Permissions.FinanceView);
-app.MapGet("/export/cashbook.csv", (DemoDb db) =>
-    Results.File(CsvExports.CashBook(db), "text/csv; charset=utf-8", "tnm-so-quy-thu-chi-ton.csv"))
-    .RequireAuthorization(Permissions.FinanceExport, Permissions.FinanceView);
-app.MapGet("/export/product-catalog.csv", (ProductMaster master,V6Ops ops,HttpContext http) =>
-    ops.IsWarehouseRestricted(AuthRepository.PrincipalId(http.User)) ? (IResult)Results.Forbid()
-    : Results.File(CsvExports.ProductCatalog(master),"text/csv; charset=utf-8","tnm-danh-muc-san-pham.csv"))
-    .RequireAuthorization(Permissions.ProductsExport,Permissions.ProductsView);
-app.MapGet("/export/quantity.csv", (V6Ops ops, AuthRepository repository, HttpContext http) =>
-    !repository.CanViewSystemLogs(http.User) ? (IResult)Results.Forbid()
-    : Results.File(
-        CsvExports.QuantityLedger(ops,AuthRepository.PrincipalId(http.User)),
-        "text/csv; charset=utf-8","tnm-so-kho-so-luong.csv"))
-    .RequireAuthorization(Permissions.InventoryLedgerView, Permissions.QuantityStockView);
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
 

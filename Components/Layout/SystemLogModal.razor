@@ -227,8 +227,8 @@
                     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:12px">
                         <input class="search-input" style="min-width:260px;flex:1;max-width:440px" @bind="ledgerSearch" @bind:event="oninput" @bind:after="() => ledgerPager.Reset()" placeholder="Tìm IMEI, mã hàng, đối tượng nhận, người thực hiện..." />
                         <div style="display:flex;gap:8px;align-items:center">
-                            <a class="btn secondary btn-sm" data-confirm="none" href="/export/inventory.csv">↓ Tải báo cáo kho (.csv)</a>
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportLedgerExcel">📥 Xuất Excel (@FilteredLedger.Count)</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportStockInventoryExcel">📥 Xuất Excel Báo cáo Kho</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportLedgerExcel">📥 Xuất Excel Sổ IMEI (@FilteredLedger.Count)</button>
                         </div>
                     </div>
                     var pagedLedger = ledgerPager.Slice(FilteredLedger, out var totalLedger);
@@ -535,6 +535,12 @@
         var headers = new[] { "STT", "Mã giao dịch", "Thời gian", "Nghiệp vụ kho", "Mã hàng", "Số IMEI", "Đối tượng nhận", "Người thực hiện", "Ghi chú" };
         var rows = list.Select((r, idx) => new object?[] { idx + 1, $"#{r.Id}", VnDateTimeHelper.FormatDisplay(r.At), VnLabels.ImeiMovementType(r.Type), r.Sku, r.Imei, r.Target, r.Actor, r.Notes });
         await ExcelExporter.DownloadAsync(JS, "so-nhap-xuat-dieu-chuyen-imei", "Sổ xuất nhập IMEI", headers, rows);
+    }
+
+    private async Task ExportStockInventoryExcel()
+    {
+        var bytes = ExcelExporter.BuildInventoryWorkbook(Db);
+        await ExcelExporter.DownloadBytesAsync(JS, "tnm-bao-cao-kho-imei", bytes);
     }
 
     private async Task ExportActionsExcel()

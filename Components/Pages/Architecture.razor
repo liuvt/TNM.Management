@@ -1005,20 +1005,20 @@
             PrimaryHref: "/reports",
             TabBadge: "Báo cáo Kỳ & Quỹ",
             Actor: "Ban giám đốc / Kế toán / Quản lý",
-            Summary: "Tổng hợp báo cáo Công nợ tách theo Kỳ Tháng/Năm (Nợ mới / Nợ cũ), Bảng cân đối Sổ quỹ Tiền mặt & Ngân hàng và trích xuất CSV.",
+            Summary: "Tổng hợp báo cáo Công nợ tách theo Kỳ Tháng/Năm (Nợ mới / Nợ cũ), Bảng cân đối Sổ quỹ Tiền mặt & Ngân hàng và trích xuất Excel (.xlsx).",
             Purpose: "Cung cấp số liệu tổng hợp nhanh gọn trên một màn hình cho Ban giám đốc và Kế toán đối chiếu công nợ Nhà cung cấp, Khách hàng, Kỹ thuật & Hoa hồng NV bán hàng cùng tồn quỹ thực tế.",
             RequiredAnyPermissions: [Permissions.ReportsView],
             DetailPermissionKeys: [Permissions.ReportsView, Permissions.FinanceView, Permissions.FinanceExport],
             Tabs:
             [
                 new("1. Báo cáo Công nợ tách theo Kỳ Tháng/Năm", "Đối chiếu Phát sinh – Đã thanh toán – Còn nợ của 3 nhóm lớn: Nhà cung cấp, Khách hàng (tách rõ Nợ kỳ này & Nợ cũ tồn đọng) và NV bán hàng / Kỹ thuật."),
-                new("2. Báo cáo Sổ quỹ: Tiền mặt & Ngân hàng", "Tổng hợp Tổng Thu, Tổng Chi và Tồn quỹ thực tế tách bạch giữa Quỹ Tiền mặt và Quỹ Ngân hàng, hỗ trợ tải tệp CSV chuẩn kế toán.")
+                new("2. Báo cáo Sổ quỹ: Tiền mặt & Ngân hàng", "Tổng hợp Tổng Thu, Tổng Chi và Tồn quỹ thực tế tách bạch giữa Quỹ Tiền mặt và Quỹ Ngân hàng, hỗ trợ tải tệp Excel (.xlsx) chuẩn kế toán.")
             ],
             Steps:
             [
                 "Mở mục 'Báo cáo tổng hợp' (/reports) trên menu Hoạt động.",
                 "Chọn kỳ Tháng/Năm ở góc phải bảng Công nợ để xem riêng từng kỳ hoặc xem lũy kế tất cả các kỳ.",
-                "Sử dụng các nút '↓ Tải báo cáo công nợ (.csv)' và '↓ Tải sổ quỹ Thu/Chi (.csv)' ở góc phải đầu trang khi cần lưu trữ báo cáo ngoài."
+                "Sử dụng các nút '📥 Xuất Excel Công nợ' và '📥 Xuất Excel Sổ quỹ Thu/Chi' ở góc phải đầu trang khi cần lưu trữ báo cáo ngoài."
             ],
             Notes:
             [
