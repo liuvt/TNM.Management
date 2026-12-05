@@ -734,54 +734,56 @@
             DetailPermissionKeys: [Permissions.PricesView, Permissions.PricesUpdate],
             Tabs:
             [
-                new("Tab 1: Giá nhập NCC (/catalog/buy-prices)", "Thiết lập đơn giá nhập chuẩn theo từng cặp Nhóm Nhà cung cấp × Sản phẩm và ngày hiệu lực."),
-                new("Tab 2: Giá khách hàng (/catalog/sale-prices)", "Thiết lập đồng thời 3 mức giá cho từng Nhóm Khách hàng × Sản phẩm: (1) Giá bán chưa lắp (Standard), (2) Giá bán có lắp đặt (Installed) và (3) Giá gia hạn 12 tháng (Renewal)."),
-                new("Tab 3: Chương trình ưu đãi (/catalog/campaigns)", "Thiết lập % chiết khấu khuyến mãi có thời hạn (Từ ngày – Đến ngày) cho từng Nhóm Khách hàng.")
+                new("Tab 1: Giá nhập & Gia hạn NCC (/catalog/buy-prices)", "Thiết lập đồng thời Đơn giá nhập thiết bị và Giá gia hạn trả NCC (12 tháng) theo từng cặp Nhóm Nhà cung cấp × Sản phẩm để tự động treo công nợ nhập kho & công nợ gia hạn NCC."),
+                new("Tab 2: Giá khách hàng (/catalog/sale-prices)", "Thiết lập đồng thời 3 mức giá cho từng Nhóm Khách hàng (hoặc Nhóm giá con) × Sản phẩm: (1) Giá bán chưa lắp (Standard), (2) Giá bán có lắp đặt (Installed) và (3) Giá gia hạn 12 tháng (Renewal)."),
+                new("Tab 3: Chương trình ưu đãi (/catalog/campaigns)", "Thiết lập % chiết khấu khuyến mãi có thời hạn (Từ ngày – Đến ngày) cho từng Nhóm Khách hàng / Nhóm giá con.")
             ],
             Steps:
             [
                 "Mở mục 'Giá & chương trình' trên menu Kinh doanh.",
-                "Khai báo Giá nhập theo Nhóm NCC tại tab 1 để tự động áp giá vốn khi nhập kho IMEI hoặc nhập kho số lượng.",
-                "Chuyển sang tab 'Giá khách hàng' để khai báo đủ Giá chưa lắp, Giá có lắp và Giá gia hạn cho từng Nhóm KH.",
+                "Khai báo Đơn giá nhập và Giá gia hạn trả NCC (12T) theo Nhóm NCC tại tab 1 để tự động áp giá vốn khi nhập kho và tự động treo chứng từ công nợ GNCC-... khi gia hạn.",
+                "Chuyển sang tab 'Giá khách hàng' để khai báo đủ Giá chưa lắp, Giá có lắp và Giá gia hạn cho từng Nhóm KH / Nhóm giá con.",
                 "Nếu có chiến dịch khuyến mãi theo kỳ, khai báo % giảm giá tại tab 'Chương trình ưu đãi'."
             ],
             Notes:
             [
-                "Khi đơn hàng SO tích 'Không tính công lắp', hệ thống tự động lấy cột 'Giá bán chưa lắp'; khi bỏ tích sẽ tự động lấy cột 'Giá bán có lắp đặt'.",
+                "Khi đơn hàng SO tích 'Không tính công lắp' hoặc lập Đơn thương mại (TM7), hệ thống tự động lấy cột 'Giá bán chưa lắp'; khi bỏ tích trên SO7 sẽ tự động lấy cột 'Giá bán có lắp đặt'.",
                 "Đơn hàng đã hoàn thành luôn giữ nguyên mức giá cố định (Snapshot) tại thời điểm phát sinh, không bị nhảy số khi thay đổi bảng giá trong tương lai."
             ],
-            DataFlow: "Lưu tại v7_supplier_group_prices, v7_group_prices, v7_group_campaigns → Báo giá tự động cho Kho (/inventory), Đơn hàng (/sales-orders) và Gia hạn (/devices)."),
+            DataFlow: "Lưu tại v7_supplier_group_prices, v7_group_prices, v7_group_campaigns → Báo giá tự động cho Kho (/inventory), Đơn hàng (/sales-orders), Gia hạn (/devices) và Công nợ (/finance)."),
 
         ["sales-orders"] = new(
             Key: "sales-orders",
             Category: "2. KINH DOANH",
-            Title: "Đơn hàng (1/ Lắp đặt · 2/ Thương mại · 3/ Gia hạn)",
+            Title: "Đơn hàng (1/ Lắp đặt · 2/ Thương mại · 3/ Gia hạn · 4/ Ký gửi)",
             RouteLabel: "/sales-orders",
             PrimaryHref: "/sales-orders",
-            TabBadge: "3 Loại Đơn hàng",
+            TabBadge: "4 Loại Đơn hàng",
             Actor: "CSKH / Nhân viên bán hàng / Điều phối kho / Kế toán",
-            Summary: "Trung tâm tạo lập & xử lý 100% đơn hàng phát sinh doanh thu gồm: (1) Đơn lắp đặt, (2) Đơn bán thương mại (không công lắp) và (3) Đơn gia hạn thiết bị.",
-            Purpose: "Quy tụ toàn bộ nghiệp vụ bán mới lắp đặt, bán thương mại và gia hạn thiết bị về một trụ cột Đơn hàng thống nhất; tự động nội suy đơn giá theo Nhóm giá con & Thời hạn gói cước, cho phép chỉnh linh hoạt đơn giá thực tế và đồng bộ tức thì sang Thiết bị & Kế toán.",
+            Summary: "Trung tâm tạo lập & xử lý 100% đơn hàng gồm: (1) Đơn lắp đặt SO7, (2) Đơn bán thương mại TM7, (3) Đơn gia hạn thiết bị GH7 và (4) Đơn ký gửi thiết bị KG7.",
+            Purpose: "Quy tụ toàn bộ nghiệp vụ bán mới lắp đặt, bán thương mại, tái tục gia hạn và xuất ký gửi giữ hộ về một trụ cột Đơn hàng thống nhất; tự động nội suy đơn giá theo Nhóm giá con & Bảng giá NCC, đồng bộ tức thì sang Kho, Thiết bị, Hoa hồng NVBH và Kế toán.",
             RequiredAnyPermissions: [Permissions.OrdersView],
             DetailPermissionKeys: [Permissions.OrdersView, Permissions.OrdersCreate, Permissions.OrdersUpdate, Permissions.OrdersActivate, Permissions.OrdersCancel],
             Tabs:
             [
-                new("1/ Đơn lắp đặt (Mã SO7-...)", "Truy vấn ngược sang Thiết bị để chọn xe khai báo sẵn chờ lắp đặt; điều phối Kho & ĐV lắp đặt | Hãng lắp đặt; tự tính chuẩn Giá Tổng khi chọn gói 1–3 năm và cho phép chỉnh đơn giá bán từng dòng."),
-                new("2/ Đơn bán thương mại (Mã TM7-...)", "Tách riêng cho trường hợp bán sỉ hoặc Nhà cung cấp tự đi lắp: tự động khóa Giá bán thương mại & 0 ₫ công kỹ thuật, hỗ trợ Hoàn thành ngay 1 bước hoặc Lưu chờ xuất."),
-                new("3/ Đơn gia hạn (Mã GH7-...)", "Truy vấn ngược về Thiết bị lọc xe quá hạn / sắp hết hạn hoặc xe thiếu đơn lắp đến hạn; chọn 1 hoặc nhiều xe của HTX để lập 1 Đơn gia hạn gộp (gói 1T / 3T / 6T / 12T / 24T hoặc đánh mốc ngày hết hạn mới), hỗ trợ chuyển HTX/Khách hàng (Kế toán/Admin/Owner).")
+                new("1/ Đơn lắp đặt (Mã SO7-...)", "Chọn xe khai báo sẵn chờ lắp hoặc nhập mới; điều phối Kho & ĐV lắp đặt | Hãng lắp đặt | Hàng ký gửi; tự tính Giá có lắp theo Nhóm giá con (cộng đúng phí gia hạn nếu chọn gói 2–3 năm), sinh Hóa đơn KH + Công lắp KT + Hoa hồng NVBH."),
+                new("2/ Đơn bán thương mại (Mã TM7-...)", "Tách riêng cho bán sỉ hoặc khách tự lắp: tự động khóa Giá bán chưa lắp (thương mại) & 0 ₫ công kỹ thuật, hỗ trợ Hoàn thành ngay 1 bước hoặc Lưu chờ xuất."),
+                new("3/ Đơn gia hạn (Mã GH7-...)", "Lọc xe quá hạn / sắp hết hạn để lập 1 Đơn gia hạn gộp (gói 1T–24T hoặc ấn định ngày hết hạn mới); đồng bộ 2 đầu: (1) Hóa đơn Phải thu KH (RENEWAL) và (2) Chứng từ Phải trả NCC (GNCC-...) theo Giá gia hạn NCC từ kỳ T11/2026+."),
+                new("4/ Đơn ký gửi (Mã KG7-...)", "Xuất trước lô thiết bị cho Kỹ thuật / NCC / Đại lý giữ hộ (0 ₫ công nợ, tăng cột Ký gửi/KT giữ trên Kho). Lắp xong đợt nào tích tách đơn nghiệm thu SO7/TM7 ghi công nợ đúng số thực lắp; máy dư bấm Thu hồi về kho.")
             ],
             Steps:
             [
-                "Bước 1: Mở mục 'Đơn hàng' (/sales-orders) → bấm '+ Tạo đơn hàng' và chọn 1 trong 3 loại đơn: (1) Đơn lắp đặt, (2) Đơn bán thương mại hoặc (3) Đơn gia hạn.",
-                "Bước 2 (Với Đơn lắp đặt / Thương mại): Chọn Khách hàng/HTX (hoặc chọn xe khai báo sẵn), kiểm tra đơn giá tự động theo Nhóm giá con (có thể điều chỉnh linh hoạt), chọn Kho / Nguồn xuất và lưu đơn (hoặc hoàn thành ngay với Đơn thương mại).",
-                "Bước 3 (Với Đơn gia hạn): Tích chọn 1 hoặc nhiều xe cần gia hạn → chọn gói 1T/3T/12T hoặc đánh mốc ngày hết hạn mới → kiểm tra/chỉnh đơn giá từng xe → bấm Hoàn thành Đơn gia hạn để cập nhật hạn sang '/devices' và sinh 1 Hóa đơn công nợ gọn tại '/finance'."
+                "Bước 1: Mở mục 'Đơn hàng' (/sales-orders) → chọn tạo 1 trong 4 loại đơn: (+ Tạo đơn hàng SO7), (📦 + Đơn thương mại TM7), (🔄 + Đơn gia hạn GH7) hoặc (📤 + Đơn ký gửi KG7).",
+                "Bước 2 (Với SO7 / TM7): Chọn Khách hàng/HTX, kiểm tra đơn giá tự động theo Nhóm giá con, chọn Kho / Nguồn xuất và hoàn tất nghiệm thu để trừ kho, kích hoạt xe và sinh công nợ.",
+                "Bước 3 (Với GH7): Tích chọn 1 hoặc nhiều xe cần gia hạn → chọn gói tháng hoặc mốc hết hạn mới → kiểm tra Giá thu KH & Giá vốn trả NCC → bấm Hoàn thành để cộng hạn sang '/devices' và hạch toán kép sang '/finance'.",
+                "Bước 4 (Với KG7): Xuất lô thiết bị cho người giữ → khi báo lắp từng phần, mở đơn KG7 chọn các dòng đã lắp để Tách đơn nghiệm thu; thiết bị khách trả lại bấm Thu hồi về kho."
             ],
             Notes:
             [
-                "Bảng danh sách Đơn hàng có sẵn 4 tab lọc nhanh: Tất cả đơn · 1/ Đơn lắp đặt · 2/ Đơn bán thương mại · 3/ Đơn gia hạn.",
+                "Bấm biểu tượng dấu hỏi (?) ngay cạnh tiêu đề trang Đơn hàng để mở Cẩm nang chi tiết 4 loại đơn, cơ chế đồng bộ Nhóm giá và bảng đối chiếu liên thông.",
                 "Chỉ khi nguồn xuất / lắp đặt là 'Nhà cung cấp / Hãng lắp đặt' mới được phép bật 'Không trừ tồn kho'."
             ],
-            DataFlow: "Cập nhật v7_orders (INSTALL / COMMERCIAL / RENEWAL), v7_order_lines, renewals → Đồng bộ sang stock_units, activations (/devices) và invoices SALE / SERVICE / RENEWAL (/finance)."),
+            DataFlow: "Cập nhật v7_orders (INSTALL / COMMERCIAL / RENEWAL / CONSIGNMENT), v7_order_lines, renewals → Đồng bộ sang stock_units, quantity_movements, activations (/devices) và invoices SALE / RENEWAL / PURCHASE GNCC (/finance)."),
 
         ["inventory"] = new(
             Key: "inventory",
@@ -1453,7 +1455,7 @@
     [
         new("mod-01", "01", "Danh mục Nền tảng & Chính sách Giá 3 tầng", "Sản phẩm, Nhà cung cấp, Khách hàng (Nhóm cha – con), NV bán hàng, Người lắp đặt & Bảng giá (Giá nhập / Chưa lắp / Có lắp / Gia hạn)", [Permissions.ProductsView, Permissions.MasterDataManage, Permissions.CustomersView, Permissions.PricesView, Permissions.OrdersView]),
         new("mod-02", "02", "Vận hành Kho IMEI / Số lượng, Kiểm kê & Bảo hành", "Kho IMEI & Kho số lượng (huy hiệu Tồn khả dụng trên menu), Kiểm kê duyệt lệch & Bảo hành 3 bước", [Permissions.InventoryView, Permissions.QuantityStockView, Permissions.QuantityCountView, Permissions.InventoryWarranty]),
-        new("mod-03", "03", "Đơn hàng & Điều phối lắp đặt đa chế độ (SO)", "Hộp thoại tạo & xử lý đơn, chế độ Có lắp / Không tính công lắp, hoàn thành linh hoạt & đồng bộ ngược trước chốt số", [Permissions.OrdersView]),
+        new("mod-03", "03", "Trung tâm 4 Loại Đơn hàng (SO7 · TM7 · GH7 · KG7)", "Lắp đặt mới, Bán thương mại, Gia hạn công nợ kép KH–NCC & Ký gửi tách nghiệm thu từng phần", [Permissions.OrdersView]),
         new("mod-04", "04", "Thiết bị đang hoạt động & Tái tục Gia hạn", "Cảnh báo thiết bị còn hạn ≤ 10 ngày trực tiếp trên menu trái, thêm thiết bị & gia hạn 12 tháng gắn hoa hồng NV bán hàng", [Permissions.DevicesView]),
         new("mod-05", "05", "Quản lý Thu/Chi, Công nợ Sổ quỹ & Báo cáo Kỳ", "Tùy biến loại Khoản Thu/Chi (/expenses) map với Phiếu Thu/Chi Sổ quỹ (/finance), quyết toán hoa hồng & Báo cáo tổng hợp (/reports)", [Permissions.FinanceView, Permissions.ReportsView]),
         new("mod-06", "06", "Phân quyền RBAC & Hộp thoại Xem Log", "6 vai trò chuẩn + quyền riêng, khóa cố định hộp thoại Xem log (Main/Owner/Admin) & Kiểm thử tự động toàn luồng", [Permissions.UsersView, Permissions.ReportsAuditView, Permissions.ArchitectureView])

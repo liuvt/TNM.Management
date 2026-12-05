@@ -2376,43 +2376,206 @@
 @if(showWorkflowHelp)
 {
     <div class="so-modal-overlay" @onclick="() => showWorkflowHelp = false">
-        <div class="so-modal-dialog" style="max-width:800px" @onclick:stopPropagation="true">
+        <div class="so-modal-dialog" style="max-width:1080px;width:96vw" @onclick:stopPropagation="true">
             <div class="so-modal-header">
                 <div>
-                    <div class="eyebrow" style="color:#1d4ed8">HỖ TRỢ NGHIỆP VỤ · MÔ HÌNH 2 TRỤ CỘT (THIẾT BỊ ↔ ĐƠN HÀNG)</div>
-                    <h2 style="margin:2px 0 0">Quy trình 3 Loại Đơn Hàng &amp; Đồng Bộ Nhóm Giá</h2>
+                    <div class="eyebrow" style="color:#1d4ed8">HỖ TRỢ NGHIỆP VỤ · MÔ HÌNH LIÊN THÔNG (KHO ↔ THIẾT BỊ ↔ ĐƠN HÀNG ↔ KẾ TOÁN)</div>
+                    <h2 style="margin:2px 0 4px">Quy trình 4 Loại Đơn Hàng, Đồng Bộ Nhóm Giá &amp; Luồng Liên Quan</h2>
+                    <p> Chuẩn hóa toàn diện vòng đời thiết bị từ lúc Nhập kho / Ký gửi → Bán lắp đặt / Thương mại → Tái tục Gia hạn → Hạch toán Công nợ &amp; Hoa hồng.</p>
                 </div>
                 <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showWorkflowHelp = false">✕ Đóng</button>
             </div>
-            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
-                <div class="step-list" style="gap:10px">
-                    <div style="padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:10px;align-items:flex-start">
-                        <b style="width:28px;height:28px;flex:none">1</b>
-                        <span style="font-size:12.5px;line-height:1.55;color:#1e293b">
-                            <strong>🔧 Đơn lắp đặt (Mã SO7-...):</strong> Hỗ trợ chọn nhanh xe đã khai báo sẵn bên <em>Thiết bị</em>, điều phối Kho &amp; ĐV lắp đặt, tự động tính chuẩn Giá có lắp theo Nhóm giá con (cộng đúng phí gia hạn nếu chọn gói 2–3 năm), cho phép điều chỉnh linh hoạt đơn giá thực tế.
-                        </span>
-                    </div>
-                    <div style="padding:10px 12px;border:1px solid #fed7aa;background:#fffbeb;border-radius:10px;align-items:flex-start">
-                        <b style="width:28px;height:28px;flex:none">2</b>
-                        <span style="font-size:12.5px;line-height:1.55;color:#1e293b">
-                            <strong>📦 Đơn bán thương mại (Mã TM7-...):</strong> Tách riêng cho trường hợp bán sỉ thiết bị hoặc Nhà cung cấp tự đi lắp — tự động khóa <em>Giá bán thương mại</em> và <code>0 ₫</code> công kỹ thuật, hỗ trợ hoàn thành ngay 1 bước hoặc lưu chờ xuất.
-                        </span>
-                    </div>
-                    <div style="padding:10px 12px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;align-items:flex-start">
-                        <b style="width:28px;height:28px;flex:none">3</b>
-                        <span style="font-size:12.5px;line-height:1.55;color:#1e293b">
-                            <strong>🔄 Đơn gia hạn (Mã GH7-...):</strong> Truy vấn ngược sang <em>Thiết bị</em> để lọc xe hết hạn / sắp hết hạn hoặc xe không có đơn lắp gốc đến hạn; tích chọn 1 hoặc nhiều xe của HTX để lập 1 Đơn gia hạn gộp, tự tính tổng tiền và sinh 1 Hóa đơn công nợ gọn bên Kế toán.
-                        </span>
-                    </div>
-                    <div style="padding:10px 12px;border:1px solid #c4b5fd;background:#f5f3ff;border-radius:10px;align-items:flex-start">
-                        <b style="width:28px;height:28px;flex:none">4</b>
-                        <span style="font-size:12.5px;line-height:1.55;color:#1e293b">
-                            <strong>📤 Đơn ký gửi (Mã KG7-...):</strong> Xuất trước thiết bị từ Kho cho <em>Kỹ thuật / NCC / Đại lý</em> giữ — tự động tăng cột <strong>Ký gửi / KT giữ</strong> trên Kho, <code>0 ₫</code> công nợ khi mới giao. Lắp xong đợt nào báo <code>BSX + IMEI</code> đợt đó để tách đơn nghiệm thu ghi công nợ đúng số thực lắp; khách trả lại máy bấm thu hồi về Kho.
-                        </span>
-                    </div>
+
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:14px">
+                <div class="tabs" style="flex-wrap:wrap">
+                    <button type="button" class="@(workflowHelpTab == "TYPES" ? "selected" : "")" data-confirm="none" @onclick='() => workflowHelpTab = "TYPES"'>1. Chi tiết 4 Loại Đơn hàng (SO7 · TM7 · GH7 · KG7)</button>
+                    <button type="button" class="@(workflowHelpTab == "PRICING" ? "selected" : "")" data-confirm="none" @onclick='() => workflowHelpTab = "PRICING"'>2. Cơ chế Đồng bộ Nhóm giá &amp; Giá vốn NCC</button>
+                    <button type="button" class="@(workflowHelpTab == "SYNC" ? "selected" : "")" data-confirm="none" @onclick='() => workflowHelpTab = "SYNC"'>3. Bảng Liên thông Kho · Thiết bị · Kế toán · Nhân sự</button>
                 </div>
+
+                @if(workflowHelpTab == "TYPES")
+                {
+                    <div style="padding:11px 14px;background:linear-gradient(90deg,#eff6ff 0%,#f0fdf4 100%);border:1px solid #bfdbfe;border-radius:10px;font-size:12.8px;color:#1e293b;line-height:1.55">
+                        <strong style="color:#1e40af">🏛️ Nguyên tắc Mô hình 2 Trụ cột (Thiết bị ↔ Đơn hàng):</strong>
+                        Phân hệ <strong>Thiết bị (<code>/devices</code>)</strong> quản lý <em>hồ sơ kỹ thuật phương tiện, biển số, IMEI và hạn thuê bao</em> (hỗ trợ khai báo xe chờ lắp trước cả khi có đơn);
+                        phân hệ <strong>Đơn hàng (<code>/sales-orders</code>)</strong> quản lý <em>100% chứng từ xuất kho, nghiệm thu doanh thu, gia hạn và công nợ</em> thông qua <strong>4 loại đơn chuyên biệt</strong> dưới đây:
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:12px">
+                        <div style="padding:14px 16px;border:1px solid #93c5fd;background:#eff6ff;border-radius:10px;display:flex;flex-direction:column;gap:8px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                <strong style="font-size:14px;color:#1e3a8a">1. 🔧 Đơn lắp đặt mới (Mã <code>SO7-...</code>)</strong>
+                                <span class="chip blue-chip">Có điều phối lắp đặt</span>
+                            </div>
+                            <div style="font-size:12.5px;line-height:1.58;color:#1e293b">
+                                <div><strong>• Khi nào sử dụng:</strong> Lắp đặt thiết bị định vị / camera mới cho xe của HTX, Đại lý hoặc Khách lẻ (hỗ trợ chọn xe đã <em>Khai báo sẵn chờ lắp</em> từ trang Thiết bị hoặc nhập xe mới, hoặc dán nhanh tin nhắn NVBH).</div>
+                                <div style="margin-top:4px"><strong>• Luồng trạng thái:</strong> <code>Mới tạo</code> → <code>Đã duyệt</code> → <code>Đã điều phối (Kho &amp; Kỹ thuật)</code> → <code>Báo cáo BSX + IMEI</code> → <code>Hoàn thành</code>.</div>
+                                <div style="margin-top:4px"><strong>• Nguồn thiết bị linh hoạt:</strong> Lấy từ <em>Kho nội bộ khả dụng</em>, lấy từ máy <em>Đang ký gửi (<code>KG7</code>)</em> của Kỹ thuật/Đại lý, hoặc chọn <em>Hãng / NCC đi lắp (Không trừ kho nội bộ)</em>.</div>
+                                <div style="margin-top:4px"><strong>• Tự động đồng bộ khi Hoàn thành:</strong>
+                                    Trừ tồn kho <code>1</code> lần (hỗ trợ tạm giữ <code>CHỜ-NHẬP-IMEI</code> nếu bổ sung mã sau) · Kích hoạt xe sang <code>/devices</code> theo gói 12T/24T/36T · Sinh Hóa đơn <strong>Phải thu KH</strong> + <strong>Công lắp Kỹ thuật</strong> + <strong>Doanh số &amp; Hoa hồng NVBH</strong>.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="padding:14px 16px;border:1px solid #fdba74;background:#fffbeb;border-radius:10px;display:flex;flex-direction:column;gap:8px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                <strong style="font-size:14px;color:#9a3412">2. 📦 Đơn bán thương mại (Mã <code>TM7-...</code>)</strong>
+                                <span class="chip orange-chip">0 ₫ công kỹ thuật</span>
+                            </div>
+                            <div style="font-size:12.5px;line-height:1.58;color:#1e293b">
+                                <div><strong>• Khi nào sử dụng:</strong> Bán đứt / bán sỉ thiết bị hoặc phụ kiện (thẻ nhớ, đầu đọc, sim, nhớt...) cho Đại lý / Khách hàng tự lắp đặt, không cử kỹ thuật công ty đi lắp.</div>
+                                <div style="margin-top:4px"><strong>• Luồng xử lý rút gọn:</strong> Cho phép <strong>Hoàn thành xuất ngay trong 1 bước</strong> khi tạo đơn, hoặc lưu đơn chờ thủ kho gán IMEI / số lượng xuất sau.</div>
+                                <div style="margin-top:4px"><strong>• Cơ chế khóa giá &amp; chi phí:</strong> Tự động áp mức <strong>Giá bán chưa lắp (Giá thương mại)</strong> của Nhóm khách hàng / Nhóm giá con và khóa cứng <strong><code>0 ₫</code> tiền công kỹ thuật</strong>.</div>
+                                <div style="margin-top:4px"><strong>• Tự động đồng bộ khi Hoàn thành:</strong>
+                                    Trừ tồn Kho IMEI hoặc Kho số lượng · Ghi nhận hồ sơ thiết bị theo ngày xuất thương mại · Sinh Hóa đơn <strong>Phải thu KH</strong> (<code>SALE</code>) và cộng doanh số bán mới cho NV bán hàng.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div style="padding:14px 16px;border:1px solid #86efac;background:#f0fdf4;border-radius:10px;display:flex;flex-direction:column;gap:8px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                <strong style="font-size:14px;color:#14532d">3. 🔄 Đơn gia hạn thuê bao (Mã <code>GH7-...</code>)</strong>
+                                <span class="chip green-chip">Công nợ kép KH &amp; NCC</span>
+                            </div>
+                            <div style="font-size:12.5px;line-height:1.58;color:#1e293b">
+                                <div><strong>• Khi nào sử dụng:</strong> Tái tục phí dịch vụ máy chủ / thuê bao cho 1 xe lẻ hoặc <strong>gom hàng loạt xe đến hạn / quá hạn</strong> của cùng 1 HTX / Đại lý vào <strong>1 Đơn gia hạn gộp duy nhất</strong>.</div>
+                                <div style="margin-top:4px"><strong>• Tùy chọn tính hạn linh hoạt:</strong> Cộng theo gói (<code>1T / 3T / 6T / 12T / 24T</code> nối tiếp từ hạn cũ) hoặc <strong>Ấn định mốc ngày hết hạn mới</strong>; hỗ trợ đổi Đơn vị/HTX quản lý ngay khi gia hạn.</div>
+                                <div style="margin-top:4px"><strong>• Hạch toán 2 đầu tự động (Kép):</strong>
+                                    <br/>① <strong>Đầu Phải thu KH:</strong> Sinh 1 Hóa đơn gộp <code>RENEWAL</code> bên <code>/finance</code> (hoặc thu tiền ngay) + cộng Hoa hồng gia hạn cho NVBH.
+                                    <br/>② <strong>Đầu Phải trả NCC (<code>GNCC-...</code>):</strong> Tự tra <em>Giá gia hạn trả NCC (12T)</em> tại <code>/catalog/buy-prices</code> để treo công nợ phải trả NCC cho các đơn từ kỳ <code>01/11/2026</code> trở đi (không đụng số chốt đầu kỳ T10; có công tắc bật/tắt trên từng đơn).
+                                </div>
+                                <div style="margin-top:4px"><strong>• Bảo toàn Kho:</strong> Hoàn toàn <strong>không trừ tồn kho vật lý</strong>; tự cập nhật hạn mới &amp; lưu lịch sử gia hạn tại <code>/devices</code>.</div>
+                            </div>
+                        </div>
+
+                        <div style="padding:14px 16px;border:1px solid #c4b5fd;background:#f5f3ff;border-radius:10px;display:flex;flex-direction:column;gap:8px">
+                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                <strong style="font-size:14px;color:#4c1d95">4. 📤 Đơn ký gửi thiết bị (Mã <code>KG7-...</code>)</strong>
+                                <span class="chip purple-chip">Tách đơn lắp từng phần</span>
+                            </div>
+                            <div style="font-size:12.5px;line-height:1.58;color:#1e293b">
+                                <div><strong>• Khi nào sử dụng:</strong> Xuất trước một lô thiết bị (IMEI hoặc Số lượng, VD: 10 máy) giao cho <strong>Kỹ thuật nội bộ / Nhà cung cấp / Đại lý – Khách hàng</strong> cầm giữ hộ để lắp dần.</div>
+                                <div style="margin-top:4px"><strong>• Khi mới xuất ký gửi:</strong> Thiết bị chuyển từ <em>Tồn khả dụng</em> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong> trên <code>/inventory</code> · <strong><code>0 ₫</code> công nợ</strong> · <strong>Chưa trôi hạn thuê bao</strong>.</div>
+                                <div style="margin-top:4px"><strong>• Lắp xong đợt nào nghiệm thu đợt đó (VD: lắp 4/10 máy):</strong> Mở đơn <code>KG7</code> → tích 4 dòng đã lắp (điền <code>BSX + IMEI</code>) → bấm <strong>Tách đơn nghiệm thu</strong>. Hệ thống tự tách 1 đơn con <code>SO7</code> / <code>TM7</code> hoàn thành cho đúng <strong>4 máy</strong> (ghi công nợ &amp; kích hoạt đúng 4 xe); <strong>6 máy còn lại</strong> tiếp tục treo Đang ký gửi.</div>
+                                <div style="margin-top:4px"><strong>• Trả lại máy chưa lắp (VD: trả 1 máy):</strong> Tích máy trả lại trên đơn <code>KG7</code> → bấm <strong>Thu hồi về kho</strong> để cộng trả lại <em>Tồn khả dụng</em> (<code>0 ₫</code> công nợ). Khi hết số lượng giữ, đơn <code>KG7</code> tự khép kín.</div>
+                            </div>
+                        </div>
+                    </div>
+                }
+                else if(workflowHelpTab == "PRICING")
+                {
+                    <div class="step-list" style="gap:10px">
+                        <div style="padding:12px 14px;border:1px solid #bae6fd;background:#f0f9ff;border-radius:10px;align-items:flex-start">
+                            <b style="width:28px;height:28px;flex:none">1</b>
+                            <span style="font-size:12.6px;line-height:1.6;color:#0f172a">
+                                <strong style="color:#0369a1">Thứ tự ưu tiên nội suy Giá bán Khách hàng (4 lớp tự động):</strong><br/>
+                                Khi chọn Khách hàng &amp; Sản phẩm trên đơn, hệ thống tự động dò giá theo thứ tự ưu tiên từ chi tiết đến tổng quát:
+                                <strong>(1) Bảng giá Nhóm giá con</strong> (VD: <em>Đại lý › Nhóm giá 1 / Nhóm VIP</em> tại <code>/catalog/sale-prices</code>)
+                                → <strong>(2) Bảng giá Nhóm khách hàng chính</strong> (<em>Đại lý / HTX / Khách lẻ</em>)
+                                → <strong>(3) Chương trình Ưu đãi <code>%</code> đang hiệu lực</strong> (<code>/catalog/campaigns</code>)
+                                → <strong>(4) Giá khai báo gốc trên danh mục Sản phẩm</strong> (<code>/products</code>).
+                            </span>
+                        </div>
+
+                        <div style="padding:12px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:10px;align-items:flex-start">
+                            <b style="width:28px;height:28px;flex:none">2</b>
+                            <span style="font-size:12.6px;line-height:1.6;color:#0f172a">
+                                <strong style="color:#15803d">Tự động chọn đúng cột Giá theo Loại đơn &amp; Thời hạn gói (1–3 năm):</strong><br/>
+                                • <strong>Đơn lắp đặt (<code>SO7</code>):</strong> Tự lấy cột <em>Giá bán có lắp đặt</em> (nếu tích <code>Không tính công lắp</code> sẽ tự chuyển sang lấy <em>Giá bán chưa lắp</em> và đưa công kỹ thuật về <code>0 ₫</code>). Nếu chọn gói <strong>24 tháng / 36 tháng</strong>, hệ thống tự cộng thêm phí gia hạn tương ứng các năm tiếp theo.<br/>
+                                • <strong>Đơn thương mại (<code>TM7</code>):</strong> Luôn lấy cột <em>Giá bán chưa lắp (Giá thương mại)</em>.<br/>
+                                • <strong>Đơn gia hạn (<code>GH7</code>):</strong> Tự lấy cột <em>Giá gia hạn 12 tháng</em> và nội suy tỷ lệ chính xác theo gói <code>1T / 3T / 6T / 12T / 24T</code>. Người lập đơn vẫn được phép điều chỉnh đơn giá thỏa thuận thực tế trên từng dòng xe trước khi chốt.
+                            </span>
+                        </div>
+
+                        <div style="padding:12px 14px;border:1px solid #fed7aa;background:#fffbeb;border-radius:10px;align-items:flex-start">
+                            <b style="width:28px;height:28px;flex:none">3</b>
+                            <span style="font-size:12.6px;line-height:1.6;color:#0f172a">
+                                <strong style="color:#b45309">Đồng bộ Bảng giá Nhà cung cấp (Giá nhập thiết bị &amp; Giá gia hạn trả NCC):</strong><br/>
+                                Tại <code>/catalog/buy-prices</code>, mỗi dòng thiết bị thuộc Nhóm NCC có 2 định mức giá vốn:
+                                <strong>(a) Đơn giá nhập thiết bị</strong> (tự động treo Phải trả NCC khi nhập kho IMEI / Số lượng) và
+                                <strong>(b) Giá gia hạn trả NCC — 12 tháng</strong> (tự động treo chứng từ <code>GNCC-...</code> khi hoàn tất Đơn gia hạn <code>GH7</code>).
+                                Nếu thời điểm gia hạn chưa có giá vốn NCC (<code>0 ₫</code>), ngay khi Kế toán nhập bổ sung giá tại <code>/catalog/buy-prices</code>, hệ thống sẽ <strong>tự động đồng bộ bù công nợ NCC</strong> cho các đơn gia hạn từ kỳ <code>01/11/2026</code> trở đi chưa khóa sổ.
+                            </span>
+                        </div>
+
+                        <div style="padding:12px 14px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;align-items:flex-start">
+                            <b style="width:28px;height:28px;flex:none">4</b>
+                            <span style="font-size:12.6px;line-height:1.6;color:#0f172a">
+                                <strong style="color:#334155">Cơ chế Bảo toàn Snapshot Lịch sử &amp; Chốt sổ Kế toán:</strong><br/>
+                                Mọi đơn hàng sau khi chuyển sang <code>HOÀN THÀNH</code> đều lưu cố định đơn giá bán, giá vốn, công lắp và hoa hồng tại thời điểm phát sinh (Snapshot) — việc thay đổi bảng giá danh mục trong tương lai <strong>không làm nhảy số các đơn lịch sử</strong>. Khi Kế toán bấm <code>🔒 Chốt số</code>, đơn hàng &amp; đợt gia hạn được khóa cứng chống sửa/xóa ngoài ý muốn.
+                            </span>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>LOẠI ĐƠN &amp; MÃ</th>
+                                    <th>TỒN KHO (<code>/inventory</code>)</th>
+                                    <th>HỒ SƠ THIẾT BỊ (<code>/devices</code>)</th>
+                                    <th>PHẢI THU KH (<code>/finance</code>)</th>
+                                    <th>PHẢI TRẢ NCC (<code>/finance</code>)</th>
+                                    <th>CÔNG KT &amp; HOA HỒNG NVBH</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong style="color:#1d4ed8">1. Đơn lắp đặt<br/><code>SO7-...</code></strong></td>
+                                    <td class="wrap-cell">Trừ <code>1</code> lần khi Hoàn thành (hoặc trừ từ hàng Đang ký gửi <code>KG7</code>; giữ nguyên nếu Hãng lắp không trừ kho).</td>
+                                    <td class="wrap-cell">Tạo mới hoặc khớp xe <em>Chờ lắp</em> → chuyển sang <strong>Đang hoạt động</strong>, tính hạn theo gói lắp.</td>
+                                    <td class="wrap-cell">Tự sinh Hóa đơn <code>SALE</code> (Công nợ hoặc thu COD).</td>
+                                    <td class="wrap-cell">Đã ghi nhận ở bước Nhập kho lô hàng đầu vào.</td>
+                                    <td class="wrap-cell">Tự tính <strong>Công lắp KT</strong> theo SP + <strong>Hoa hồng bán mới</strong> cho NVBH.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong style="color:#b45309">2. Đơn thương mại<br/><code>TM7-...</code></strong></td>
+                                    <td class="wrap-cell">Trừ tồn Kho IMEI hoặc Kho số lượng ngay khi Hoàn thành.</td>
+                                    <td class="wrap-cell">Ghi nhận thiết bị xuất thương mại theo ngày bàn giao.</td>
+                                    <td class="wrap-cell">Tự sinh Hóa đơn <code>SALE</code> theo Giá chưa lắp.</td>
+                                    <td class="wrap-cell">Đã ghi nhận ở bước Nhập kho lô hàng đầu vào.</td>
+                                    <td class="wrap-cell">Khóa <code>0 ₫</code> công KT · Cộng doanh số &amp; HH bán mới cho NVBH.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong style="color:#15803d">3. Đơn gia hạn<br/><code>GH7-...</code></strong></td>
+                                    <td class="wrap-cell"><strong>Không trừ kho</strong> (<code>0</code> biến động tồn vật lý).</td>
+                                    <td class="wrap-cell">Cộng nối tiếp hạn mới cho 1 hoặc nhiều xe, ghi vào <em>Lịch sử gia hạn</em>.</td>
+                                    <td class="wrap-cell">Tự sinh 1 Hóa đơn gộp <code>RENEWAL</code> cho cả lô xe.</td>
+                                    <td class="wrap-cell">Tự sinh chứng từ <code>GNCC-...</code> theo Giá GH trả NCC (từ kỳ <code>11/2026</code>+).</td>
+                                    <td class="wrap-cell"><code>0 ₫</code> công KT · Cộng <strong>Lượt &amp; Hoa hồng gia hạn</strong> cho NVBH.</td>
+                                </tr>
+                                <tr>
+                                    <td><strong style="color:#6d28d9">4. Đơn ký gửi<br/><code>KG7-...</code></strong></td>
+                                    <td class="wrap-cell">Chuyển từ <em>Tồn khả dụng</em> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong>. Thu hồi → cộng trả lại kho.</td>
+                                    <td class="wrap-cell">Chưa kích hoạt hạn khi đang giữ. Chỉ kích hoạt số máy đã báo lắp.</td>
+                                    <td class="wrap-cell"><code>0 ₫</code> khi xuất ký gửi. Chỉ ghi nợ trên đơn con tách ra theo số thực lắp.</td>
+                                    <td class="wrap-cell">Không phát sinh mới.</td>
+                                    <td class="wrap-cell">Chỉ tính Công KT &amp; HH NVBH cho số lượng thực tế đã tách đơn nghiệm thu.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px">
+                        <div style="padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:12.3px;line-height:1.55;color:#334155">
+                            <strong>🔄 Cơ chế Xóa mềm &amp; Hoàn trả nguyên trạng:</strong> Khi xóa mềm một đơn hàng (trước khi Kế toán khóa sổ), hệ thống tự động hoàn trả lại đúng IMEI/số lượng về kho (hoặc trả lại trạng thái Đang ký gửi trên đơn mẹ <code>KG7</code>), khôi phục hạn cũ của xe và hủy các hóa đơn công nợ đi kèm.
+                        </div>
+                        <div style="padding:10px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:12.3px;line-height:1.55;color:#334155">
+                            <strong>📋 Tiện ích Tạo đơn siêu tốc:</strong> Sử dụng nút <strong>📋 Dán tin nhắn NVBH</strong> trên đầu trang để tự động bóc tách Tên khách hàng, SĐT, Biển số, Loại thiết bị, Địa chỉ lắp từ tin nhắn Zalo; hoặc khởi tạo đơn trực tiếp từ trang <code>/devices</code> và <code>/inventory</code>.
+                        </div>
+                    </div>
+                }
             </div>
-            <div class="so-modal-footer">
+
+            <div class="so-modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px">
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <a class="btn secondary btn-sm" href="/devices" @onclick="() => showWorkflowHelp = false">↗ Hồ sơ Thiết bị</a>
+                    <a class="btn secondary btn-sm" href="/inventory" @onclick="() => showWorkflowHelp = false">↗ Tồn Kho &amp; Ký gửi</a>
+                    <a class="btn secondary btn-sm" href="/catalog/sale-prices" @onclick="() => showWorkflowHelp = false">↗ Bảng giá KH &amp; NCC</a>
+                    <a class="btn secondary btn-sm" href="/finance" @onclick="() => showWorkflowHelp = false">↗ Công nợ &amp; Sổ quỹ</a>
+                </div>
                 <button type="button" class="btn" data-confirm="none" @onclick="() => showWorkflowHelp = false">Đã hiểu · Đóng hỗ trợ</button>
             </div>
         </div>
@@ -2438,6 +2601,7 @@
     private static readonly string[] orderLogTables = ["v7_orders", "v7_order_lines", "v7_order_events", "v7_stock_effects", "renewals"];
     private static readonly string[] orderAuditEntities = ["V7_ORDER", "ORDER", "SALE_ORDER", "RENEWAL"];
     private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder, canToggleCompletedStock;
+    private string workflowHelpTab = "TYPES";
     private string? logInitialTable;
     private long? logInitialRecordId;
     private void OpenModuleLog() { logInitialTable = null; logInitialRecordId = null; showLogModal = true; }
