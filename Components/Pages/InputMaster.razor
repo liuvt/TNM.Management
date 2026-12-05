@@ -848,12 +848,12 @@ else
                     <tbody>
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
-                            <tr @key="row.Id" class="inv-summary-row" title="@(CurrentSection == "product-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem để xem danh sách sản phẩm thuộc nhóm {row.Name}" : "Nhấp đúp hoặc bấm Xem để xem chi tiết")" @ondblclick="() => ViewRow(row)">
+                            <tr @key="row.Id" class="inv-summary-row" title="@(CurrentSection == "product-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem SP để xem danh sách sản phẩm thuộc nhóm {row.Name}" : CurrentSection == "customer-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem KH để xem danh sách khách hàng thuộc nhóm {row.Name}" : "Nhấp đúp hoặc bấm Xem để xem chi tiết")" @ondblclick="() => ViewRow(row)">
                                 <td><strong>@stt</strong></td>
                                 <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td><strong>@row.Code</strong></td><td class="name-cell">@row.Name</td><td>@row.Group</td><td class="wrap-cell">@row.Details</td>
                                 <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
-                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">@(CurrentSection == "product-groups" ? "👁 Xem SP" : "👁 Xem")</button>
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">@(CurrentSection == "product-groups" ? "👁 Xem SP" : CurrentSection == "customer-groups" ? "👁 Xem KH" : "👁 Xem")</button>
                                     @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
                                     @if(canCreate && CurrentSection=="customer-groups" && customerGroups.FirstOrDefault(g => g.Id == row.Id)?.ParentId is null)
                                     {
@@ -1429,12 +1429,185 @@ else
         </div>
     </div>
 }
+@if(showCustomerGroupDetailModal && selectedCustomerGroup is not null)
+{
+    var cg = selectedCustomerGroup;
+    var childSubGroups = cg.ParentId is null ? customerGroups.Where(g => g.ParentId == cg.Id).ToList() : new List<InputCatalog.Choice>();
+    var allGrpCusts = CustomersInGroup(cg);
+    var filteredGrpCusts = FilteredCustomerGroupItems(allGrpCusts, cg);
+    var pagedGrpCusts = customerGroupDetailPager.Slice(filteredGrpCusts, out var totalGrpCusts);
+    var curCgIdx = FilteredRows.FindIndex(r => r.Id == cg.Id);
+    var totalGrpDevices = allGrpCusts.Sum(c => c.DeviceCount);
+    var totalGrpOrders = allGrpCusts.Sum(c => c.CompletedOrderCount);
+    var defaultSubCnt = cg.ParentId is null ? allGrpCusts.Count(c => (c.SubGroupId is null or 0) && c.GroupId == cg.Id) : 0;
+
+    <div class="so-modal-overlay" @onclick="CloseCustomerGroupDetail">
+        <div class="so-modal-dialog" style="max-width:1160px;width:96vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT NHÓM KHÁCH HÀNG · DANH SÁCH KHÁCH HÀNG TRONG NHÓM</div>
+                    <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>[@cg.Code] @(cg.ParentId.HasValue && !string.IsNullOrWhiteSpace(cg.ParentName) ? $"{cg.ParentName} › {cg.Name}" : cg.Name)</span>
+                        <span class="chip blue-chip">@allGrpCusts.Count khách hàng / đơn vị</span>
+                        <span class="chip green-chip">@totalGrpDevices.ToString("N0") thiết bị / xe</span>
+                        @if(childSubGroups.Count > 0)
+                        {
+                            <span class="chip purple-chip">@childSubGroups.Count nhóm giá con</span>
+                        }
+                    </h2>
+                    <p>Danh sách chi tiết toàn bộ khách hàng / đại lý / HTX thuộc nhóm <strong>@cg.Name</strong> (mã KH, người đại diện, nhóm giá con, SĐT, NV bán hàng, địa chỉ và số lượng thiết bị).</p>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curCgIdx <= 0)" @onclick="() => StepCustomerGroupDetail(-1)">◀ Nhóm trước</button>
+                    <span class="chip">@(curCgIdx >= 0 ? $"Nhóm {curCgIdx + 1} / {FilteredRows.Count}" : "1 / 1")</span>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curCgIdx < 0 || curCgIdx >= FilteredRows.Count - 1)" @onclick="() => StepCustomerGroupDetail(1)">Nhóm tiếp ▶</button>
+                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="() => ExportCustomerGroupItemsExcel(cg, filteredGrpCusts)">📥 Xuất Excel KH (@filteredGrpCusts.Count)</button>
+                    @if(canCreate)
+                    {
+                        <a class="btn btn-sm" href="@($"/catalog/customers?createInGroup={cg.Id}")">+ Thêm KH vào nhóm</a>
+                    }
+                    @if(canCreate && cg.ParentId is null)
+                    {
+                        <button type="button" class="btn secondary btn-sm" style="color:#0f766e;border-color:#5eead4" data-confirm="none" @onclick="AddChildFromCustomerGroupDetail">+ Thêm nhóm con</button>
+                    }
+                    @if(canUpdate)
+                    {
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="EditFromCustomerGroupDetail">✏️ Sửa nhóm</button>
+                    }
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseCustomerGroupDetail">✕ Đóng</button>
+                </div>
+            </div>
+
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                <div class="device-summary-bar">
+                    <div class="device-summary-item total">
+                        <span>Tổng số khách hàng thuộc nhóm:</span>
+                        <strong>@allGrpCusts.Count khách hàng / đơn vị</strong>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>@(cg.ParentId is null ? "Phân nhánh nhóm giá con:" : "Thuộc nhóm khách hàng chính:")</span>
+                        <strong class="text-purple">@(cg.ParentId is null ? $"{childSubGroups.Count} nhóm giá con" : cg.ParentName)</strong>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Tổng xe / thiết bị đang quản lý:</span>
+                        <strong class="text-green">@totalGrpDevices.ToString("N0") thiết bị</strong>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Tổng đơn lắp mới hoàn thành:</span>
+                        <strong class="text-blue">@totalGrpOrders.ToString("N0") đơn</strong>
+                    </div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <div class="tabs" style="flex-wrap:wrap">
+                        <button type="button" class="@(cgDetailSubFilter == 0 ? "selected" : "")" data-confirm="none" @onclick="() => SetCgDetailSubFilter(0)">Tất cả (@allGrpCusts.Count)</button>
+                        @if(cg.ParentId is null && childSubGroups.Count > 0)
+                        {
+                            <button type="button" class="@(cgDetailSubFilter == -1 ? "selected" : "")" data-confirm="none" @onclick="() => SetCgDetailSubFilter(-1)">Giá chuẩn mặc định (@defaultSubCnt)</button>
+                            @foreach(var sg in childSubGroups)
+                            {
+                                var sgCnt = allGrpCusts.Count(c => c.SubGroupId == sg.Id || c.GroupId == sg.Id);
+                                <button type="button" class="@(cgDetailSubFilter == sg.Id ? "selected" : "")" data-confirm="none" @onclick="() => SetCgDetailSubFilter(sg.Id)">↳ @sg.Name (@sgCnt)</button>
+                            }
+                        }
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                        <input class="search-input" style="min-width:280px" @bind="cgDetailSearch" @bind:event="oninput" @bind:after="() => customerGroupDetailPager.Reset()" placeholder="🔍 Tìm mã KH, tên KH, người đại diện, SĐT, NV bán hàng..." />
+                        <a class="btn secondary btn-sm" href="/catalog/customers">🔗 Mở trang Khách hàng</a>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table data-custom-dblclick="1">
+                        <thead>
+                            <tr>
+                                <th>STT</th>
+                                <th>MÃ KH</th>
+                                <th>TÊN ĐƠN VỊ / KHÁCH HÀNG &amp; ĐỊA CHỈ</th>
+                                <th>NHÓM &amp; NHÓM GIÁ CON</th>
+                                <th>ĐIỆN THOẠI LIÊN HỆ</th>
+                                <th>NV BÁN HÀNG PHỤ TRÁCH</th>
+                                <th>THIẾT BỊ &amp; ĐƠN HT</th>
+                                <th>THAO TÁC</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if(pagedGrpCusts.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="8" style="text-align:center;padding:24px;color:#64748b">
+                                        @if(allGrpCusts.Count == 0)
+                                        {
+                                            <span>Nhóm <strong>@cg.Name</strong> hiện chưa có khách hàng nào. Bấm <strong>+ Thêm KH vào nhóm</strong> ở góc trên để khai báo khách hàng mới.</span>
+                                        }
+                                        else
+                                        {
+                                            <span>Không có khách hàng nào khớp bộ lọc / từ khóa tìm kiếm hiện tại.</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @foreach(var (stt, c) in pagedGrpCusts)
+                                {
+                                    <tr @key="c.Id" style="cursor:pointer" title="Nhấp đúp để xem / chỉnh sửa khách hàng @c.Name" @ondblclick='() => Nav.NavigateTo($"/catalog/customers?viewId={c.Id}")'>
+                                        <td><strong>@stt</strong></td>
+                                        <td><strong>@c.Code</strong></td>
+                                        <td class="name-cell">
+                                            <div><strong>@c.Name</strong></div>
+                                            @if(!string.IsNullOrWhiteSpace(c.RepresentativeName))
+                                            {
+                                                <div><small style="color:#0369a1;font-weight:600">👤 Người đại diện: @c.RepresentativeName</small></div>
+                                            }
+                                            @if(!string.IsNullOrWhiteSpace(c.Address))
+                                            {
+                                                <div><small style="color:#64748b">📍 @c.Address</small></div>
+                                            }
+                                        </td>
+                                        <td class="wrap-cell">
+                                            <span class="chip blue-chip">@c.FullGroupDisplay</span>
+                                        </td>
+                                        <td><strong>@(string.IsNullOrWhiteSpace(c.Phone) ? "—" : $"📞 {c.Phone}")</strong></td>
+                                        <td class="wrap-cell">
+                                            @if(!string.IsNullOrWhiteSpace(c.SourceName))
+                                            {
+                                                <span class="chip green-chip">@c.SourceName</span>
+                                            }
+                                            else
+                                            {
+                                                <small style="color:#94a3b8">Chưa gán NV bán hàng</small>
+                                            }
+                                        </td>
+                                        <td>
+                                            <div><strong style="color:#15803d">@c.DeviceCount.ToString("N0") TB</strong></div>
+                                            <small style="color:#64748b">@c.CompletedOrderCount đơn hoàn thành</small>
+                                        </td>
+                                        <td @ondblclick:stopPropagation="true">
+                                            <a class="btn secondary btn-sm" href="@($"/catalog/customers?viewId={c.Id}")">👁 Chi tiết KH</a>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <TablePager Pager="customerGroupDetailPager" TotalCount="totalGrpCusts" OnChange="StateHasChanged" />
+            </div>
+
+            <div class="so-modal-footer">
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseCustomerGroupDetail">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
 @if(viewingCatalogRow is not null)
 {
     var vr = viewingCatalogRow;
     var vrSupplier = CurrentSection == "suppliers" ? suppliers.FirstOrDefault(s => s.Id == vr.Id) : null;
+    var vrCustomer = CurrentSection == "customers" ? customers.FirstOrDefault(c => c.Id == vr.Id) : null;
     <div class="so-modal-overlay" @onclick="() => viewingCatalogRow = null">
-        <div class="so-modal-dialog" style="max-width:@(vrSupplier is not null ? "760px" : "680px")" @onclick:stopPropagation="true">
+        <div class="so-modal-dialog" style="max-width:@(vrSupplier is not null || vrCustomer is not null ? "760px" : "680px")" @onclick:stopPropagation="true">
             <div class="so-modal-header">
                 <div>
                     <div class="eyebrow">CHI TIẾT BẢN GHI · @Title.ToUpperInvariant()</div>
@@ -1461,6 +1634,19 @@ else
                             <label>Tên chủ tài khoản<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.BankAccountHolder) ? "—" : vrSupplier.BankAccountHolder)" style="background:#fff;font-weight:700;color:#15803d" /></label>
                             <label>Số tài khoản<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.BankAccountNumber) ? "—" : vrSupplier.BankAccountNumber)" style="background:#fff;font-weight:800;color:#0f172a" /></label>
                         </div>
+                    </div>
+                }
+                else if(vrCustomer is not null)
+                {
+                    <div class="form-grid">
+                        <label>Mã Khách hàng<input readonly value="@vrCustomer.Code" style="background:#f8fafc;font-weight:700" /></label>
+                        <label>Nhóm &amp; Nhóm giá con<input readonly value="@vrCustomer.FullGroupDisplay" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+                        <label style="grid-column:1 / -1">Tên Khách hàng / Đơn vị<input readonly value="@vrCustomer.Name" style="background:#f0fdf4;font-weight:800;color:#14532d" /></label>
+                        <label>Người đại diện<input readonly value="@(string.IsNullOrWhiteSpace(vrCustomer.RepresentativeName) ? "—" : vrCustomer.RepresentativeName)" style="background:#f8fafc" /></label>
+                        <label>Số điện thoại<input readonly value="@(string.IsNullOrWhiteSpace(vrCustomer.Phone) ? "—" : vrCustomer.Phone)" style="background:#f8fafc;font-weight:700" /></label>
+                        <label>NV bán hàng phụ trách<input readonly value="@(string.IsNullOrWhiteSpace(vrCustomer.SourceName) ? "Chưa gán NV bán hàng" : vrCustomer.SourceName)" style="background:#f8fafc;color:#15803d;font-weight:600" /></label>
+                        <label>Thiết bị &amp; Đơn lắp mới<input readonly value="@($"{vrCustomer.DeviceCount:N0} thiết bị / xe · {vrCustomer.CompletedOrderCount:N0} đơn hoàn thành")" style="background:#f8fafc;font-weight:700" /></label>
+                        <label style="grid-column:1 / -1">Địa chỉ liên hệ<input readonly value="@(string.IsNullOrWhiteSpace(vrCustomer.Address) ? "—" : vrCustomer.Address)" style="background:#f8fafc" /></label>
                     </div>
                 }
                 else
@@ -1506,6 +1692,8 @@ else
 }
 @code {
     [Parameter] public string? Section { get; set; }
+    [SupplyParameterFromQuery(Name = "viewId")] public long? QueryViewId { get; set; }
+    [SupplyParameterFromQuery(Name = "createInGroup")] public long? QueryCreateInGroupId { get; set; }
     private const int MaxPageSize=100;
     private sealed record CatalogRow(long Id,string Code,string Name,string Group,string Details);
     private readonly HashSet<long> selected=[];
@@ -1514,11 +1702,16 @@ else
     private readonly PagerState installerLogPager = new() { PageSize = 15 };
     private readonly PagerState sellerLogPager = new() { PageSize = 15 };
     private readonly PagerState productGroupDetailPager = new() { PageSize = 15 };
+    private readonly PagerState customerGroupDetailPager = new() { PageSize = 15 };
     private List<ProductMaster.ProductRow> groupMasterProducts = [];
     private bool showProductGroupDetailModal;
     private InputCatalog.Choice? selectedProductGroup;
     private string pgDetailFilter = "ALL";
     private string pgDetailSearch = "";
+    private bool showCustomerGroupDetailModal;
+    private InputCatalog.Choice? selectedCustomerGroup;
+    private long cgDetailSubFilter = 0;
+    private string cgDetailSearch = "";
     private List<InputCatalog.SellerPeriodOption> sellerPeriods = [];
     private string sellerPeriodYm = DateTime.Today.ToString("yyyy-MM");
     private bool showSellerDetailModal;
@@ -1542,7 +1735,102 @@ else
             OpenProductGroupDetail(row.Id);
             return;
         }
+        if (CurrentSection == "customer-groups")
+        {
+            OpenCustomerGroupDetail(row.Id);
+            return;
+        }
         viewingCatalogRow = row;
+    }
+    private List<InputCatalog.Customer> CustomersInGroup(InputCatalog.Choice cg)
+    {
+        if (cg.ParentId.HasValue)
+        {
+            return customers
+                .Where(c => c.SubGroupId == cg.Id || c.GroupId == cg.Id)
+                .OrderByDescending(c => c.DeviceCount)
+                .ThenBy(c => c.Code, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        var childIds = customerGroups.Where(g => g.ParentId == cg.Id).Select(g => g.Id).ToHashSet();
+        return customers
+            .Where(c => c.GroupId == cg.Id || (c.GroupId.HasValue && childIds.Contains(c.GroupId.Value)) || (c.SubGroupId.HasValue && childIds.Contains(c.SubGroupId.Value)))
+            .OrderByDescending(c => c.DeviceCount)
+            .ThenBy(c => c.Code, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+    private void OpenCustomerGroupDetail(long cgId)
+    {
+        var found = customerGroups.FirstOrDefault(g => g.Id == cgId);
+        if (found is null) return;
+        selectedCustomerGroup = found;
+        cgDetailSubFilter = 0;
+        cgDetailSearch = "";
+        customerGroupDetailPager.Reset();
+        showCustomerGroupDetailModal = true;
+    }
+    private void CloseCustomerGroupDetail()
+    {
+        showCustomerGroupDetailModal = false;
+        selectedCustomerGroup = null;
+    }
+    private void EditFromCustomerGroupDetail()
+    {
+        if (selectedCustomerGroup is null) return;
+        var cg = selectedCustomerGroup;
+        CloseCustomerGroupDetail();
+        EditRow(new CatalogRow(cg.Id, cg.Code, cg.Name, "—", ""));
+    }
+    private void AddChildFromCustomerGroupDetail()
+    {
+        if (selectedCustomerGroup is null) return;
+        var parentId = selectedCustomerGroup.Id;
+        CloseCustomerGroupDetail();
+        AddChildGroup(parentId);
+    }
+    private void SetCgDetailSubFilter(long subId)
+    {
+        cgDetailSubFilter = subId;
+        customerGroupDetailPager.Reset();
+    }
+    private void StepCustomerGroupDetail(int delta)
+    {
+        if (selectedCustomerGroup is null) return;
+        var idx = FilteredRows.FindIndex(r => r.Id == selectedCustomerGroup.Id);
+        var nextIdx = idx + delta;
+        if (nextIdx >= 0 && nextIdx < FilteredRows.Count)
+        {
+            OpenCustomerGroupDetail(FilteredRows[nextIdx].Id);
+        }
+    }
+    private List<InputCatalog.Customer> FilteredCustomerGroupItems(List<InputCatalog.Customer> source, InputCatalog.Choice cg) =>
+        source.Where(c =>
+            (cgDetailSubFilter == 0
+                || (cgDetailSubFilter == -1 && (c.SubGroupId is null or 0) && c.GroupId == cg.Id)
+                || (cgDetailSubFilter > 0 && (c.SubGroupId == cgDetailSubFilter || c.GroupId == cgDetailSubFilter))) &&
+            (string.IsNullOrWhiteSpace(cgDetailSearch) ||
+             ($"{c.Code} {c.Name} {c.RepresentativeName} {c.Phone} {c.Address} {c.SourceName} {c.FullGroupDisplay}")
+                 .Contains(cgDetailSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+    private async Task ExportCustomerGroupItemsExcel(InputCatalog.Choice cg, List<InputCatalog.Customer> list)
+    {
+        var headers = new[] { "STT", "Mã nhóm", "Tên nhóm khách hàng", "Mã KH", "Tên Đơn vị / Khách hàng", "Người đại diện", "Nhóm & Nhóm giá con", "Số điện thoại", "NV bán hàng phụ trách", "Số thiết bị / Xe", "Đơn lắp mới hoàn thành", "Địa chỉ" };
+        var rows = list.Select((c, idx) => new object?[]
+        {
+            idx + 1,
+            cg.Code,
+            cg.Name,
+            c.Code,
+            c.Name,
+            c.RepresentativeName,
+            c.FullGroupDisplay,
+            c.Phone,
+            c.SourceName,
+            c.DeviceCount,
+            c.CompletedOrderCount,
+            c.Address
+        });
+        await ExcelExporter.DownloadAsync(JS, $"nhom-kh-{cg.Code.ToLowerInvariant()}", $"Nhóm {cg.Code}", headers, rows);
     }
     private void OpenProductGroupDetail(long pgId)
     {
@@ -1692,14 +1980,23 @@ else
             var detailTxt = $"{activeCnt} SP đang bán{(inactiveCnt > 0 ? $" · {inactiveCnt} ngừng bán" : "")} · Tồn kho: {totalStock:N0}{(string.IsNullOrWhiteSpace(preview) ? "" : $" — {preview}{more}")}";
             return new CatalogRow(x.Id, x.Code, x.Name, "—", detailTxt);
         }).ToList(),
-        "customer-groups"=>customerGroups.Select(x=>new CatalogRow(
-            x.Id,
-            x.Code,
-            x.ParentId.HasValue ? $"↳ {x.Name}" : x.Name,
-            x.ParentId.HasValue ? $"Nhóm giá con thuộc: {x.ParentName}" : "Nhóm khách hàng chính (Nhóm gốc)",
-            x.ParentId.HasValue
-                ? $"{customers.Count(c=>c.SubGroupId==x.Id || c.GroupId==x.Id)} đại lý / KH áp dụng nhóm giá con này"
-                : $"{customers.Count(c=>c.GroupId==x.Id)} khách hàng / đại lý trực thuộc · {customerGroups.Count(sg=>sg.ParentId==x.Id)} nhóm giá con bên trong")).ToList(),
+        "customer-groups"=>customerGroups.Select(x =>
+        {
+            var grpCusts = CustomersInGroup(x);
+            var totalDevs = grpCusts.Sum(c => c.DeviceCount);
+            var preview = string.Join(", ", grpCusts.Take(3).Select(c => c.Name));
+            var more = grpCusts.Count > 3 ? $" (+{grpCusts.Count - 3} KH khác)" : "";
+            var subCnt = x.ParentId.HasValue ? 0 : customerGroups.Count(sg => sg.ParentId == x.Id);
+            var detailTxt = x.ParentId.HasValue
+                ? $"{grpCusts.Count} khách hàng / đại lý · {totalDevs:N0} thiết bị{(string.IsNullOrWhiteSpace(preview) ? "" : $" — {preview}{more}")}"
+                : $"{grpCusts.Count} khách hàng / đại lý · {subCnt} nhóm giá con · {totalDevs:N0} thiết bị{(string.IsNullOrWhiteSpace(preview) ? "" : $" — {preview}{more}")}";
+            return new CatalogRow(
+                x.Id,
+                x.Code,
+                x.ParentId.HasValue ? $"↳ {x.Name}" : x.Name,
+                x.ParentId.HasValue ? $"Nhóm giá con thuộc: {x.ParentName}" : "Nhóm khách hàng chính (Nhóm gốc)",
+                detailTxt);
+        }).ToList(),
         "areas"=>areas.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,"—",$"{x.Warehouses} kho")).ToList(),
         "suppliers"=>suppliers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Group,$"{(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · MST {(string.IsNullOrWhiteSpace(x.TaxCode)?"—":x.TaxCode)}{(string.IsNullOrWhiteSpace(x.Address)?"":$" · ĐC: {x.Address}")}{(string.IsNullOrWhiteSpace(x.BankAccountNumber) && string.IsNullOrWhiteSpace(x.BankName)?"":$" · NH: {x.BankName} - {x.BankAccountHolder} - {x.BankAccountNumber}")}")).ToList(),
         "customers"=>customers.Select(x=>new CatalogRow(x.Id,x.Code,x.B2BDisplayName,x.FullGroupDisplay,$"{(string.IsNullOrWhiteSpace(x.Phone)?"Chưa có SĐT":x.Phone)}{(string.IsNullOrWhiteSpace(x.RepresentativeName)?"":$" · Người đại diện: {x.RepresentativeName}")}{(x.SubGroupId.HasValue?$" · Nhóm giá con: {x.SubGroupName}":"")} · NV bán hàng: {(string.IsNullOrWhiteSpace(x.SourceName)?"Chưa gán NV bán hàng":x.SourceName)}{(string.IsNullOrWhiteSpace(x.Address)?"":$" · {x.Address}")}")).ToList(),
@@ -1736,8 +2033,39 @@ else
         canExport=canView;
         showLogModal=false;
         CloseProductGroupDetail();
+        CloseCustomerGroupDetail();
+        viewingCatalogRow=null;
         selected.Clear();catalogPager.Reset();instProdPager.Reset();search=query="";CloseEditor();message="";
-        if(canView && IsValidSection)Reload();
+        if(canView && IsValidSection)
+        {
+            Reload();
+            if (CurrentSection == "customers")
+            {
+                if (QueryViewId is > 0)
+                {
+                    var targetRow = Rows.FirstOrDefault(r => r.Id == QueryViewId.Value);
+                    if (targetRow is not null) viewingCatalogRow = targetRow;
+                }
+                else if (QueryCreateInGroupId is > 0 && canCreate)
+                {
+                    var cg = customerGroups.FirstOrDefault(g => g.Id == QueryCreateInGroupId.Value);
+                    if (cg is not null)
+                    {
+                        Create();
+                        if (cg.ParentId is > 0)
+                        {
+                            groupId = cg.ParentId.Value;
+                            subGroupId = cg.Id;
+                        }
+                        else
+                        {
+                            groupId = cg.Id;
+                            subGroupId = 0;
+                        }
+                    }
+                }
+            }
+        }
     }
     private void Reload()
     {

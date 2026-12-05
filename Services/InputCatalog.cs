@@ -33,7 +33,21 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     public record Area(long Id, string Code, string Name, long Warehouses);
     public record Warehouse(long Id, string Code, string Name, long? AreaId, string Area, string Address, long ImeiCount = 0, long InStockCount = 0, long InstalledCount = 0);
     public record Product(long Id, string Code, string Name, long GroupId, string Group, bool Active);
-    public record Customer(long Id, string Code, string Name, long? GroupId, string Group, string Phone, string Address, string SourceName = "", string RepresentativeName = "", long? SellerId = null, long? SubGroupId = null, string SubGroupName = "")
+    public record Customer(
+        long Id,
+        string Code,
+        string Name,
+        long? GroupId,
+        string Group,
+        string Phone,
+        string Address,
+        string SourceName = "",
+        string RepresentativeName = "",
+        long? SellerId = null,
+        long? SubGroupId = null,
+        string SubGroupName = "",
+        long DeviceCount = 0,
+        long CompletedOrderCount = 0)
     {
         public string B2BDisplayName => string.IsNullOrWhiteSpace(RepresentativeName) ? Name : $"{Name} (ĐD: {RepresentativeName})";
         public string FullGroupDisplay => string.IsNullOrWhiteSpace(SubGroupName) ? Group : $"{Group} › {SubGroupName}";
@@ -516,14 +530,16 @@ public sealed class InputCatalog(IWebHostEnvironment env)
                    COALESCE(c.phone,''), COALESCE(c.address,''),
                    COALESCE(s.code||' — '||s.full_name, NULLIF(c.source_name,''), ''),
                    COALESCE(c.representative_name,''), c.seller_id,
-                   c.sub_group_id, COALESCE(sg.name,'')
+                   c.sub_group_id, COALESCE(sg.name,''),
+                   (SELECT COUNT(*) FROM activations a WHERE a.customer_id = c.id AND a.deleted_at IS NULL),
+                   (SELECT COUNT(*) FROM v7_orders o WHERE o.customer_id = c.id AND o.deleted_at IS NULL AND o.status = 'COMPLETED' AND COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT'))
             FROM customers c
             LEFT JOIN customer_groups g ON g.id=c.group_id
             LEFT JOIN customer_groups sg ON sg.id=c.sub_group_id AND sg.deleted_at IS NULL
             LEFT JOIN v7_sellers s ON s.id=c.seller_id
             WHERE c.deleted_at IS NULL
             ORDER BY c.id ASC",
-            r => new Customer(r.GetInt64(0), Txt(r, 1), Txt(r, 2), Opt(r, 3), Txt(r, 4), Txt(r, 5), Txt(r, 6), Txt(r, 7), Txt(r, 8), Opt(r, 9), Opt(r, 10), Txt(r, 11)));
+            r => new Customer(r.GetInt64(0), Txt(r, 1), Txt(r, 2), Opt(r, 3), Txt(r, 4), Txt(r, 5), Txt(r, 6), Txt(r, 7), Txt(r, 8), Opt(r, 9), Opt(r, 10), Txt(r, 11), r.GetInt64(12), r.GetInt64(13)));
     }
     public string PeekNextSellerCode()
     {
