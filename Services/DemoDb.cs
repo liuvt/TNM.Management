@@ -1681,6 +1681,43 @@ public sealed class DemoDb
         return CanTransferDeviceOnRenew(c, null, userId);
     }
 
+    private static bool HasSinglePermissionGrantDb(SqliteConnection c, SqliteTransaction? t, long userId, string permKey)
+    {
+        var ovr = QueryAny(c, t, "SELECT COALESCE((SELECT effect FROM user_permission_overrides WHERE user_id=$u AND permission_key=$k AND deleted_at IS NULL LIMIT 1), '')",
+            r => S(r, 0), ("$u", userId), ("$k", permKey)).FirstOrDefault() ?? "";
+        if (ovr == "DENY") return false;
+        if (ovr == "ALLOW") return true;
+        return N(c, t, @"SELECT COUNT(*) FROM role_permissions rp
+            JOIN user_roles ur ON ur.role_id = rp.role_id
+            WHERE ur.user_id = $u AND ur.deleted_at IS NULL AND rp.deleted_at IS NULL AND rp.permission_key = $k",
+            ("$u", userId), ("$k", permKey)) > 0;
+    }
+
+    private static bool CanAdjustCompletedOrder(SqliteConnection c, SqliteTransaction? t, long userId)
+    {
+        if (userId <= 0) return false;
+        if (N(c, t, "SELECT COUNT(*) FROM app_users WHERE id=$u AND is_active=1 AND deleted_at IS NULL", ("$u", userId)) == 0)
+            return false;
+        var isAdminOrOwner = N(c, t, @"SELECT COUNT(*) FROM app_users u
+            WHERE u.id=$u AND u.is_active=1 AND (
+                u.is_owner=1
+                OR LOWER(u.username)='vanlt_it'
+                OR EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.deleted_at IS NULL AND r.code='ADMIN')
+            )", ("$u", userId)) > 0;
+        if (isAdminOrOwner) return true;
+        if (N(c, t, "SELECT COUNT(*) FROM user_scope_settings WHERE user_id=$u AND warehouse_mode='SELECTED'", ("$u", userId)) > 0)
+            return false;
+        return HasSinglePermissionGrantDb(c, t, userId, TNM.Management.Security.Permissions.OrdersView)
+            && HasSinglePermissionGrantDb(c, t, userId, TNM.Management.Security.Permissions.OrdersAdjustCompleted);
+    }
+
+    public bool CanAdjustCompletedOrderUser(long userId)
+    {
+        if (userId <= 0) return false;
+        using var c = Open();
+        return CanAdjustCompletedOrder(c, null, userId);
+    }
+
     public string UpdateDeviceActivation(
         long activationId,
         string activatedAt,
@@ -3396,6 +3433,10 @@ public sealed class DemoDb
         {
         Tx((c, t) =>
         {
+            var isMainDev = IsMainDeveloper(c, t, effActor);
+            if (effActor > 0 && !CanAdjustCompletedOrder(c, t, effActor))
+                throw new UnauthorizedAccessException("Tài khoản không có quyền điều chỉnh đơn gia hạn đã hoàn thành (chỉ Kế toán, Chủ sở hữu hoặc Vai trò được chỉ định).");
+
             var cur = QueryTx(c, t, @"SELECT r.id, r.activation_id, r.is_locked, COALESCE(r.customer_id, a.customer_id), a.product_id,
                 u.imei, COALESCE(a.plate_no,''),
                 COALESCE(NULLIF(a.device_type_label,''), CASE WHEN p.sku='SP000001' THEN 'XANHGPS' WHEN p.sku='DX00002' THEN 'NASA-4G-21000' WHEN p.sku='DX00003' THEN 'TG2000' ELSE p.name END, p.sku),
@@ -3414,7 +3455,7 @@ public sealed class DemoDb
                 throw new InvalidOperationException("Không tìm thấy lịch sử gia hạn hoặc bản ghi đã bị xóa.");
 
             var lockedInvCount = N(c, t, "SELECT COUNT(*) FROM invoices WHERE (renewal_id=$id OR ($ord>0 AND v7_order_id=$ord)) AND deleted_at IS NULL AND is_locked=1", ("$id", renewalId), ("$ord", cur.RenOrdId));
-            if (cur.IsLocked || lockedInvCount > 0)
+            if (!isMainDev && (cur.IsLocked || lockedInvCount > 0))
                 throw new InvalidOperationException("Đợt gia hạn này đã được Kế toán chốt số / khóa số, không thể chỉnh sửa.");
 
             long? resolvedSellerId = sellerId is > 0 ? sellerId.Value : null;
@@ -3450,14 +3491,16 @@ public sealed class DemoDb
                 GroupPriceResolver.EnsureRenewalSupplierSchema(c, t);
                 var calcMonths = newExpDate > prevExpDate ? Math.Max(1, (int)Math.Round((newExpDate - prevExpDate).TotalDays / 30.4375)) : 12;
                 var datesChanged = !string.Equals(cur.OldPrevExp, prevExpStr, StringComparison.OrdinalIgnoreCase) || !string.Equals(cur.OldNewExp, newExpStr, StringComparison.OrdinalIgnoreCase);
-                var existingSupAndCost = QueryTx(c, t, "SELECT COALESCE(supplier_id,0), COALESCE(unit_cost_snapshot_vnd,0), COALESCE(stock_unit_id,0) FROM v7_order_lines WHERE order_id=$ord AND (renewal_id=$r OR activation_id=$act) AND deleted_at IS NULL LIMIT 1",
-                    r => (SupId: L(r, 0), Cost: L(r, 1), StockUnitId: L(r, 2)),
+                var existingSupAndCost = QueryTx(c, t, "SELECT COALESCE(supplier_id,0), COALESCE(unit_cost_snapshot_vnd,0), COALESCE(stock_unit_id,0), COALESCE(is_custom_cost,0) FROM v7_order_lines WHERE order_id=$ord AND (renewal_id=$r OR activation_id=$act) AND deleted_at IS NULL LIMIT 1",
+                    r => (SupId: L(r, 0), Cost: L(r, 1), StockUnitId: L(r, 2), IsCustomCost: L(r, 3) == 1),
                     ("$ord", cur.RenOrdId), ("$r", renewalId), ("$act", cur.ActId)).FirstOrDefault();
                 var supQuote = GroupPriceResolver.ResolveRenewalSupplierAndCost(
                     c, t, cur.CustId, cur.ProdId, calcMonths, prevExpDate > renDate ? prevExpDate : renDate, newExpDate, renDate,
                     existingSupAndCost.StockUnitId > 0 ? existingSupAndCost.StockUnitId : null,
                     existingSupAndCost.SupId > 0 ? existingSupAndCost.SupId : null);
-                var nextCost = datesChanged || existingSupAndCost.Cost <= 0 ? supQuote.TotalCostVnd : existingSupAndCost.Cost;
+                var nextCost = existingSupAndCost.IsCustomCost && existingSupAndCost.Cost >= 0
+                    ? existingSupAndCost.Cost
+                    : (datesChanged || existingSupAndCost.Cost <= 0 ? supQuote.TotalCostVnd : existingSupAndCost.Cost);
 
                 Exec(c, t, @"UPDATE v7_order_lines
                     SET prev_expiry=$prevExp, new_expiry=$newExp, unit_price_vnd=$amt, unit_cost_snapshot_vnd=$cost, supplier_id=$sup

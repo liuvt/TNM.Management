@@ -887,13 +887,23 @@ public static class FlowTester
                 var staffGhOrder = v7Orders.List().First(o => o.Id == staffGhRes.OrderId);
                 Assert(staffGhOrder.Lines.Count == 1 && staffGhOrder.Lines[0].NewExpiry == "2028-06-15", "Đơn gia hạn GH7 vừa tạo phải có hạn 2028-06-15.");
 
-                var updatedGhMsg = v7Orders.UpdateRenewalOrder(
+                AssertThrows(() => v7Orders.UpdateRenewalOrder(
                     staffUserId,
                     staffGhOrder.Id,
                     staffGhOrder.ActivatedAt,
                     createdSeller.Id,
                     createdSeller.Name,
-                    "Nhân viên chỉnh lại hạn GH7",
+                    "Nhân viên kho cố chỉnh giá GH7",
+                    [new V7RenewalOrderLineUpdate(staffGhOrder.Lines[0].Id, staffGhOrder.Lines[0].PrevExpiry, "2028-09-30", 780_000, "51H-888.99", "Chủ xe GH Mới")]),
+                    "Chặn nhân viên kho chưa được cấp quyền điều chỉnh Đơn gia hạn GH7 đã hoàn thành");
+
+                var updatedGhMsg = v7Orders.UpdateRenewalOrder(
+                    testAccId,
+                    staffGhOrder.Id,
+                    staffGhOrder.ActivatedAt,
+                    createdSeller.Id,
+                    createdSeller.Name,
+                    "Kế toán chỉnh lại giá & hạn GH7",
                     [new V7RenewalOrderLineUpdate(staffGhOrder.Lines[0].Id, staffGhOrder.Lines[0].PrevExpiry, "2028-09-30", 780_000, "51H-888.99", "Chủ xe GH Mới")]);
                 Assert(updatedGhMsg.Contains("2028-06-15 → 2028-09-30"), $"Thông báo cập nhật Đơn GH7 chưa chuẩn: {updatedGhMsg}");
 
@@ -903,15 +913,17 @@ public static class FlowTester
                     $"Cập nhật Đơn GH7 phải đồng bộ sang Thiết bị ({devAfterGhEdit.ExpiresAt}, {devAfterGhEdit.Plate}) & Hóa đơn KT ({staffGhInvAfterEdit.Total}).");
 
                 var devLogs = db.DeviceAuditLogs(staffTargetDev.ActivationId);
-                Assert(devLogs.Any(l => l.Action == "UPDATE_RENEWAL_ORDER" && l.Details.Contains("2028-06-15 → 2028-09-30") && l.Details.Contains("nv_kho_test")),
-                    "DeviceAuditLogs phải hiển thị đầy đủ lịch sử nhân viên cập nhật Ngày hết hạn từ Đơn gia hạn GH7.");
+                Assert(devLogs.Any(l => l.Action == "UPDATE_RENEWAL_ORDER" && l.Details.Contains("2028-06-15 → 2028-09-30") && l.Details.Contains("ke_toan_test")),
+                    "DeviceAuditLogs phải hiển thị đầy đủ lịch sử Kế toán cập nhật Ngày hết hạn & giá từ Đơn gia hạn GH7.");
 
                 var targetRenRow = db.Renewals().First(r => r.OrderCode == staffGhRes.OrderCode);
-                db.UpdateRenewal(targetRenRow.Id, createdSeller.Id, createdSeller.Name, "TNM", targetRenRow.StartDate, targetRenRow.PreviousExpiry, "2028-12-31", 790_000, "DEBT", staffUserId);
+                AssertThrows(() => db.UpdateRenewal(targetRenRow.Id, createdSeller.Id, createdSeller.Name, "TNM", targetRenRow.StartDate, targetRenRow.PreviousExpiry, "2028-12-31", 790_000, "DEBT", staffUserId),
+                    "Chặn nhân viên kho điều chỉnh đợt gia hạn đã hoàn thành");
+                db.UpdateRenewal(targetRenRow.Id, createdSeller.Id, createdSeller.Name, "TNM", targetRenRow.StartDate, targetRenRow.PreviousExpiry, "2028-12-31", 790_000, "DEBT", testAccId);
                 Assert(db.Devices().First(d => d.ActivationId == staffTargetDev.ActivationId).ExpiresAt == "2028-12-31",
-                    "Nhân viên sửa hạn trực tiếp trên đợt gia hạn (UpdateRenewal) phải đồng bộ sang Ngày hết hạn thiết bị.");
-                Assert(db.DeviceAuditLogs(staffTargetDev.ActivationId).Any(l => l.Action == "UPDATE_RENEWAL" && l.Details.Contains("2028-09-30 → 2028-12-31") && l.Details.Contains("nv_kho_test")),
-                    "UpdateRenewal phải ghi Log Trước → Sau kèm tên nhân viên vào DeviceAuditLogs.");
+                    "Kế toán sửa hạn & giá trực tiếp trên đợt gia hạn (UpdateRenewal) phải đồng bộ sang Ngày hết hạn thiết bị.");
+                Assert(db.DeviceAuditLogs(staffTargetDev.ActivationId).Any(l => l.Action == "UPDATE_RENEWAL" && l.Details.Contains("2028-09-30 → 2028-12-31") && l.Details.Contains("ke_toan_test")),
+                    "UpdateRenewal phải ghi Log Trước → Sau kèm tên Kế toán vào DeviceAuditLogs.");
 
                 // F9. Nhân viên CSKH / Kế toán / Quản lý / Admin / Owner được phép chuyển đổi Đại lý / HTX / Khách lẻ ngay lập tức -> Tự cập nhật customer_id, agency_name, stock_units.customer_id, seller_id & tính lại toàn bộ Giá bán / Giá gia hạn + ghi Log Trước -> Sau
                 var cskhRoleId = auth.AllRoles().First(r => r.Code == "CSKH").Id;
@@ -1400,6 +1412,107 @@ public static class FlowTester
                 Assert(!db.Invoices().Any(i => i.RefCode == f14NewCode || i.RefCode == f14NovCode) &&
                        db.Products().First(p => p.Id == nasaProdAId).StockInHand == 10,
                     "Sau khi xóa mềm đơn gia hạn F14, cả chứng từ RENEWAL lẫn GNCC phải được hủy sạch và tồn kho giữ nguyên 10.");
+
+                // F15. Kiểm chứng phân quyền Điều chỉnh đơn đã hoàn thành (Kế toán / Owner / Main / Role chỉ định) & đồng bộ Công nợ + Ngày hết hạn Thiết bị:
+                Assert(auth.AllowedPermissions(ownerId).Contains(Permissions.OrdersAdjustCompleted)
+                       && auth.AllowedPermissions(keToanUserId).Contains(Permissions.OrdersAdjustCompleted)
+                       && !auth.AllowedPermissions(staffUserId).Contains(Permissions.OrdersAdjustCompleted)
+                       && !auth.AllowedPermissions(cskhUserId).Contains(Permissions.OrdersAdjustCompleted),
+                    "Mặc định chỉ Owner/Admin/Main và Kế toán có quyền OrdersAdjustCompleted; CSKH và Kho không có quyền này.");
+                Assert(v7Orders.CanAdjustCompletedOrderActor(ownerId)
+                       && v7Orders.CanAdjustCompletedOrderActor(keToanUserId)
+                       && !v7Orders.CanAdjustCompletedOrderActor(staffUserId)
+                       && !v7Orders.CanAdjustCompletedOrderActor(cskhUserId),
+                    "Backend CanAdjustCompletedOrderActor phải khớp 100% với phân quyền RBAC.");
+
+                var f15OrdId = v7Orders.CreateMulti(
+                    cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(f14ProdId, 1, CustomUnitPrice: 1_450_000, Imei: "1200091501", PlateNo: "60H-915.01", VinNo: "Xe Test Điều Chỉnh Đơn HT")],
+                    "Biên Hòa", "Đơn lắp đặt F15 test điều chỉnh", false, "0903335555", null, "Trần Sale Mới", "Chủ xe F15",
+                    durationMonths: 12, warehouseId: wh1Id, partner: true, installer: "NCC lắp", installerEmployeeId: null,
+                    deductStock: false, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: true, activatedDate: "2026-12-05");
+                var f15OrdLoaded = v7Orders.List().First(o => o.Id == f15OrdId);
+                var f15Line = f15OrdLoaded.Lines[0];
+                var f15ActId = db.Devices().First(d => d.Imei == "1200091501").ActivationId;
+
+                // 1) CSKH & Thủ kho bị chặn điều chỉnh đơn SO7 đã hoàn thành
+                AssertThrows(() => v7Orders.UpdateCompletedOrderMain(
+                    cskhUserId, f15OrdId, cust3Id, "Chủ xe F15", "0903335555", "Biên Hòa", "", 12, "CSKH cố sửa giá", false,
+                    wh1Id, true, "NCC lắp", null, false, false, seller2Id, "Trần Sale Mới",
+                    "2026-12-05", [new V7OrderLineEdit(f15Line.Id, 1_100_000, f15Line.Imei ?? "", f15Line.PlateNo, f15Line.VinNo)],
+                    customExpiresDate: "2028-12-05", forceSyncDeviceExpiry: true),
+                    "Chặn CSKH chưa được cấp quyền điều chỉnh đơn lắp đặt đã hoàn thành");
+
+                // 2) Thử cấp quyền OrdersAdjustCompleted cho Role chỉ định (CSKH) qua SaveRolePermissions rồi thu hồi lại -> hiệu lực tức thì
+                var origCskhPermsF15 = auth.RolePermissions(cskhRoleId).ToList();
+                var grantedCskhPermsF15 = origCskhPermsF15.Append(Permissions.OrdersAdjustCompleted).Distinct().ToList();
+                auth.SaveRolePermissions(ownerId, cskhRoleId, grantedCskhPermsF15);
+                Assert(v7Orders.CanAdjustCompletedOrderActor(cskhUserId) && db.CanAdjustCompletedOrderUser(cskhUserId),
+                    "Khi Owner cấp quyền OrdersAdjustCompleted cho một Role chỉ định, tài khoản thuộc Role đó được phép ngay.");
+                auth.SaveRolePermissions(ownerId, cskhRoleId, origCskhPermsF15);
+                Assert(!v7Orders.CanAdjustCompletedOrderActor(cskhUserId) && !db.CanAdjustCompletedOrderUser(cskhUserId),
+                    "Khi thu hồi quyền OrdersAdjustCompleted khỏi Role, tài khoản bị khóa quyền điều chỉnh đơn hoàn thành ngay.");
+
+                // 3) Kế toán (keToanUserId) điều chỉnh giá bán + ngày hết hạn thiết bị trên đơn SO7 hoàn thành -> đồng bộ Đơn hàng + Công nợ SALE + Ngày hết hạn TB + Audit Log
+                v7Orders.UpdateCompletedOrderMain(
+                    keToanUserId, f15OrdId, cust3Id, "Chủ xe F15", "0903335555", "Biên Hòa", "", 24, "Kế toán điều chỉnh giá & hạn 2 năm", false,
+                    wh1Id, true, "NCC lắp", null, false, false, seller2Id, "Trần Sale Mới",
+                    "2026-12-05", [new V7OrderLineEdit(f15Line.Id, 1_280_000, f15Line.Imei ?? "", f15Line.PlateNo, f15Line.VinNo)],
+                    customExpiresDate: "2028-10-20", forceSyncDeviceExpiry: true);
+
+                var f15OrdAfterAcc = v7Orders.List().First(o => o.Id == f15OrdId);
+                var f15SaleInv = db.Invoices().First(i => i.RefCode == f15OrdLoaded.Code && i.Type == "SALE");
+                var f15DevAfterAcc = db.Devices().First(d => d.Imei == "1200091501");
+                Assert(f15OrdAfterAcc.Price == 1_280_000
+                       && f15SaleInv.Total == 1_280_000 && f15SaleInv.Balance == 1_280_000
+                       && f15DevAfterAcc.ExpiresAt == "2028-10-20",
+                    $"Kế toán điều chỉnh đơn SO7 hoàn thành phải đồng bộ Giá đơn ({f15OrdAfterAcc.Price}), Công nợ SALE ({f15SaleInv.Total}) và Ngày hết hạn TB ({f15DevAfterAcc.ExpiresAt}).");
+                Assert(db.Audits().Any(a => a.Action == "ADJUST_COMPLETED_ORDER"),
+                    "Kế toán điều chỉnh đơn hoàn thành phải ghi nhận đầy đủ vào Nhật ký hệ thống (ADJUST_COMPLETED_ORDER).");
+
+                // 4) Bảo vệ trần thanh toán trên đơn SO7 hoàn thành: thu 600.000 ₫ -> chặn Kế toán giảm đơn xuống 500.000 ₫, cho phép chỉnh lên 1.350.000 ₫ (còn nợ 750.000 ₫)
+                db.PayInvoice(f15SaleInv.Id, 600_000, "BANK");
+                AssertThrows(() => v7Orders.UpdateCompletedOrderMain(
+                    keToanUserId, f15OrdId, cust3Id, "Chủ xe F15", "0903335555", "Biên Hòa", "", 24, "Giảm dưới số đã thu", false,
+                    wh1Id, true, "NCC lắp", null, false, false, seller2Id, "Trần Sale Mới",
+                    "2026-12-05", [new V7OrderLineEdit(f15Line.Id, 500_000, f15Line.Imei ?? "", f15Line.PlateNo, f15Line.VinNo)],
+                    customExpiresDate: "2028-10-20", forceSyncDeviceExpiry: true),
+                    "Chặn điều chỉnh giảm tổng tiền đơn hoàn thành xuống thấp hơn số đã thu");
+
+                v7Orders.UpdateCompletedOrderMain(
+                    keToanUserId, f15OrdId, cust3Id, "Chủ xe F15", "0903335555", "Biên Hòa", "", 24, "Chỉnh lên 1.35M", false,
+                    wh1Id, true, "NCC lắp", null, false, false, seller2Id, "Trần Sale Mới",
+                    "2026-12-05", [new V7OrderLineEdit(f15Line.Id, 1_350_000, f15Line.Imei ?? "", f15Line.PlateNo, f15Line.VinNo)],
+                    customExpiresDate: "2028-11-30", forceSyncDeviceExpiry: true);
+                var f15SaleInvAfterRaise = db.Invoices().First(i => i.Id == f15SaleInv.Id);
+                Assert(f15SaleInvAfterRaise.Total == 1_350_000 && f15SaleInvAfterRaise.Paid == 600_000 && f15SaleInvAfterRaise.Balance == 750_000 && f15SaleInvAfterRaise.Status == "PARTIAL"
+                       && db.Devices().First(d => d.Imei == "1200091501").ExpiresAt == "2028-11-30",
+                    "Sau khi Kế toán chỉnh đơn lên 1.350.000 ₫ & hạn 2028-11-30, công nợ còn lại phải đúng 750.000 ₫ (PARTIAL) và hạn TB là 2028-11-30.");
+
+                // 5) Đơn gia hạn GH7 hoàn thành: chặn CSKH chỉnh sửa, cho phép Kế toán điều chỉnh giá thu KH + giá trả NCC + ngày hết hạn TB đồng bộ 100%
+                var (f15RenOrdId, f15RenCode, _, _) = v7Orders.CreateRenewalOrder(
+                    cskhUserId, null, [new V7RenewalLineDraft(f15ActId, CustomPriceVnd: 900_000, CustomCostVnd: 420_000, SupplierId: supplierId, IsCustomCost: true)],
+                    durationMonths: 12, renewedDate: "2026-12-05", sellerRecordId: seller2Id, notes: "GH F15");
+                var f15RenLine = v7Orders.List().First(o => o.Id == f15RenOrdId).Lines[0];
+
+                AssertThrows(() => v7Orders.UpdateRenewalOrder(
+                    cskhUserId, f15RenOrdId, "2026-12-05", seller2Id, null, "CSKH cố sửa GH7",
+                    [new V7RenewalOrderLineUpdate(f15RenLine.Id, f15RenLine.PrevExpiry, "2030-06-30", 750_000, f15RenLine.PlateNo, f15RenLine.VinNo)]),
+                    "Chặn CSKH chưa được cấp quyền điều chỉnh Đơn gia hạn GH7 đã hoàn thành");
+
+                v7Orders.UpdateRenewalOrder(
+                    keToanUserId, f15RenOrdId, "2026-12-05", seller2Id, null, "Kế toán điều chỉnh giá & hạn GH7",
+                    [new V7RenewalOrderLineUpdate(f15RenLine.Id, f15RenLine.PrevExpiry, "2030-06-30", 880_000, f15RenLine.PlateNo, f15RenLine.VinNo, CustomCostVnd: 400_000, SupplierId: supplierId, IsCustomCost: true)],
+                    recordSupplierDebt: true);
+                Assert(v7Orders.List().First(o => o.Id == f15RenOrdId).Price == 880_000
+                       && db.Invoices().First(i => i.RefCode == f15RenCode && i.Type == "RENEWAL").Total == 880_000
+                       && db.Invoices().First(i => i.RefCode == f15RenCode && i.Type == "PURCHASE").Total == 400_000
+                       && db.Devices().First(d => d.ActivationId == f15ActId).ExpiresAt == "2030-06-30",
+                    "Kế toán điều chỉnh Đơn gia hạn GH7 phải đồng bộ Phải thu KH (880k), Phải trả NCC GNCC (400k) và Ngày hết hạn TB (2030-06-30).");
+
+                // Dọn sạch dữ liệu test F15
+                v7Orders.SoftDeleteOrder(ownerId, f15RenOrdId);
+                v7Orders.SoftDeleteOrder(ownerId, f15OrdId);
 
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();

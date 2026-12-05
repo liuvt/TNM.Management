@@ -1037,6 +1037,38 @@ public sealed class V7Orders(IWebHostEnvironment env)
         return IsAdmin(c, actor);
     }
 
+    private static bool HasSinglePermissionGrant(SqliteConnection c, long actor, string permKey)
+    {
+        var ovr = Str(c, "SELECT COALESCE((SELECT effect FROM user_permission_overrides WHERE user_id=$u AND permission_key=$k AND deleted_at IS NULL LIMIT 1), '')",
+            ("$u", actor), ("$k", permKey));
+        if (ovr == "DENY") return false;
+        if (ovr == "ALLOW") return true;
+        return Scalar(c, @"SELECT COUNT(*) FROM role_permissions rp
+            JOIN user_roles ur ON ur.role_id = rp.role_id
+            WHERE ur.user_id = $u AND ur.deleted_at IS NULL AND rp.deleted_at IS NULL AND rp.permission_key = $k",
+            ("$u", actor), ("$k", permKey)) > 0;
+    }
+
+    private static bool CanAdjustCompletedOrder(SqliteConnection c, long actor)
+    {
+        if (actor <= 0) return false;
+        if (Scalar(c, "SELECT COUNT(*) FROM app_users WHERE id=$u AND is_active=1 AND deleted_at IS NULL", ("$u", actor)) == 0)
+            return false;
+        if (IsAdmin(c, actor))
+            return true;
+        if (Scalar(c, "SELECT COUNT(*) FROM user_scope_settings WHERE user_id=$u AND warehouse_mode='SELECTED'", ("$u", actor)) > 0)
+            return false;
+        return HasSinglePermissionGrant(c, actor, TNM.Management.Security.Permissions.OrdersView)
+            && HasSinglePermissionGrant(c, actor, TNM.Management.Security.Permissions.OrdersAdjustCompleted);
+    }
+
+    public bool CanAdjustCompletedOrderActor(long actor)
+    {
+        if (actor <= 0) return false;
+        using var c = Open();
+        return CanAdjustCompletedOrder(c, actor);
+    }
+
     private static void Role(SqliteConnection c, long actor, params string[] roles)
     {
         if (Scalar(c, "SELECT COUNT(*) FROM app_users WHERE id=$u AND is_active=1 AND (is_owner=1 OR LOWER(username)='vanlt_it')", ("$u", actor)) > 0) return;
@@ -2847,7 +2879,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
         using var syncScope = AuditRuntime.AllowCompletedOrderSync();
         var summaryMsg = Tx(actor, c =>
         {
-            Role(c, actor, "SELLER", "CSKH", "MANAGER", "ADMIN", "ACCOUNTANT", "WAREHOUSE", "TECH");
+            if (!CanAdjustCompletedOrder(c, actor))
+                throw new UnauthorizedAccessException("Tài khoản không có quyền điều chỉnh đơn hàng đã hoàn thành (chỉ Kế toán, Chủ sở hữu hoặc Vai trò được chỉ định).");
             var isMain = IsMainDeveloper(c, actor);
             GroupPriceResolver.EnsureRenewalSupplierSchema(c, null);
 
@@ -3146,6 +3179,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var paid = Scalar(c, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", renInvId));
                 var offset = Scalar(c, "SELECT COALESCE(offset_vnd,0) FROM invoices WHERE id=$i", ("$i", renInvId));
                 var settled = paid + offset;
+                if (!isMain && settled > 0 && newTotalPrice < settled)
+                    throw new InvalidOperationException($"Hóa đơn gia hạn của đơn {ordCode} đã thu / đối trừ {settled:N0} ₫, không thể điều chỉnh giảm tổng thu khách hàng ({newTotalPrice:N0} ₫) xuống thấp hơn số đã thu.");
                 var nextInvSt = newTotalPrice <= 0 ? "PAID" : (settled <= 0 ? "OPEN" : (settled >= newTotalPrice ? "PAID" : "PARTIAL"));
                 Run(c, "UPDATE invoices SET customer_id=$cust, amount_vnd=$amt, status=$st, due_at=date($renAt,'+30 days'), notes=$notes WHERE id=$i",
                     ("$cust", effCustId), ("$amt", newTotalPrice), ("$st", nextInvSt), ("$renAt", renStr), ("$notes", summaryNote), ("$i", renInvId));
@@ -5482,27 +5517,32 @@ public sealed class V7Orders(IWebHostEnvironment env)
         long? sellerRecordId = null,
         string? saleSource = null,
         string? activatedDate = null,
-        IReadOnlyList<V7OrderLineEdit>? lineEdits = null)
+        IReadOnlyList<V7OrderLineEdit>? lineEdits = null,
+        string? customExpiresDate = null,
+        bool forceSyncDeviceExpiry = false)
     {
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
         Tx(actor, c => {
-            if (!IsMainDeveloper(c, actor))
-                throw new UnauthorizedAccessException("Chỉ tài khoản quản trị hệ thống cao nhất mới có quyền điều chỉnh đơn hàng đã hoàn thành.");
+            var isMain = IsMainDeveloper(c, actor);
+            if (!CanAdjustCompletedOrder(c, actor))
+                throw new UnauthorizedAccessException("Tài khoản không có quyền điều chỉnh đơn hàng đã hoàn thành (chỉ Kế toán, Chủ sở hữu hoặc Vai trò được chỉ định).");
 
             var st = Status(c, id);
             if (st != "COMPLETED")
                 throw new InvalidOperationException("Đơn hàng chưa hoàn thành, vui lòng dùng thao tác lưu thông thường.");
 
-            if (Scalar(c, "SELECT COUNT(*) FROM invoices WHERE v7_order_id=$id AND deleted_at IS NULL AND COALESCE(is_locked,0)=1", ("$id", id)) > 0)
+            if (!isMain && Scalar(c, "SELECT COUNT(*) FROM invoices WHERE v7_order_id=$id AND deleted_at IS NULL AND COALESCE(is_locked,0)=1", ("$id", id)) > 0)
                 throw new InvalidOperationException("Đơn hàng đã có chứng từ kế toán chốt số / khóa sổ. Vui lòng mở khóa chứng từ bên Công nợ & Kế toán trước khi điều chỉnh.");
 
             if (partner && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0))
                 throw new InvalidOperationException("Khi chọn nguồn 'Hãng / Nhà cung cấp lắp đặt', bắt buộc phải có tên Hãng / Nhà cung cấp.");
 
-            long oldCustomerId, oldWarehouseId;
+            long oldCustomerId, oldWarehouseId, oldOrderPrice, oldInstallerFee, oldDurationMonths;
             bool oldDeductStock, oldNoInstallFee;
             string oldSource, orderCode, existingActivatedAt;
             using (var oq = Cmd(c, @"SELECT customer_id, COALESCE(warehouse_id,0), source, COALESCE(deduct_stock,1), COALESCE(no_install_fee,0),
-                COALESCE(code,''), COALESCE(activated_at,'') FROM v7_orders WHERE id=$id", ("$id", id)))
+                COALESCE(code,''), COALESCE(activated_at,''), COALESCE(unit_price_vnd,0), COALESCE(installer_fee_vnd,0), COALESCE(duration_months,12)
+                FROM v7_orders WHERE id=$id", ("$id", id)))
             using (var or = oq.ExecuteReader())
             {
                 if (!or.Read()) throw new InvalidOperationException("Không tìm thấy đơn hàng.");
@@ -5513,6 +5553,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 oldNoInstallFee = or.GetInt64(4) == 1;
                 orderCode = or.GetString(5);
                 existingActivatedAt = or.GetString(6);
+                oldOrderPrice = or.GetInt64(7);
+                oldInstallerFee = or.GetInt64(8);
+                oldDurationMonths = or.GetInt64(9);
             }
 
             var effCustomerId = customerId > 0 ? customerId : oldCustomerId;
@@ -5525,18 +5568,30 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 : (oldWarehouseId > 0 ? oldWarehouseId : defaultWh);
 
             var effDuration = durationMonths > 0 ? durationMonths : 12;
+            string[] dateFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy HH:mm:ss"];
             DateTime actDate = DateTime.Today;
             var rawAct = !string.IsNullOrWhiteSpace(activatedDate) ? activatedDate.Trim() : existingActivatedAt.Trim();
             if (!string.IsNullOrWhiteSpace(rawAct))
             {
-                string[] actFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "yyyy-MM-dd HH:mm:ss", "dd/MM/yyyy HH:mm:ss"];
-                if (DateTime.TryParseExact(rawAct, actFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedAct))
+                if (DateTime.TryParseExact(rawAct, dateFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedAct))
                     actDate = parsedAct.Date;
                 else if (DateTime.TryParse(rawAct, System.Globalization.CultureInfo.GetCultureInfo("vi-VN"), System.Globalization.DateTimeStyles.None, out var parsedVi))
                     actDate = parsedVi.Date;
             }
             var actDateStr = actDate.ToString("yyyy-MM-dd");
-            var expDateStr = actDate.AddMonths((int)effDuration).ToString("yyyy-MM-dd");
+
+            DateTime expDate = actDate.AddMonths((int)effDuration);
+            if (!string.IsNullOrWhiteSpace(customExpiresDate))
+            {
+                var rawExp = customExpiresDate.Trim();
+                if (DateTime.TryParseExact(rawExp, dateFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedExp))
+                    expDate = parsedExp.Date;
+                else if (DateTime.TryParse(rawExp, System.Globalization.CultureInfo.GetCultureInfo("vi-VN"), System.Globalization.DateTimeStyles.None, out var parsedExpVi))
+                    expDate = parsedExpVi.Date;
+            }
+            if (expDate < actDate)
+                throw new InvalidOperationException($"Ngày hết hạn thiết bị ({expDate:dd/MM/yyyy}) không được nhỏ hơn Ngày kích hoạt ({actDate:dd/MM/yyyy}).");
+            var expDateStr = expDate.ToString("yyyy-MM-dd");
 
             long? empId = installerEmployeeId is > 0 ? installerEmployeeId : null;
             var installerName = (installer ?? "").Trim();
@@ -5560,24 +5615,24 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ApplyCompletedOrderStockModeTransition(c, actor, id, oldDeductStock, deductStock, oldWarehouseId, effWarehouse, effCustomerId, orderCode);
             }
 
-            // Đọc lại danh sách dòng với stock_unit_id mới nhất của từng dòng
-            var dbLines = new List<(long LineId, long ProductId, string ProductName, bool IsSerialized, long Qty, long OldUnitPrice, long UnitCost, string OldImei, string OldPlate, string OldVin, long StockUnitId, string ProductKind)>();
+            // Đọc lại danh sách dòng với stock_unit_id & activation_id mới nhất của từng dòng
+            var dbLines = new List<(long LineId, long ProductId, string ProductName, bool IsSerialized, long Qty, long OldUnitPrice, long UnitCost, string OldImei, string OldPlate, string OldVin, long StockUnitId, string ProductKind, long LineActId)>();
             using (var lq2 = Cmd(c, @"SELECT l.id, l.product_id, p.name, p.is_serialized, l.quantity, l.unit_price_vnd, l.unit_cost_snapshot_vnd,
-                COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,''), COALESCE(l.stock_unit_id,0), COALESCE(m.product_kind,'GOODS')
+                COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,''), COALESCE(l.stock_unit_id,0), COALESCE(m.product_kind,'GOODS'), COALESCE(l.activation_id,0)
                 FROM v7_order_lines l JOIN products p ON p.id=l.product_id
                 LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
                 WHERE l.order_id=$o AND l.deleted_at IS NULL ORDER BY l.id", ("$o", id)))
             using (var lr2 = lq2.ExecuteReader())
             {
                 while (lr2.Read())
-                    dbLines.Add((lr2.GetInt64(0), lr2.GetInt64(1), lr2.GetString(2), lr2.GetInt64(3) == 1, lr2.GetInt64(4), lr2.GetInt64(5), lr2.GetInt64(6), lr2.GetString(7), lr2.GetString(8), lr2.GetString(9), lr2.GetInt64(10), lr2.GetString(11)));
+                    dbLines.Add((lr2.GetInt64(0), lr2.GetInt64(1), lr2.GetString(2), lr2.GetInt64(3) == 1, lr2.GetInt64(4), lr2.GetInt64(5), lr2.GetInt64(6), lr2.GetString(7), lr2.GetString(8), lr2.GetString(9), lr2.GetInt64(10), lr2.GetString(11), lr2.GetInt64(12)));
             }
 
             // 3. Tính toán & cập nhật Đơn giá bán + Công lắp từng dòng
             var editMap = (lineEdits ?? []).ToDictionary(x => x.LineId, x => x);
             long totalPrice = 0;
             long totalInstallerFee = 0;
-            var updatedLinePricing = new List<(long ProductId, string ProductName, long Qty, long UnitPrice, long InstallerFee)>();
+            var updatedLinePricing = new List<(long ProductId, string ProductName, bool IsSerialized, long Qty, long UnitPrice, long InstallerFee, string Imei, string PlateNo)>();
 
             foreach (var ln in dbLines)
             {
@@ -5589,7 +5644,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 }
                 else if (noInstallFee != oldNoInstallFee || effCustomerId != oldCustomerId)
                 {
-                    newUnitPrice = QuoteOrderPrice(c, effCustomerId, ln.ProductId, includeInstallPrice: !noInstallFee).Price;
+                    newUnitPrice = QuoteOrderPrice(c, effCustomerId, ln.ProductId, includeInstallPrice: !noInstallFee, durationMonths: noInstallFee ? 12 : effDuration).Price;
                 }
                 else
                 {
@@ -5608,12 +5663,15 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 Run(c, "UPDATE v7_order_lines SET unit_price_vnd=$price, installer_fee_vnd=$fee WHERE id=$lid",
                     ("$price", newUnitPrice), ("$fee", newUnitFee), ("$lid", ln.LineId));
 
+                var dispImei = (le?.Imei ?? ln.OldImei).Trim();
+                var dispPlate = (le?.PlateNo ?? ln.OldPlate).Trim();
                 totalPrice += newUnitPrice * ln.Qty;
                 totalInstallerFee += newUnitFee * ln.Qty;
-                updatedLinePricing.Add((ln.ProductId, ln.ProductName, ln.Qty, newUnitPrice, newUnitFee));
+                updatedLinePricing.Add((ln.ProductId, ln.ProductName, ln.IsSerialized, ln.Qty, newUnitPrice, newUnitFee, dispImei, dispPlate));
             }
 
             // 4. Đồng bộ IMEI / Biển số / VIN / Thiết bị kích hoạt (activations & stock_units)
+            var affectedActivationIds = new List<long>();
             if (lineEdits is { Count: > 0 })
             {
                 var seenImeis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -5647,9 +5705,13 @@ public sealed class V7Orders(IWebHostEnvironment env)
                         stockUnitId = Scalar(c, "SELECT COALESCE((SELECT id FROM stock_units WHERE imei=$imei AND deleted_at IS NULL LIMIT 1), 0)", ("$imei", ln.OldImei));
                     }
 
-                    var existingActId = stockUnitId > 0
-                        ? Scalar(c, "SELECT COALESCE((SELECT id FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL LIMIT 1), 0)", ("$sid", stockUnitId))
+                    var existingActId = ln.LineActId > 0
+                        ? Scalar(c, "SELECT COALESCE((SELECT id FROM activations WHERE id=$aid AND deleted_at IS NULL LIMIT 1), 0)", ("$aid", ln.LineActId))
                         : 0;
+                    if (existingActId <= 0 && stockUnitId > 0)
+                        existingActId = Scalar(c, "SELECT COALESCE((SELECT id FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL LIMIT 1), 0)", ("$sid", stockUnitId));
+                    if (existingActId > 0 && stockUnitId <= 0)
+                        stockUnitId = Scalar(c, "SELECT COALESCE((SELECT stock_unit_id FROM activations WHERE id=$aid LIMIT 1), 0)", ("$aid", existingActId));
 
                     if (existingActId > 0 && stockUnitId > 0)
                     {
@@ -5666,15 +5728,19 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             Run(c, "UPDATE stock_units SET customer_id=CASE WHEN $chg=1 OR customer_id IS NULL OR customer_id=$oldC THEN $c ELSE customer_id END WHERE id=$sid",
                                 ("$chg", effCustomerId != oldCustomerId ? 1 : 0), ("$oldC", oldCustomerId), ("$c", effCustomerId), ("$sid", stockUnitId));
                         }
-                        Run(c, "UPDATE v7_order_lines SET imei=$imei, plate_no=$plate, vin_no=$vin, stock_unit_id=$sid WHERE id=$lid",
-                            ("$imei", cleanImei), ("$plate", cleanPlate), ("$vin", cleanVin), ("$sid", stockUnitId), ("$lid", ln.LineId));
+                        Run(c, "UPDATE v7_order_lines SET imei=$imei, plate_no=$plate, vin_no=$vin, stock_unit_id=$sid, activation_id=$aid WHERE id=$lid",
+                            ("$imei", cleanImei), ("$plate", cleanPlate), ("$vin", cleanVin), ("$sid", stockUnitId), ("$aid", existingActId), ("$lid", ln.LineId));
                         Run(c, @"UPDATE activations
                             SET customer_id=CASE WHEN $chg=1 OR customer_id=$oldC THEN $c ELSE customer_id END,
                                 agency_name=CASE WHEN $chg=1 THEN (SELECT name FROM customers WHERE id=$c) ELSE agency_name END,
+                                seller_id=CASE WHEN $chg=1 THEN $seller ELSE COALESCE($seller, seller_id) END,
                                 plate_no=$plate, vin_no=$vin, activated_at=$act,
-                                expires_at=CASE WHEN COALESCE(renewal_count,0)>0 THEN expires_at ELSE $exp END
+                                expires_at=CASE WHEN $forceExp=1 OR COALESCE(renewal_count,0)=0 THEN $exp ELSE expires_at END
                             WHERE id=$aid",
-                            ("$chg", effCustomerId != oldCustomerId ? 1 : 0), ("$oldC", oldCustomerId), ("$c", effCustomerId), ("$plate", cleanPlate), ("$vin", cleanVin), ("$act", actDateStr), ("$exp", expDateStr), ("$aid", existingActId));
+                            ("$chg", effCustomerId != oldCustomerId ? 1 : 0), ("$oldC", oldCustomerId), ("$c", effCustomerId),
+                            ("$seller", resolvedSellerId), ("$plate", cleanPlate), ("$vin", cleanVin), ("$act", actDateStr),
+                            ("$forceExp", forceSyncDeviceExpiry ? 1 : 0), ("$exp", expDateStr), ("$aid", existingActId));
+                        affectedActivationIds.Add(existingActId);
                     }
                     else
                     {
@@ -5740,11 +5806,13 @@ public sealed class V7Orders(IWebHostEnvironment env)
                         }
 
                         var actProdId = Scalar(c, "SELECT COALESCE((SELECT product_id FROM stock_units WHERE id=$sid), $p)", ("$sid", stockUnitId), ("$p", ln.ProductId));
-                        Run(c, "UPDATE v7_order_lines SET imei=$imei, plate_no=$plate, vin_no=$vin, stock_unit_id=$sid WHERE id=$lid",
-                            ("$imei", cleanImei), ("$plate", cleanPlate), ("$vin", cleanVin), ("$sid", stockUnitId), ("$lid", ln.LineId));
-                        Run(c, @"INSERT INTO activations(v7_order_id,stock_unit_id,customer_id,product_id,plate_no,vin_no,activated_at,expires_at)
-                            VALUES($o,$s,$c,$p,$plate,$vin,$act,$exp)",
-                            ("$o", id), ("$s", stockUnitId), ("$c", effCustomerId), ("$p", actProdId), ("$plate", cleanPlate), ("$vin", cleanVin), ("$act", actDateStr), ("$exp", expDateStr));
+                        Run(c, @"INSERT INTO activations(v7_order_id,stock_unit_id,customer_id,product_id,seller_id,plate_no,vin_no,activated_at,expires_at)
+                            VALUES($o,$s,$c,$p,$seller,$plate,$vin,$act,$exp)",
+                            ("$o", id), ("$s", stockUnitId), ("$c", effCustomerId), ("$p", actProdId), ("$seller", resolvedSellerId), ("$plate", cleanPlate), ("$vin", cleanVin), ("$act", actDateStr), ("$exp", expDateStr));
+                        var newActId = Scalar(c, "SELECT last_insert_rowid()");
+                        Run(c, "UPDATE v7_order_lines SET imei=$imei, plate_no=$plate, vin_no=$vin, stock_unit_id=$sid, activation_id=$aid WHERE id=$lid",
+                            ("$imei", cleanImei), ("$plate", cleanPlate), ("$vin", cleanVin), ("$sid", stockUnitId), ("$aid", newActId), ("$lid", ln.LineId));
+                        affectedActivationIds.Add(newActId);
                     }
 
                     allImeis.Add(cleanImei);
@@ -5760,13 +5828,20 @@ public sealed class V7Orders(IWebHostEnvironment env)
             }
             else
             {
+                using (var aq = Cmd(c, "SELECT id FROM activations WHERE v7_order_id=$o AND deleted_at IS NULL", ("$o", id)))
+                using (var ar = aq.ExecuteReader())
+                {
+                    while (ar.Read()) affectedActivationIds.Add(ar.GetInt64(0));
+                }
                 Run(c, @"UPDATE activations
                     SET customer_id=CASE WHEN $chg=1 OR customer_id=$oldC THEN $c ELSE customer_id END,
                         agency_name=CASE WHEN $chg=1 THEN (SELECT name FROM customers WHERE id=$c) ELSE agency_name END,
+                        seller_id=CASE WHEN $chg=1 THEN $seller ELSE COALESCE($seller, seller_id) END,
                         activated_at=$act,
-                        expires_at=CASE WHEN COALESCE(renewal_count,0)>0 THEN expires_at ELSE $exp END
+                        expires_at=CASE WHEN $forceExp=1 OR COALESCE(renewal_count,0)=0 THEN $exp ELSE expires_at END
                     WHERE v7_order_id=$o AND deleted_at IS NULL",
-                    ("$chg", effCustomerId != oldCustomerId ? 1 : 0), ("$oldC", oldCustomerId), ("$c", effCustomerId), ("$act", actDateStr), ("$exp", expDateStr), ("$o", id));
+                    ("$chg", effCustomerId != oldCustomerId ? 1 : 0), ("$oldC", oldCustomerId), ("$c", effCustomerId),
+                    ("$seller", resolvedSellerId), ("$act", actDateStr), ("$forceExp", forceSyncDeviceExpiry ? 1 : 0), ("$exp", expDateStr), ("$o", id));
                 Run(c, "UPDATE stock_units SET customer_id=CASE WHEN $chg=1 OR customer_id IS NULL OR customer_id=$oldC THEN $c ELSE customer_id END WHERE id IN (SELECT stock_unit_id FROM v7_order_lines WHERE order_id=$o AND stock_unit_id IS NOT NULL)",
                     ("$chg", effCustomerId != oldCustomerId ? 1 : 0), ("$oldC", oldCustomerId), ("$c", effCustomerId), ("$o", id));
             }
@@ -5777,6 +5852,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ("$c", effCustomerId), ("$o", id));
 
             // 5. Cập nhật bản ghi v7_orders chính
+            var cleanContact = (contactName ?? "").Trim();
+            var cleanPhone = (customerPhone ?? "").Trim();
+            var cleanAddr = (installAddress ?? "").Trim();
+            var cleanNotes = (notes ?? "").Trim();
             var finalOrderCost = Scalar(c, "SELECT COALESCE(SUM(quantity * unit_cost_snapshot_vnd), 0) FROM v7_order_lines WHERE order_id=$id AND deleted_at IS NULL", ("$id", id));
             Run(c, @"UPDATE v7_orders SET
                 customer_id=$cust,
@@ -5811,41 +5890,85 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ("$emp", empId),
                 ("$fee", totalInstallerFee),
                 ("$noInst", noInstallFee ? 1 : 0),
-                ("$contact", (contactName ?? "").Trim()),
-                ("$phone", (customerPhone ?? "").Trim()),
+                ("$contact", cleanContact),
+                ("$phone", cleanPhone),
                 ("$dur", effDuration),
                 ("$deduct", deductStock ? 1 : 0),
                 ("$cod", cod ? 1 : 0),
-                ("$addr", (installAddress ?? "").Trim()),
+                ("$addr", cleanAddr),
                 ("$at", FormatInstallDateTime(installAt)),
-                ("$notes", (notes ?? "").Trim()),
+                ("$notes", cleanNotes),
                 ("$act", actDateStr),
                 ("$id", id));
 
             // 6. Đồng bộ các luồng Kế toán / Công nợ phía sau (SALE, SERVICE, COMMISSION)
-            static void RecalcInvoiceAmountAndStatus(SqliteConnection conn, long invId, long newAmt)
+            var nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+            static void RecalcInvoiceAmountAndStatus(SqliteConnection conn, long invId, long newAmt, bool allowBelowSettled, string docLabel)
             {
                 var paid = Scalar(conn, "SELECT COALESCE(SUM(allocated_vnd), 0) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
                 var offset = Scalar(conn, "SELECT COALESCE(offset_vnd, 0) FROM invoices WHERE id=$i", ("$i", invId));
                 var settled = paid + offset;
+                if (!allowBelowSettled && settled > 0 && newAmt < settled)
+                    throw new InvalidOperationException($"{docLabel} đã thanh toán / đối trừ {settled:N0} ₫, không thể điều chỉnh giảm xuống {newAmt:N0} ₫ (thấp hơn số đã thanh toán). Vui lòng điều chỉnh phiếu thu/chi bên Kế toán trước.");
                 var newStatus = newAmt <= 0 ? "PAID" : (settled <= 0 ? "OPEN" : (settled >= newAmt ? "PAID" : "PARTIAL"));
                 Run(conn, "UPDATE invoices SET amount_vnd=$amt, status=$st WHERE id=$i", ("$amt", newAmt), ("$st", newStatus), ("$i", invId));
             }
 
             // 6A. Hóa đơn phải thu khách hàng (SALE)
             var saleInvId = Scalar(c, "SELECT COALESCE((SELECT id FROM invoices WHERE v7_order_id=$o AND invoice_type='SALE' AND deleted_at IS NULL AND status<>'VOID' ORDER BY id DESC LIMIT 1), 0)", ("$o", id));
-            var invNotes = noInstallFee ? $"Đơn hàng {orderCode} (Không tính công lắp — Giá chưa lắp)" : $"Đơn hàng lắp đặt {orderCode}";
+            var baseInvNote = noInstallFee ? $"Đơn hàng {orderCode} (Không tính công lắp — Giá chưa lắp)" : $"Đơn hàng lắp đặt {orderCode}";
+            var invNoteSegs = new List<string> { baseInvNote };
+            var serLines = updatedLinePricing.Where(x => x.IsSerialized).ToList();
+            if (serLines.Count > 0)
+            {
+                var vehSum = string.Join("; ", serLines.Select(v =>
+                {
+                    if (!string.IsNullOrWhiteSpace(v.Imei) && !string.IsNullOrWhiteSpace(v.PlateNo)) return $"IMEI: {v.Imei} · Biển số: {v.PlateNo}";
+                    if (!string.IsNullOrWhiteSpace(v.Imei)) return $"IMEI: {v.Imei}";
+                    if (!string.IsNullOrWhiteSpace(v.PlateNo)) return $"Chưa nhập IMEI · Biển số: {v.PlateNo}";
+                    return "Chưa nhập IMEI";
+                }));
+                invNoteSegs.Add($"Thiết bị: {vehSum} (Hạn: {actDateStr} → {expDateStr})");
+            }
+            if (!string.IsNullOrWhiteSpace(cleanContact)) invNoteSegs.Add($"Chủ xe/KH: {cleanContact}");
+            if (!string.IsNullOrWhiteSpace(cleanAddr)) invNoteSegs.Add($"Đ/c: {cleanAddr}");
+            if (!string.IsNullOrWhiteSpace(resolvedSrc)) invNoteSegs.Add($"NV bán hàng: {resolvedSrc}");
+            if (!string.IsNullOrWhiteSpace(cleanNotes)) invNoteSegs.Add($"Ghi chú: {cleanNotes}");
+            var invNotes = string.Join(" · ", invNoteSegs);
+
             var lineDescPrefix = noInstallFee ? "Thiết bị (Không tính công lắp)" : "Thiết bị & lắp đặt";
             if (saleInvId > 0)
             {
+                if (effCustomerId != oldCustomerId)
+                {
+                    var effCustName = Str(c, "SELECT COALESCE(name,'') FROM customers WHERE id=$c", ("$c", effCustomerId));
+                    Run(c, @"UPDATE payments SET customer_id=$c, payee_name=$n
+                        WHERE id IN (SELECT payment_id FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL)
+                          AND deleted_at IS NULL",
+                        ("$c", effCustomerId), ("$n", effCustName), ("$i", saleInvId));
+                }
                 Run(c, "UPDATE invoices SET customer_id=$c, notes=$notes WHERE id=$i", ("$c", effCustomerId), ("$notes", invNotes), ("$i", saleInvId));
-                Run(c, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", saleInvId));
+                if (isMain)
+                    Run(c, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", saleInvId));
+                else
+                    Run(c, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND deleted_at IS NULL",
+                        ("$now", nowIso), ("$actor", actor > 0 ? actor : null), ("$i", saleInvId));
                 foreach (var grp in updatedLinePricing.GroupBy(x => (x.ProductId, x.ProductName, x.UnitPrice)))
                 {
+                    var grpVeh = grp.Where(x => x.IsSerialized).Select(v =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(v.Imei) && !string.IsNullOrWhiteSpace(v.PlateNo)) return $"IMEI: {v.Imei} · BS: {v.PlateNo}";
+                        if (!string.IsNullOrWhiteSpace(v.Imei)) return $"IMEI: {v.Imei}";
+                        if (!string.IsNullOrWhiteSpace(v.PlateNo)) return $"Chưa nhập IMEI · BS: {v.PlateNo}";
+                        return "";
+                    }).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                    var lineDesc = grpVeh.Count > 0
+                        ? $"{lineDescPrefix}: {grp.Key.ProductName} — {string.Join("; ", grpVeh)}"
+                        : $"{lineDescPrefix}: {grp.Key.ProductName}";
                     Run(c, "INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd) VALUES($i,$desc,$p,$q,$price)",
-                        ("$i", saleInvId), ("$desc", $"{lineDescPrefix}: {grp.Key.ProductName}"), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.UnitPrice));
+                        ("$i", saleInvId), ("$desc", lineDesc), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.UnitPrice));
                 }
-                RecalcInvoiceAmountAndStatus(c, saleInvId, totalPrice);
+                RecalcInvoiceAmountAndStatus(c, saleInvId, totalPrice, isMain, $"Hóa đơn bán hàng đơn {orderCode}");
             }
             else if (totalPrice > 0)
             {
@@ -5856,8 +5979,18 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var newInvId = Scalar(c, "SELECT last_insert_rowid()");
                 foreach (var grp in updatedLinePricing.GroupBy(x => (x.ProductId, x.ProductName, x.UnitPrice)))
                 {
+                    var grpVeh = grp.Where(x => x.IsSerialized).Select(v =>
+                    {
+                        if (!string.IsNullOrWhiteSpace(v.Imei) && !string.IsNullOrWhiteSpace(v.PlateNo)) return $"IMEI: {v.Imei} · BS: {v.PlateNo}";
+                        if (!string.IsNullOrWhiteSpace(v.Imei)) return $"IMEI: {v.Imei}";
+                        if (!string.IsNullOrWhiteSpace(v.PlateNo)) return $"Chưa nhập IMEI · BS: {v.PlateNo}";
+                        return "";
+                    }).Where(s => !string.IsNullOrWhiteSpace(s)).ToList();
+                    var lineDesc = grpVeh.Count > 0
+                        ? $"{lineDescPrefix}: {grp.Key.ProductName} — {string.Join("; ", grpVeh)}"
+                        : $"{lineDescPrefix}: {grp.Key.ProductName}";
                     Run(c, "INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd) VALUES($i,$desc,$p,$q,$price)",
-                        ("$i", newInvId), ("$desc", $"{lineDescPrefix}: {grp.Key.ProductName}"), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.UnitPrice));
+                        ("$i", newInvId), ("$desc", lineDesc), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.UnitPrice));
                 }
             }
 
@@ -5870,13 +6003,17 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 if (srvInvId > 0)
                 {
                     Run(c, "UPDATE invoices SET notes=$notes WHERE id=$i", ("$notes", srvNotes), ("$i", srvInvId));
-                    Run(c, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", srvInvId));
+                    if (isMain)
+                        Run(c, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", srvInvId));
+                    else
+                        Run(c, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND deleted_at IS NULL",
+                            ("$now", nowIso), ("$actor", actor > 0 ? actor : null), ("$i", srvInvId));
                     foreach (var grp in updatedLinePricing.Where(x => x.InstallerFee > 0).GroupBy(x => (x.ProductId, x.ProductName, x.InstallerFee)))
                     {
                         Run(c, "INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd) VALUES($i,$desc,$p,$q,$price)",
                             ("$i", srvInvId), ("$desc", $"Công lắp đặt ({orderCode}): {grp.Key.ProductName}"), ("$p", grp.Key.ProductId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.InstallerFee));
                     }
-                    RecalcInvoiceAmountAndStatus(c, srvInvId, totalInstallerFee);
+                    RecalcInvoiceAmountAndStatus(c, srvInvId, totalInstallerFee, isMain, $"Chứng từ công lắp đặt đơn {orderCode}");
                 }
                 else
                 {
@@ -5894,22 +6031,57 @@ public sealed class V7Orders(IWebHostEnvironment env)
             }
             else if (srvInvId > 0)
             {
-                var hasSrvAlloc = Scalar(c, "SELECT COUNT(*) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", srvInvId)) > 0;
-                Run(c, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", srvInvId));
-                if (!hasSrvAlloc)
+                var srvSettled = Scalar(c, "SELECT COALESCE(SUM(allocated_vnd), 0) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", srvInvId));
+                if (!isMain && srvSettled > 0)
+                    throw new InvalidOperationException($"Chứng từ công lắp kỹ thuật của đơn {orderCode} đã thanh toán {srvSettled:N0} ₫, không thể giảm công lắp về 0 ₫ trước khi hủy phân bổ bên Kế toán.");
+                if (isMain)
                 {
-                    Run(c, "DELETE FROM invoices WHERE id=$i", ("$i", srvInvId));
+                    Run(c, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", srvInvId));
+                    if (srvSettled <= 0)
+                        Run(c, "DELETE FROM invoices WHERE id=$i", ("$i", srvInvId));
+                    else
+                        Run(c, "UPDATE invoices SET amount_vnd=0, status='VOID' WHERE id=$i", ("$i", srvInvId));
                 }
                 else
                 {
-                    Run(c, "UPDATE invoices SET amount_vnd=0, status='VOID' WHERE id=$i", ("$i", srvInvId));
+                    Run(c, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND deleted_at IS NULL",
+                        ("$now", nowIso), ("$actor", actor > 0 ? actor : null), ("$i", srvInvId));
+                    Run(c, "UPDATE invoices SET amount_vnd=0, status='VOID', deleted_at=$now, deleted_by=$actor WHERE id=$i",
+                        ("$now", nowIso), ("$actor", actor > 0 ? actor : null), ("$i", srvInvId));
                 }
             }
 
             // 6C. Đồng bộ chứng từ Hoa hồng Seller (COMMISSION) đang mở
             SyncOpenSellerCommissions(c);
 
-            Event(c, id, actor, "MAIN_EDITED_COMPLETED");
+            Event(c, id, actor, isMain ? "MAIN_EDITED_COMPLETED" : "ADJUSTED_COMPLETED_ORDER");
+            if (!isMain)
+            {
+                var actorLbl = Str(c, "SELECT CASE WHEN COALESCE(TRIM(display_name),'')<>'' THEN TRIM(display_name) || ' (' || username || ')' ELSE username END FROM app_users WHERE id=$u", ("$u", actor));
+                if (string.IsNullOrWhiteSpace(actorLbl)) actorLbl = $"User#{actor}";
+                var diffs = new List<string>();
+                if (oldOrderPrice != totalPrice)
+                    diffs.Add($"Tổng tiền đơn: {oldOrderPrice:N0} ₫ → {totalPrice:N0} ₫");
+                if (oldInstallerFee != totalInstallerFee)
+                    diffs.Add($"Công lắp: {oldInstallerFee:N0} ₫ → {totalInstallerFee:N0} ₫");
+                if (effCustomerId != oldCustomerId)
+                {
+                    var oldCustLbl = Str(c, "SELECT COALESCE(name,'') FROM customers WHERE id=$c", ("$c", oldCustomerId));
+                    var newCustLbl = Str(c, "SELECT COALESCE(name,'') FROM customers WHERE id=$c", ("$c", effCustomerId));
+                    diffs.Add($"Khách hàng: [{oldCustLbl}] → [{newCustLbl}]");
+                }
+                if (!string.Equals(existingActivatedAt.Trim(), actDateStr, StringComparison.OrdinalIgnoreCase) || oldDurationMonths != effDuration || forceSyncDeviceExpiry)
+                    diffs.Add($"Hạn thiết bị: {actDateStr} → {expDateStr} ({effDuration}T)");
+                var diffSummary = diffs.Count > 0 ? string.Join(" · ", diffs) : $"Đồng bộ đơn {orderCode} (Tổng: {totalPrice:N0} ₫ · Hạn: {actDateStr} → {expDateStr})";
+                var fullLog = $"[{actorLbl}] Điều chỉnh đơn hoàn thành {orderCode}: {diffSummary}";
+                Run(c, "INSERT INTO audit_logs(actor_user_id,action,entity,entity_id,details) VALUES($actor,'ADJUST_COMPLETED_ORDER','V7_ORDER',$id,$d)",
+                    ("$actor", actor > 0 ? actor : null), ("$id", id), ("$d", fullLog));
+                foreach (var aid in affectedActivationIds.Distinct())
+                {
+                    Run(c, "INSERT INTO audit_logs(actor_user_id,action,entity,entity_id,details) VALUES($actor,'ADJUST_COMPLETED_ORDER','ACTIVATION',$aid,$d)",
+                        ("$actor", actor > 0 ? actor : null), ("$aid", aid), ("$d", fullLog));
+                }
+            }
             return 0;
         });
 

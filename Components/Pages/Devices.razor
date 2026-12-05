@@ -796,7 +796,7 @@
                                     <th>Số tiền</th>
                                     <th>NV bán hàng</th>
                                     <th>Hóa đơn KT</th>
-                                    @if(canRenew || canUpdateDevice)
+                                    @if(canAdjustCompletedOrder || isMainRole)
                                     {
                                         <th>Thao tác</th>
                                     }
@@ -815,16 +815,16 @@
                                         <td><strong>@r.Price.ToString("N0") ₫</strong></td>
                                         <td>@r.SellerName</td>
                                         <td>@(string.IsNullOrWhiteSpace(r.InvoiceNo) ? "—" : r.InvoiceNo)</td>
-                                        @if(canRenew || canUpdateDevice)
+                                        @if(canAdjustCompletedOrder || isMainRole)
                                         {
                                             <td>
-                                                @if(r.IsLocked)
+                                                @if(r.IsLocked && !isMainRole)
                                                 {
                                                     <span class="chip orange-chip">🔒 Đã chốt KT</span>
                                                 }
                                                 else
                                                 {
-                                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => StartEditRenewal(r)">✏️ Sửa hạn</button>
+                                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => StartEditRenewal(r)">✏️ Sửa giá &amp; hạn</button>
                                                 }
                                             </td>
                                         }
@@ -995,7 +995,7 @@
                 </div>
             }
 
-            @if(editingRenewalId > 0 && (canUpdateDevice || canRenew))
+            @if(editingRenewalId > 0 && (canAdjustCompletedOrder || isMainRole))
             {
                 <div class="so-modal-overlay" @onclick="CancelEditRenewal">
                     <div class="so-modal-dialog" style="max-width:780px" @onclick:stopPropagation="true">
@@ -1089,7 +1089,7 @@
                             </div>
                         </div>
                         <div class="so-modal-footer">
-                            @if(!viewingRenewal.IsLocked && (canUpdateDevice || canRenew))
+                            @if((!viewingRenewal.IsLocked || isMainRole) && (canAdjustCompletedOrder || isMainRole))
                             {
                                 var targetRen = viewingRenewal;
                                 <button type="button" class="btn" data-confirm="none" @onclick="() => { viewingRenewal = null; StartEditRenewal(targetRen); }">✏️ Chỉnh sửa đợt gia hạn</button>
@@ -1146,7 +1146,7 @@
                 <td @ondblclick:stopPropagation="true">
                     <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
                         <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingRenewal = x">👁 Xem</button>
-                        @if(!x.IsLocked && (canUpdateDevice || canRenew))
+                        @if((!x.IsLocked || isMainRole) && (canAdjustCompletedOrder || isMainRole))
                         {
                             <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => StartEditRenewal(x)">Sửa</button>
                             <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa lịch sử gia hạn của IMEI {x.Imei} (Thiết bị: {(string.IsNullOrWhiteSpace(x.DeviceName) ? x.ProductSku : x.DeviceName)} · Hạn {x.PreviousExpiry} → {x.EndDate}, số tiền {x.Price:N0} ₫) và đồng bộ lại Kế toán không?")" @onclick="() => ConfirmDeleteRenewal(x.Id)">Xóa</button>
@@ -1330,7 +1330,7 @@
  private DateTime editExpiresDate = DateTime.Today.AddYears(1);
  private string editMessage="",listMessage="",historyMessage="",deletedHistoryMessage="",deletedSearch="",editPlate="",editVin="",editOwnerName="",editOwnerPhone="",editNotes="",editDeviceStatus="ACTIVE",search="",filter="ACTIVE",historySellerFilter="",historySearch="",expiryMonthFilter="";
  private long customerFilterId = 0;
- private bool canRenew,canUpdateDevice,canFinanceLock,canViewLog,canViewRowLog,canActive,canOverdue,canDue10,canDue30,canDue60,canSoftDeleteDevice,canTransferMethod1,canTransferOnRenew,isMainRole,showLogModal;
+ private bool canRenew,canUpdateDevice,canAdjustCompletedOrder,canFinanceLock,canViewLog,canViewRowLog,canActive,canOverdue,canDue10,canDue30,canDue60,canSoftDeleteDevice,canTransferMethod1,canTransferOnRenew,isMainRole,showLogModal;
  private string? logInitialTable;
  private long? logInitialRecordId;
  private static readonly string[] deviceLogTables = ["activations", "renewals", "stock_units"];
@@ -1565,6 +1565,7 @@
   }
   canRenew=await Gate.CanAsync(Permissions.DevicesRenew);
   canUpdateDevice=await Gate.CanAsync(Permissions.DevicesUpdate) || await Gate.CanAsync(Permissions.UsersManage);
+  canAdjustCompletedOrder=await Gate.CanAsync(Permissions.OrdersAdjustCompleted) || Db.CanAdjustCompletedOrderUser(currentActorId);
   canFinanceLock=await Gate.CanAsync(Permissions.FinancePay) || await Gate.CanAsync(Permissions.UsersManage);
   canViewLog=await Gate.CanViewSystemLogsAsync();
   canViewRowLog=await Gate.CanViewRowLogsAsync();
@@ -1834,7 +1835,9 @@
  }
  private async Task SaveRenewalEdit(){
   try{
-   var actor = canUpdateDevice ? await Gate.RequireAsync(Permissions.DevicesUpdate) : await Gate.RequireAsync(Permissions.DevicesRenew);
+   var actor = await Gate.RequireAsync(Permissions.DevicesView);
+   if (!Db.CanAdjustCompletedOrderUser(actor))
+    throw new UnauthorizedAccessException("Tài khoản không có quyền điều chỉnh đơn gia hạn đã hoàn thành.");
    Db.ActorId = actor;
    var pickedSeller = sellerChoices.FirstOrDefault(s => s.Id == editRenewalSellerId);
    Db.UpdateRenewal(

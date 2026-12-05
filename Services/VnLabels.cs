@@ -255,6 +255,7 @@ public static class VnLabels
         "RENEW" => "Gia hạn thuê bao",
         "RENEWAL_ORDER" => "Lập Đơn gia hạn (GH7)",
         "UPDATE_RENEWAL_ORDER" => "Cập nhật Đơn gia hạn & Ngày hết hạn",
+        "ADJUST_COMPLETED_ORDER" => "Điều chỉnh đơn đã hoàn thành",
         "UPDATE_COMPLETED_ORDER_IMEI" => "Cập nhật IMEI & Thời hạn đơn HT",
         "CREATE_DEVICE" => "Thêm / Khai báo thiết bị",
         "SOFT_DELETE_DEVICE" => "Xóa mềm thiết bị",

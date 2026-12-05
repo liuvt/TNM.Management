@@ -1798,7 +1798,7 @@
                 }
                 else if(SelectedOrder.OrderKind == "RENEWAL")
                 {
-                    var canEditRenOrd = (!SelectedOrder.IsAccountingLocked || isMainDev) && SelectedOrder.Status != "CANCELLED";
+                    var canEditRenOrd = (canAdjustCompletedOrder || isMainDev) && (!SelectedOrder.IsAccountingLocked || isMainDev) && SelectedOrder.Status != "CANCELLED";
                     var liveRenOrdTotal = canEditRenOrd
                         ? SelectedOrder.Lines.Sum(l => GetLinePriceInput(l))
                         : SelectedOrder.Price;
@@ -1812,8 +1812,14 @@
                         <div><small style="color:#475569">Tổng thu Khách hàng</small><div><strong style="color:#15803d;font-size:1.05rem">@liveRenOrdTotal.ToString("N0") ₫</strong>@(liveRenOrdTotal != SelectedOrder.Price ? $" (Trước: {SelectedOrder.Price:N0} ₫)" : "")</div></div>
                         <div><small style="color:#475569">Công nợ trả NCC (GNCC)</small><div><strong style="color:#0369a1;font-size:1.05rem">@(liveRenOrdCost > 0 ? $"{liveRenOrdCost:N0} ₫" : "0 ₫")</strong></div></div>
                         <div><small style="color:#475569">Lãi gộp gia hạn</small><div><strong style="color:#854d0e;font-size:1.05rem">@((liveRenOrdTotal - liveRenOrdCost).ToString("N0")) ₫</strong></div></div>
-                        <div><small style="color:#475569">Trạng thái Kế toán</small><div><strong>@(SelectedOrder.IsAccountingLocked ? "🔒 Đã chốt sổ KT" : "✏️ Cho phép cập nhật")</strong></div></div>
+                        <div><small style="color:#475569">Quyền &amp; Kế toán</small><div><strong>@(SelectedOrder.IsAccountingLocked ? "🔒 Đã chốt sổ KT" : (canEditRenOrd ? "✏️ Được phép điều chỉnh" : "🔒 Chỉ xem (Theo phân quyền)"))</strong></div></div>
                     </div>
+                    @if(!canEditRenOrd && !SelectedOrder.IsAccountingLocked && SelectedOrder.Status != "CANCELLED")
+                    {
+                        <div style="margin-bottom:12px;padding:10px 14px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;color:#9a3412;font-weight:600">
+                            🔒 Đơn gia hạn đã hoàn thành chỉ cho phép <strong>Kế toán, Chủ sở hữu hoặc Vai trò được chỉ định</strong> điều chỉnh giá &amp; ngày hết hạn thiết bị.
+                        </div>
+                    }
 
                     @if(canEditRenOrd)
                     {
@@ -1970,16 +1976,22 @@
                 {
                     @if(SelectedOrder.IsImmutable)
                     {
-                        @if(CanMainEditCompleted)
+                        @if(CanAdjustCompletedOrder)
                         {
                             <div style="margin-bottom:0.85rem;padding:0.75rem 1rem;background:#eff6ff;border:1px solid #93c5fd;border-left:4px solid #2563eb;border-radius:8px;color:#1e3a8a;font-weight:600">
-                                ⚙ <strong>Chế độ điều chỉnh đơn đã hoàn thành (Chưa chốt số):</strong> Cho phép chỉnh sửa lại Chế độ công lắp, Đơn giá bán từng dòng, Khách hàng, NV bán hàng, ĐV lắp đặt, Kho xuất và IMEI. Khi lưu, toàn bộ luồng phía sau (Hóa đơn <strong>SALE / SERVICE</strong>, Hoa hồng và Thiết bị) sẽ tự động cập nhật đồng bộ.
+                                ⚙ <strong>Chế độ điều chỉnh đơn đã hoàn thành (Kế toán / Chủ sở hữu / Vai trò chỉ định):</strong> Cho phép điều chỉnh lại Đơn giá bán từng dòng, Chế độ công lắp, Khách hàng, NV bán hàng, ĐV lắp đặt, Thời hạn và Ngày kích hoạt / Ngày hết hạn thiết bị. Khi lưu, toàn bộ luồng phía sau (Công nợ <strong>SALE / SERVICE</strong>, Hoa hồng và Ngày hết hạn Thiết bị) sẽ tự động cập nhật đồng bộ.
                             </div>
                         }
-                        else if(isMainDev && SelectedOrder.IsAccountingLocked)
+                        else if((canAdjustCompletedOrder || isMainDev) && SelectedOrder.IsAccountingLocked)
                         {
                             <div style="margin-bottom:0.85rem;padding:0.75rem 1rem;background:#eef2ff;border:1px solid #a5b4fc;border-radius:8px;color:#3730a3;font-weight:600">
-                                🔒 Đơn hàng <strong>@SelectedOrder.Code</strong> hiện đã chốt số / khóa sổ bên mục Công nợ &amp; Kế toán.
+                                🔒 Đơn hàng <strong>@SelectedOrder.Code</strong> hiện đã chốt số / khóa sổ bên mục Công nợ &amp; Kế toán. Vui lòng mở khóa chứng từ bên Công nợ &amp; Kế toán trước nếu cần điều chỉnh.
+                            </div>
+                        }
+                        else if(!SelectedOrder.HasMissingImei)
+                        {
+                            <div style="margin-bottom:0.85rem;padding:0.7rem 1rem;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;color:#9a3412;font-weight:600">
+                                🔒 Đơn hàng đã hoàn thành và khóa cố định giá bán &amp; ngày hết hạn thiết bị (chỉ Kế toán, Chủ sở hữu hoặc Vai trò được chỉ định mới được điều chỉnh).
                             </div>
                         }
                         @if(SelectedOrder.HasMissingImei)
@@ -2089,7 +2101,7 @@
                     <div style="margin-top:0.85rem;padding:0.75rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
                         <h3 style="font-size:0.9rem;margin-bottom:0.5rem">Thông tin khách, nhân viên bán hàng &amp; thời hạn của đơn <strong>@SelectedOrder.Code</strong></h3>
                         <div class="form-grid">
-                            @if(CanMainEditCompleted)
+                            @if(CanAdjustCompletedOrder)
                             {
                                 <label>Đơn vị / Khách hàng *
                                     <select @bind="editCustomerId" @bind:after="OnEditCustomerChanged">
@@ -2143,19 +2155,27 @@
 
                     @if(SelectedOrder.Lines.Count > 0)
                     {
-                        var canEditLinePrices = !SelectedOrder.IsImmutable || CanMainEditCompleted;
+                        var canEditLinePrices = !SelectedOrder.IsImmutable || CanAdjustCompletedOrder;
+                        var canEditOrderDates = SelectedOrder.Status != "CANCELLED" && (!SelectedOrder.IsImmutable || CanAdjustCompletedOrder || SelectedOrder.HasMissingImei);
                         <div style="margin-top:1rem;border-top:1px solid #e2e8f0;padding-top:0.85rem">
                             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.6rem">
                                 <h3 style="font-size:0.95rem;margin:0">Chi tiết mặt hàng, Đơn giá bán &amp; Kích hoạt IMEI</h3>
                                 <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;background:#eff6ff;padding:0.45rem 0.85rem;border-radius:8px;border:1px solid #bfdbfe">
                                     <label style="margin:0;display:flex;align-items:center;gap:0.4rem;font-weight:600;color:#1e3a8a">
                                         <span>📅 Ngày kích hoạt *:</span>
-                                        <input type="date" @bind="activationDateInput" @bind:after="OnActivationDateInputChanged" disabled="@(SelectedOrder.Status == "CANCELLED")" style="width:auto;padding:0.25rem 0.5rem;height:auto;background:#fff" />
+                                        <input type="date" @bind="activationDateInput" @bind:after="OnActivationDateInputChanged" disabled="@(!canEditOrderDates)" style="width:auto;padding:0.25rem 0.5rem;height:auto;background:#fff" />
                                     </label>
                                     <label style="margin:0;display:flex;align-items:center;gap:0.4rem;font-weight:600;color:#15803d">
-                                        <span>⏳ Ngày hết hạn *:</span>
-                                        <input type="date" @bind="completedOrderExpiresInput" disabled="@(SelectedOrder.Status == "CANCELLED")" style="width:auto;padding:0.25rem 0.5rem;height:auto;background:#fff;border-color:#15803d;font-weight:700" />
+                                        <span>⏳ Ngày hết hạn TB *:</span>
+                                        <input type="date" @bind="completedOrderExpiresInput" @bind:after="OnCompletedExpiresInputChanged" disabled="@(!canEditOrderDates)" style="width:auto;padding:0.25rem 0.5rem;height:auto;background:#fff;border-color:#15803d;font-weight:700" />
                                     </label>
+                                    @if(CanAdjustCompletedOrder)
+                                    {
+                                        <div style="display:flex;gap:4px;align-items:center">
+                                            <button type="button" class="btn secondary btn-sm" style="padding:2px 7px;font-size:11px" data-confirm="none" title="Tính lại hạn = Ngày kích hoạt + 12 tháng" @onclick="() => QuickSetCompletedExpiryFromActivation(12)">+12T</button>
+                                            <button type="button" class="btn secondary btn-sm" style="padding:2px 7px;font-size:11px" data-confirm="none" title="Tính lại hạn = Ngày kích hoạt + 24 tháng" @onclick="() => QuickSetCompletedExpiryFromActivation(24)">+24T</button>
+                                        </div>
+                                    }
                                 </div>
                             </div>
 
@@ -2308,10 +2328,22 @@
                     }
                     else if(SelectedOrder.OrderKind == "RENEWAL")
                     {
+                        @if((canAdjustCompletedOrder || isMainDev) && (!SelectedOrder.IsAccountingLocked || isMainDev) && SelectedOrder.Status != "CANCELLED")
+                        {
+                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu cập nhật Đơn gia hạn &amp; Ngày hết hạn" data-confirm-msg="@($"Lưu cập nhật Thời gian gia hạn (Ngày hết hạn), thông tin xe và đơn giá cho Đơn gia hạn {SelectedOrder.Code}, đồng bộ sang Thiết bị & Kế toán và ghi Log hệ thống?")" @onclick="SaveRenewalOrderChanges">
+                                💾 Lưu cập nhật Đơn gia hạn &amp; Ngày hết hạn
+                            </button>
+                        }
                         @if(isMainDev)
                         {
                             <button type="button" class="btn secondary" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="Xác nhận Hủy &amp; Xóa cứng Đơn gia hạn" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa cứng Đơn gia hạn {SelectedOrder.Code}, khôi phục hạn cũ của thiết bị và xóa hóa đơn gia hạn liên quan không?")" @onclick="Cancel">
-                                🗑 Xóa cứng Đơn gia hạn &amp; Khôi phục hạn cũ
+                                🗑 Hủy &amp; Xóa cứng Đơn GH
+                            </button>
+                        }
+                        else if(canSoftDeleteOrder && !SelectedOrder.IsAccountingLocked && SelectedOrder.Status != "CANCELLED")
+                        {
+                            <button type="button" class="btn secondary" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="Xác nhận Xóa mềm Đơn gia hạn" data-confirm-msg="@($"Xóa mềm Đơn gia hạn {SelectedOrder.Code}, khôi phục hạn cũ của xe và hủy chứng từ kế toán liên quan?")" @onclick="() => QuickSoftDeleteOrder(SelectedOrder.Id)">
+                                🗑 Xóa mềm Đơn gia hạn
                             </button>
                         }
                     }
@@ -2322,39 +2354,18 @@
                         <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Hoàn thành đơn hàng" data-confirm-msg="@($"Hoàn thành đơn hàng {SelectedOrder.Code} ({(noDeductStock ? "Không trừ kho - Hãng" : "Trừ tồn kho & ghi nhận công nợ")})?")" @onclick="Complete">3. Hoàn thành đơn @(noDeductStock ? "(Không trừ kho)" : "(Trừ tồn kho)")</button>
                         <button type="button" class="btn secondary" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="@(isMainDev ? "Xác nhận Hủy & Xóa cứng đơn hàng" : "Xác nhận Hủy đơn hàng")" data-confirm-msg="@(isMainDev ? $"Xóa cứng đơn hàng {SelectedOrder.Code}?" : $"Hủy đơn hàng {SelectedOrder.Code}?")" @onclick="Cancel">@(isMainDev ? "🗑 Hủy & Xóa cứng" : "Hủy đơn")</button>
                     }
-                    else if(SelectedOrder.OrderKind == "RENEWAL")
-                    {
-                        @if((!SelectedOrder.IsAccountingLocked || isMainDev) && SelectedOrder.Status != "CANCELLED")
-                        {
-                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu cập nhật Đơn gia hạn &amp; Ngày hết hạn" data-confirm-msg="@($"Lưu cập nhật Thời gian gia hạn (Ngày hết hạn), thông tin xe và đơn giá cho Đơn gia hạn {SelectedOrder.Code}, đồng bộ sang Thiết bị & Kế toán và ghi Log hệ thống?")" @onclick="SaveRenewalOrderChanges">
-                                💾 Lưu cập nhật Đơn gia hạn &amp; Ngày hết hạn
-                            </button>
-                        }
-                        @if(isMainDev)
-                        {
-                            <button type="button" class="btn secondary" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="Xác nhận Hủy &amp; Xóa cứng Đơn gia hạn" data-confirm-msg="@($"Xóa cứng Đơn gia hạn {SelectedOrder.Code} và khôi phục mốc hạn cũ cho thiết bị?")" @onclick="Cancel">
-                                🗑 Hủy &amp; Xóa cứng Đơn GH
-                            </button>
-                        }
-                        else if(canSoftDeleteOrder && !SelectedOrder.IsAccountingLocked)
-                        {
-                            <button type="button" class="btn secondary" style="color:#dc2626;border-color:#fecaca" data-confirm="delete" data-confirm-title="Xác nhận Xóa mềm Đơn gia hạn" data-confirm-msg="@($"Xóa mềm Đơn gia hạn {SelectedOrder.Code}, khôi phục hạn cũ của xe và hủy chứng từ kế toán liên quan?")" @onclick="() => QuickSoftDeleteOrder(SelectedOrder.Id)">
-                                🗑 Xóa mềm Đơn gia hạn
-                            </button>
-                        }
-                    }
                     else if(SelectedOrder.IsImmutable)
                     {
-                        @if(CanMainEditCompleted)
+                        @if(CanAdjustCompletedOrder)
                         {
-                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu điều chỉnh đơn hoàn thành &amp; Đồng bộ luồng sau" data-confirm-msg="@($"Lưu điều chỉnh đơn hoàn thành {SelectedOrder.Code} và cập nhật đồng bộ sang Hóa đơn công nợ, Hoa hồng và Thiết bị?")" @onclick="SaveMainCompletedOrder">
+                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu điều chỉnh đơn hoàn thành &amp; Đồng bộ luồng sau" data-confirm-msg="@($"Lưu điều chỉnh đơn hoàn thành {SelectedOrder.Code} và cập nhật đồng bộ sang Hóa đơn công nợ, Hoa hồng và Ngày hết hạn Thiết bị?")" @onclick="SaveMainCompletedOrder">
                                 💾 Lưu điều chỉnh đơn hoàn thành &amp; Đồng bộ Công nợ / Thiết bị
                             </button>
                         }
-                        else
+                        else if(SelectedOrder.HasMissingImei || (!SelectedOrder.IsAccountingLocked && SelectedOrder.Status != "CANCELLED"))
                         {
-                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật thông tin đơn đã hoàn thành" data-confirm-msg="@($"Lưu cập nhật / bổ sung IMEI, biển số, hạn và ghi chú cho đơn {SelectedOrder.Code}?")" @onclick="SaveCompletedOrderImeis">
-                                💾 @(SelectedOrder.HasMissingImei ? $"Lưu & Kích hoạt IMEI bổ sung ({SelectedOrder.MissingImeiCount} thiết bị)" : "Lưu cập nhật IMEI / Biển số / Hạn / Ghi chú")
+                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật thông tin đơn đã hoàn thành" data-confirm-msg="@($"Lưu cập nhật / bổ sung IMEI, biển số và ghi chú cho đơn {SelectedOrder.Code}?")" @onclick="SaveCompletedOrderImeis">
+                                💾 @(SelectedOrder.HasMissingImei ? $"Lưu & Kích hoạt IMEI bổ sung ({SelectedOrder.MissingImeiCount} thiết bị)" : "Lưu cập nhật IMEI / Biển số / Ghi chú")
                             </button>
                         }
                         @if(isMainDev)
@@ -2619,7 +2630,7 @@
     private sealed class LineReportInput { public string Imei { get; set; } = ""; public string PlateNo { get; set; } = ""; public string VinNo { get; set; } = ""; }
     private static readonly string[] orderLogTables = ["v7_orders", "v7_order_lines", "v7_order_events", "v7_stock_effects", "renewals"];
     private static readonly string[] orderAuditEntities = ["V7_ORDER", "ORDER", "SALE_ORDER", "RENEWAL"];
-    private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder, canToggleCompletedStock;
+    private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder, canToggleCompletedStock, canAdjustCompletedOrder, completedExpiryManuallyChanged;
     private string workflowHelpTab = "TYPES";
     private string? logInitialTable;
     private long? logInitialRecordId;
@@ -2716,8 +2727,8 @@
     private bool EffectiveCreateNoInstallFee => createOrderKind == "COMMERCIAL" || createNoInstallFee;
     private CustomerVm? SelectedCustomer => customers.FirstOrDefault(x => x.Id == customer);
     private V7Order? SelectedOrder => orders.FirstOrDefault(x => x.Id == selected);
-    private bool CanMainEditCompleted => isMainDev && SelectedOrder is { IsImmutable: true, IsAccountingLocked: false } && SelectedOrder.OrderKind != "RENEWAL";
-    private bool IsOrderFieldsLocked => SelectedOrder is not null && SelectedOrder.IsImmutable && !CanMainEditCompleted;
+    private bool CanAdjustCompletedOrder => (canAdjustCompletedOrder || isMainDev) && SelectedOrder is { IsImmutable: true } && (!SelectedOrder.IsAccountingLocked || isMainDev) && SelectedOrder.OrderKind != "RENEWAL";
+    private bool IsOrderFieldsLocked => SelectedOrder is not null && SelectedOrder.IsImmutable && !CanAdjustCompletedOrder;
 
     private List<DeviceVm> PreDeclaredDevices => allDevices.Where(d => d.IsPreDeclared).ToList();
     private List<DeviceVm> ActiveDevicesForRenew => allDevices.Where(d => !d.IsPreDeclared).ToList();
@@ -2928,6 +2939,7 @@
         {
             actor = await Gate.RequireAsync(Permissions.OrdersView);
             isMainDev = Orders.IsMainDeveloperActor(actor);
+            canAdjustCompletedOrder = await Gate.CanAsync(Permissions.OrdersAdjustCompleted) || Orders.CanAdjustCompletedOrderActor(actor);
             canTransferOnRenew = Db.CanTransferDeviceOnRenewUser(actor);
             canSoftDeleteOrder = Orders.IsAdminActor(actor) || canTransferOnRenew;
             canToggleCompletedStock = Orders.CanToggleCompletedOrderStockActor(actor);
@@ -2935,6 +2947,7 @@
         catch
         {
             isMainDev = false;
+            canAdjustCompletedOrder = false;
             canTransferOnRenew = false;
             canSoftDeleteOrder = false;
             canToggleCompletedStock = false;
@@ -3718,6 +3731,7 @@
                 completedOrderExpiresInput = devExpDt.Date;
             else
                 completedOrderExpiresInput = activationDateInput.AddMonths((int)editDurationMonths);
+            completedExpiryManuallyChanged = false;
 
             SyncSelectedOrderLines();
         }
@@ -3726,6 +3740,22 @@
     private void OnActivationDateInputChanged()
     {
         completedOrderExpiresInput = activationDateInput.AddMonths((int)(editDurationMonths > 0 ? editDurationMonths : 12));
+        completedExpiryManuallyChanged = true;
+    }
+
+    private void OnCompletedExpiresInputChanged()
+    {
+        completedExpiryManuallyChanged = true;
+    }
+
+    private void QuickSetCompletedExpiryFromActivation(int months)
+    {
+        if (months > 0)
+        {
+            editDurationMonths = months;
+            completedOrderExpiresInput = activationDateInput.AddMonths(months);
+            completedExpiryManuallyChanged = true;
+        }
     }
 
     private void SyncSelectedOrderLines()
@@ -3873,7 +3903,12 @@
     }
 
     private void OnEditNoInstallFeeChanged() => RequoteCompletedLinesFromGroup();
-    private void OnEditDurationChanged() => RequoteCompletedLinesFromGroup();
+    private void OnEditDurationChanged()
+    {
+        completedOrderExpiresInput = activationDateInput.AddMonths((int)(editDurationMonths > 0 ? editDurationMonths : 12));
+        completedExpiryManuallyChanged = true;
+        RequoteCompletedLinesFromGroup();
+    }
 
     private void OnEditCustomerChanged()
     {
@@ -4309,6 +4344,7 @@
         var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy đơn hàng.");
         var effCustId = editCustomerId > 0 ? editCustomerId : o.CustomerId;
         var actDateStr = activationDateInput.ToString("yyyy-MM-dd");
+        var customExpStr = completedOrderExpiresInput.ToString("yyyy-MM-dd");
         var lineEdits = o.Lines.Select(ln =>
         {
             var rep = GetOrCreateLineReport(ln);
@@ -4336,11 +4372,13 @@
             editSellerId > 0 ? editSellerId : null,
             editSaleSource,
             actDateStr,
-            lineEdits);
+            lineEdits,
+            customExpiresDate: customExpStr,
+            forceSyncDeviceExpiry: completedExpiryManuallyChanged);
 
         showOrderModal = false;
         var newTotal = lineEdits.Sum(le => (le.UnitPriceOverride ?? 0) * (o.Lines.FirstOrDefault(x => x.Id == le.LineId)?.Quantity ?? 1));
-        return $"Đã cập nhật đơn hoàn thành {o.Code} (Tổng tiền: {newTotal:N0} ₫) và đồng bộ Hóa đơn công nợ, Hoa hồng & Thiết bị!";
+        return $"Đã điều chỉnh đơn hoàn thành {o.Code} (Tổng tiền: {newTotal:N0} ₫ · Hạn TB: {completedOrderExpiresInput:dd/MM/yyyy}) và đồng bộ Công nợ, Hoa hồng & Thiết bị!";
     });
 
     private Task SaveRenewalOrderChanges() => Act(actor =>
