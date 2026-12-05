@@ -377,6 +377,23 @@
                                         </div>
                                     </div>
                                 </div>
+                                @if(renewRecordSupplierDebt)
+                                {
+                                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;padding:8px 12px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px">
+                                        <div style="color:#334155">
+                                            💡 <strong>Hỗ trợ nhiều mức giá NCC:</strong> Chỉnh trực tiếp trên từng xe bên dưới hoặc áp nhanh 1 mức giá trả NCC cho cả lô (mức giá chỉnh tay được <strong>khóa Snapshot cố định</strong> theo đơn, không bị ghi đè khi đổi bảng giá NCC về sau).
+                                        </div>
+                                        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                                            <span style="font-weight:650;color:#0369a1">Áp nhanh Giá trả NCC cả lô:</span>
+                                            <input type="number" min="0" step="1000" @bind="bulkRenewSupplierCostInput" placeholder="VD: 380000" style="width:130px;min-height:30px;padding:3px 8px;font-weight:700;color:#0369a1" />
+                                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ApplyRenewCostToAllSelected(bulkRenewSupplierCostInput)">Áp cả @selectedDevs.Count xe</button>
+                                            @if(manuallyEditedRenewCosts.Count > 0)
+                                            {
+                                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetAllRenewCustomCosts">↺ Khôi phục chuẩn Bảng giá NCC</button>
+                                            }
+                                        </div>
+                                    </div>
+                                }
                                 <div class="table-wrap">
                                     <table>
                                         <thead>
@@ -448,8 +465,8 @@
                                                             }
                                                         </select>
                                                         <div style="display:flex;gap:4px;align-items:center">
-                                                            <input type="number" min="0" step="1000" disabled="@(!renewRecordSupplierDebt)" value="@curCost" @onchange="e => SetRenewCustomCost(sd.ActivationId, e.Value?.ToString())" placeholder="Nhập giá GH NCC..." style="font-weight:700;max-width:125px;color:#0369a1" />
-                                                            @if(curCost != supQuote.TotalCostVnd)
+                                                            <input type="number" min="0" step="1000" disabled="@(!renewRecordSupplierDebt)" value="@curCost" @onchange="e => SetRenewCustomCost(sd.ActivationId, e.Value?.ToString())" placeholder="Nhập giá GH NCC..." style="font-weight:700;max-width:125px;color:#0369a1;border-color:@(manuallyEditedRenewCosts.Contains(sd.ActivationId) || curCost != supQuote.TotalCostVnd ? "#0284c7" : "#cbd5e1")" />
+                                                            @if(manuallyEditedRenewCosts.Contains(sd.ActivationId) || curCost != supQuote.TotalCostVnd)
                                                             {
                                                                 <button type="button" class="btn secondary btn-sm" title="Khôi phục giá chuẩn Bảng giá NCC" data-confirm="none" @onclick="() => ResetRenewCustomCost(sd.ActivationId)">↺</button>
                                                             }
@@ -458,8 +475,10 @@
                                                                 <button type="button" class="btn secondary btn-sm" title="Áp mức giá trả NCC này cho toàn bộ xe trong đơn" data-confirm="none" @onclick="() => ApplyRenewCostToAllSelected(curCost)">Áp tất cả</button>
                                                             }
                                                         </div>
-                                                        <small style="color:@(supQuote.TotalCostVnd > 0 ? "#0369a1" : "#d97706")">
-                                                            @(supQuote.TotalCostVnd > 0 ? $"Chuẩn NCC: {supQuote.TotalCostVnd:N0} ₫" : "Chưa có số bảng giá (nhập tay)")
+                                                        <small style="color:@(manuallyEditedRenewCosts.Contains(sd.ActivationId) || curCost != supQuote.TotalCostVnd ? "#0f766e" : supQuote.TotalCostVnd > 0 ? "#0369a1" : "#d97706");font-weight:@(manuallyEditedRenewCosts.Contains(sd.ActivationId) || curCost != supQuote.TotalCostVnd ? "700" : "400")">
+                                                            @(manuallyEditedRenewCosts.Contains(sd.ActivationId) || curCost != supQuote.TotalCostVnd
+                                                                ? $"🔒 Giá chỉnh riêng (Chuẩn NCC: {supQuote.TotalCostVnd:N0} ₫)"
+                                                                : supQuote.TotalCostVnd > 0 ? $"Chuẩn NCC: {supQuote.TotalCostVnd:N0} ₫" : "Chưa có số bảng giá (nhập tay)")
                                                         </small>
                                                     </td>
                                                     <td>
@@ -2675,6 +2694,8 @@
     private readonly Dictionary<long, long> renewCustomPrices = [];
     private readonly Dictionary<long, long> renewCustomCosts = [];
     private readonly Dictionary<long, long> renewCustomSuppliers = [];
+    private readonly HashSet<long> manuallyEditedRenewCosts = [];
+    private long bulkRenewSupplierCostInput = 0;
 
     // Edit / Process form state
     private long selected, warehouse, installerEmployeeId, editDurationMonths = 12, editSellerId, editCustomerId;
@@ -3117,6 +3138,7 @@
         renewCustomPrices.Clear();
         renewCustomCosts.Clear();
         renewCustomSuppliers.Clear();
+        manuallyEditedRenewCosts.Clear();
     }
 
     private void OnRenewTargetCustomerChanged()
@@ -3138,7 +3160,8 @@
             {
                 renewCustomPrices[id] = QuoteSingleRenewalAutoPrice(dv);
                 var sq = QuoteSingleRenewalSupplierCost(dv);
-                renewCustomCosts[id] = sq.TotalCostVnd;
+                if (!manuallyEditedRenewCosts.Contains(id))
+                    renewCustomCosts[id] = sq.TotalCostVnd;
                 if (!renewCustomSuppliers.ContainsKey(id) && sq.SupplierId is > 0)
                     renewCustomSuppliers[id] = sq.SupplierId.Value;
             }
@@ -3202,7 +3225,10 @@
     private void SetRenewCustomCost(long actId, string? raw)
     {
         if (long.TryParse((raw ?? "").Trim(), out var v) && v >= 0)
+        {
             renewCustomCosts[actId] = v;
+            manuallyEditedRenewCosts.Add(actId);
+        }
     }
 
     private void SetRenewCustomSupplier(DeviceVm dv, string? raw)
@@ -3210,7 +3236,7 @@
         if (long.TryParse((raw ?? "").Trim(), out var supId) && supId >= 0)
         {
             renewCustomSuppliers[dv.ActivationId] = supId;
-            if (supId > 0)
+            if (supId > 0 && !manuallyEditedRenewCosts.Contains(dv.ActivationId))
             {
                 var sq = QuoteSingleRenewalSupplierCost(dv, supId);
                 if (sq.TotalCostVnd > 0)
@@ -3221,15 +3247,31 @@
 
     private void ResetRenewCustomCost(long actId)
     {
+        manuallyEditedRenewCosts.Remove(actId);
         var dv = ActiveDevicesForRenew.FirstOrDefault(x => x.ActivationId == actId);
         if (dv is not null)
             renewCustomCosts[actId] = QuoteSingleRenewalSupplierCost(dv).TotalCostVnd;
     }
 
+    private void ResetAllRenewCustomCosts()
+    {
+        manuallyEditedRenewCosts.Clear();
+        foreach (var id in selectedRenewIds.ToList())
+        {
+            var dv = ActiveDevicesForRenew.FirstOrDefault(x => x.ActivationId == id);
+            if (dv is not null)
+                renewCustomCosts[id] = QuoteSingleRenewalSupplierCost(dv).TotalCostVnd;
+        }
+    }
+
     private void ApplyRenewCostToAllSelected(long cost)
     {
+        var valid = Math.Max(0, cost);
         foreach (var id in selectedRenewIds)
-            renewCustomCosts[id] = Math.Max(0, cost);
+        {
+            renewCustomCosts[id] = valid;
+            manuallyEditedRenewCosts.Add(id);
+        }
     }
 
     private void ApplyRenewPriceToAllSelected(long price)
@@ -3251,12 +3293,14 @@
             var supQ = QuoteSingleRenewalSupplierCost(sd);
             var curCost = GetRenewCustomCost(sd.ActivationId, supQ.TotalCostVnd);
             var curSup = GetRenewCustomSupplier(sd.ActivationId, supQ.SupplierId ?? 0);
+            var isCustCost = manuallyEditedRenewCosts.Contains(sd.ActivationId) || curCost != supQ.TotalCostVnd;
             return new V7RenewalLineDraft(
                 sd.ActivationId,
                 CustomPriceVnd: curP,
                 CustomNewExpiry: renewExpiryMode == "MILESTONE" ? renewMilestoneDate.ToString("yyyy-MM-dd") : null,
                 CustomCostVnd: curCost,
-                SupplierId: curSup > 0 ? curSup : null);
+                SupplierId: curSup > 0 ? curSup : null,
+                IsCustomCost: isCustCost);
         }).ToList();
 
         var pickedSeller = sellerChoices.FirstOrDefault(s => s.Id == renewSellerId);
@@ -3279,6 +3323,7 @@
         renewCustomPrices.Clear();
         renewCustomCosts.Clear();
         renewCustomSuppliers.Clear();
+        manuallyEditedRenewCosts.Clear();
         renewNotes = "";
         selected = ordId;
         showCreateModal = false;

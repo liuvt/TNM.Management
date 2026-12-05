@@ -729,8 +729,13 @@ public static class GroupPriceResolver
             Exec(c, tx, "ALTER TABLE v7_orders ADD COLUMN record_supplier_debt INTEGER NOT NULL DEFAULT 1");
 
         var lineCols = TableCols(c, tx, "v7_order_lines");
-        if (lineCols.Count > 0 && !lineCols.Contains("supplier_id"))
-            Exec(c, tx, "ALTER TABLE v7_order_lines ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)");
+        if (lineCols.Count > 0)
+        {
+            if (!lineCols.Contains("supplier_id"))
+                Exec(c, tx, "ALTER TABLE v7_order_lines ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)");
+            if (!lineCols.Contains("is_custom_cost"))
+                Exec(c, tx, "ALTER TABLE v7_order_lines ADD COLUMN is_custom_cost INTEGER NOT NULL DEFAULT 0");
+        }
 
         var renCols = TableCols(c, tx, "renewals");
         if (renCols.Count > 0)
@@ -741,6 +746,8 @@ public static class GroupPriceResolver
                 Exec(c, tx, "ALTER TABLE renewals ADD COLUMN renewal_cost_vnd INTEGER NOT NULL DEFAULT 0");
             if (!renCols.Contains("record_supplier_debt"))
                 Exec(c, tx, "ALTER TABLE renewals ADD COLUMN record_supplier_debt INTEGER NOT NULL DEFAULT 1");
+            if (!renCols.Contains("is_custom_cost"))
+                Exec(c, tx, "ALTER TABLE renewals ADD COLUMN is_custom_cost INTEGER NOT NULL DEFAULT 0");
         }
     }
 
@@ -1033,6 +1040,10 @@ public static class GroupPriceResolver
                 var paid = Scalar(c, tx, $"SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$i {(hasInvDeleted ? "AND deleted_at IS NULL" : "")}", ("$i", primary.InvId));
                 var offset = Scalar(c, tx, "SELECT COALESCE(offset_vnd,0) FROM invoices WHERE id=$i", ("$i", primary.InvId));
                 var settled = paid + offset;
+                if (!isMainDev && settled > 0 && totalSupCost < settled)
+                {
+                    throw new InvalidOperationException($"Chứng từ công nợ NCC ({supName}) của đơn {ordCode} đã thanh toán / cấn trừ {settled:N0} ₫, không thể điều chỉnh giảm tổng giá trả NCC xuống {totalSupCost:N0} ₫ thấp hơn số tiền đã chi.");
+                }
                 var nextSt = totalSupCost <= 0 ? "PAID" : (settled <= 0 ? "OPEN" : (settled >= totalSupCost ? "PAID" : "PARTIAL"));
                 var keepIssued = !string.IsNullOrWhiteSpace(primary.IssuedAt) && primary.IssuedAt.StartsWith(renStr, StringComparison.Ordinal)
                     ? primary.IssuedAt
@@ -1164,10 +1175,19 @@ public static class GroupPriceResolver
 
             var renDateParsed = DateTime.ParseExact(renStr, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
-            var lines = new List<(long LineId, long ProdId, long CurCost, long CurSupId, string PrevExp, string NextExp, long StockUnitId, long RenId)>();
+            var hasAllocatedPurPayment = Scalar(c, tx, $@"
+                SELECT COUNT(*)
+                FROM payment_allocations pa
+                JOIN invoices inv ON inv.id = pa.invoice_id
+                WHERE inv.v7_order_id = $o
+                  AND inv.invoice_type = 'PURCHASE'
+                  {(hasDeleted ? "AND inv.deleted_at IS NULL AND pa.deleted_at IS NULL" : "")}", ("$o", ord.OrdId)) > 0;
+
+            var lines = new List<(long LineId, long ProdId, long CurCost, long CurSupId, string PrevExp, string NextExp, long StockUnitId, long RenId, bool IsCustomCost)>();
             using (var lq = Cmd(c, tx, $@"
                 SELECT id, product_id, COALESCE(unit_cost_snapshot_vnd, 0), COALESCE(supplier_id, 0),
-                       COALESCE(prev_expiry, ''), COALESCE(new_expiry, ''), COALESCE(stock_unit_id, 0), COALESCE(renewal_id, 0)
+                       COALESCE(prev_expiry, ''), COALESCE(new_expiry, ''), COALESCE(stock_unit_id, 0), COALESCE(renewal_id, 0),
+                       COALESCE(is_custom_cost, 0)
                 FROM v7_order_lines
                 WHERE order_id = $o {(hasDeleted ? "AND deleted_at IS NULL" : "")}
                 ORDER BY id ASC", ("$o", ord.OrdId)))
@@ -1176,7 +1196,7 @@ public static class GroupPriceResolver
                 while (lr.Read())
                 {
                     lines.Add((lr.GetInt64(0), lr.GetInt64(1), lr.GetInt64(2), lr.GetInt64(3),
-                               lr.GetString(4), lr.GetString(5), lr.GetInt64(6), lr.GetInt64(7)));
+                               lr.GetString(4), lr.GetString(5), lr.GetInt64(6), lr.GetInt64(7), lr.GetInt64(8) == 1));
                 }
             }
 
@@ -1205,9 +1225,14 @@ public static class GroupPriceResolver
                         ("$s", nextSupId), ("$g", recalculateSupplierGroupId.Value)) > 0;
                 }
 
-                if ((ln.CurCost <= 0 && quote.TotalCostVnd > 0) || (belongsToRecalcGroup && quote.TotalCostVnd != ln.CurCost))
+                // Bảo vệ tuyệt đối các dòng người dùng đã chủ động chỉnh giá NCC trên đơn (IsCustomCost == true)
+                // hoặc các đơn đã phát sinh phiếu chi phân bổ thanh toán (hasAllocatedPurPayment == true)
+                if (!ln.IsCustomCost && !hasAllocatedPurPayment)
                 {
-                    nextCost = quote.TotalCostVnd;
+                    if ((ln.CurCost <= 0 && quote.TotalCostVnd > 0) || (belongsToRecalcGroup && quote.TotalCostVnd != ln.CurCost))
+                    {
+                        nextCost = quote.TotalCostVnd;
+                    }
                 }
 
                 if (nextSupId != ln.CurSupId || nextCost != ln.CurCost)

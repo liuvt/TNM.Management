@@ -1381,9 +1381,16 @@ public static class FlowTester
                 var f14Line = v7Orders.List().First(o => o.Id == f14NewOrdId).Lines[0];
                 v7Orders.UpdateRenewalOrder(
                     keToanUserId, f14NewOrdId, "2026-12-04", seller2Id, null, "Cập nhật giá GH NCC",
-                    [new V7RenewalOrderLineUpdate(f14Line.Id, f14Line.PrevExpiry, f14Line.NewExpiry, 960_000, f14Line.PlateNo, f14Line.VinNo, CustomCostVnd: 450_000)]);
+                    [new V7RenewalOrderLineUpdate(f14Line.Id, f14Line.PrevExpiry, f14Line.NewExpiry, 960_000, f14Line.PlateNo, f14Line.VinNo, CustomCostVnd: 450_000, IsCustomCost: true)]);
                 Assert(db.Invoices().First(i => i.RefCode == f14NewCode && i.Type == "PURCHASE").Total == 450_000,
                     "Khi sửa Giá trả NCC trên Đơn gia hạn chưa chốt số, chứng từ GNCC bên Kế toán phải cập nhật đồng bộ sang 450.000 ₫.");
+
+                // 4) Khi đổi Bảng giá NCC sang mức mới (490k): đơn tiêu chuẩn (f14NovCode) tự cập nhật 490k, NHƯNG đơn đã chỉnh tay riêng (f14NewCode = 450k) PHẢI ĐƯỢC BẢO VỆ SNAPSHOT KHÔNG BỊ GHI ĐÈ!
+                catalog.SetSupplierGroupPrice(ownerId, supGroupId, f14ProdId, 500_000, DateTime.Today, renewalCost: 490_000);
+                db.SyncHistoricalRenewalSupplierDebt(supGroupId, keToanUserId);
+                Assert(db.Invoices().First(i => i.RefCode == f14NewCode && i.Type == "PURCHASE").Total == 450_000 &&
+                       db.Invoices().First(i => i.RefCode == f14NovCode && i.Type == "PURCHASE").Total == 490_000,
+                    "Đơn gia hạn đã chỉnh tay Giá NCC riêng (450k) phải được khóa bảo vệ Snapshot, tuyệt đối không bị ghi đè khi đổi Bảng giá NCC!");
 
                 // Dọn sạch các đơn test F14 trước khi chạy đối soát cuối bước
                 v7Orders.SoftDeleteOrder(ownerId, f14NewOrdId);
