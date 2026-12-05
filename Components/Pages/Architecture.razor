@@ -527,7 +527,6 @@
         if (item.Key == "admin-security")
         {
             if (effectivePermissions.Contains(Permissions.UsersView)) return "/admin/users";
-            if (effectivePermissions.Contains(Permissions.WarehouseScopeManage)) return "/admin/warehouses";
             if (effectivePermissions.Contains(Permissions.ArchitectureView)) return "/admin/flow-tester";
         }
         return item.PrimaryHref;
@@ -841,7 +840,7 @@
             [
                 "Mỗi kho mới tạo sẽ tự động sinh sẵn vị trí mặc định 'MAIN' để có thể nhập kho số lượng ngay lập tức."
             ],
-            DataFlow: "Lưu tại warehouse_areas, warehouses & warehouse_locations → Phục vụ phân quyền phạm vi kho (/admin/warehouses) và điều phối tại (/inventory), (/sales-orders)."),
+            DataFlow: "Lưu tại warehouse_areas, warehouses & warehouse_locations → Phục vụ quản lý tồn kho và điều phối tại (/inventory), (/sales-orders)."),
 
         ["quantity-counts"] = new(
             Key: "quantity-counts",
@@ -1059,26 +1058,24 @@
         ["admin-security"] = new(
             Key: "admin-security",
             Category: "5. HỆ THỐNG, PHÂN QUYỀN & TRUY VẾT LOG",
-            Title: "Tài khoản & Phân quyền RBAC, Phạm vi Kho, Kiểm thử luồng",
-            RouteLabel: "/admin/users · /admin/warehouses · /admin/flow-tester",
+            Title: "Tài khoản & Phân quyền RBAC, Kiểm thử luồng",
+            RouteLabel: "/admin/users · /admin/flow-tester",
             PrimaryHref: "/admin/users",
-            TabBadge: "RBAC · Kho · E2E Test",
+            TabBadge: "RBAC · E2E Test",
             Actor: "Main / Chủ sở hữu (Owner) / Quản trị viên (Admin)",
-            Summary: "Quản lý tài khoản nhân sự, 6 vai trò mẫu + quyền riêng (Allow/Inherit/Deny), khóa cứng quyền Log hệ thống, giới hạn phạm vi kho và chạy kiểm thử tự động 15 bước.",
-            Purpose: "Kiểm soát bảo mật đa tầng ở cả giao diện lẫn máy chủ: mỗi tài khoản chỉ truy cập đúng chức năng và đúng kho hàng được phân công; thu hồi phiên đăng nhập cũ tức thì khi đổi quyền.",
-            RequiredAnyPermissions: [Permissions.WarehouseScopeManage, Permissions.UsersView, Permissions.ArchitectureView],
-            DetailPermissionKeys: [Permissions.UsersView, Permissions.UsersManage, Permissions.RolesManage, Permissions.UsersPermissions, Permissions.WarehouseScopeManage, Permissions.ArchitectureView],
+            Summary: "Quản lý tài khoản nhân sự, 6 vai trò mẫu + quyền riêng (Allow/Inherit/Deny), khóa cứng quyền Log hệ thống và chạy kiểm thử tự động toàn luồng.",
+            Purpose: "Kiểm soát bảo mật đa tầng ở cả giao diện lẫn máy chủ: mỗi tài khoản chỉ truy cập đúng chức năng được phân công; thu hồi phiên đăng nhập cũ tức thì khi đổi quyền.",
+            RequiredAnyPermissions: [Permissions.UsersView, Permissions.ArchitectureView],
+            DetailPermissionKeys: [Permissions.UsersView, Permissions.UsersManage, Permissions.RolesManage, Permissions.UsersPermissions, Permissions.ArchitectureView],
             Tabs:
             [
                 new("Tài khoản & quyền (/admin/users)", "Tạo/sửa/khóa tài khoản, gán vai trò mẫu (ADMIN, MANAGER, ACCOUNTANT, WAREHOUSE, CSKH, TECH) và tinh chỉnh quyền cá nhân; các quyền Xem Log được đánh dấu khóa cố định '🔒 Cố định: Main / Owner / Admin'."),
-                new("Phạm vi kho (/admin/warehouses)", "Giới hạn tài khoản nhân viên chỉ được thao tác trên toàn bộ kho (ALL) hoặc các kho chỉ định (SELECTED)."),
-                new("Kiểm thử luồng tự động (/admin/flow-tester)", "Chạy bộ kiểm thử End-to-End 15 bước trên môi trường Sandbox cô lập (từ khởi tạo DB, phân quyền, kho, đơn hàng SO, gia hạn, thu/chi sổ quỹ đến chống xóa cứng) mà không chạm vào dữ liệu thật.")
+                new("Kiểm thử luồng tự động (/admin/flow-tester)", "Chạy bộ kiểm thử End-to-End trên môi trường Sandbox cô lập (từ khởi tạo DB, phân quyền, kho, đơn hàng SO, gia hạn, thu/chi sổ quỹ đến chống xóa cứng) mà không chạm vào dữ liệu thật.")
             ],
             Steps:
             [
                 "Vào 'Tài khoản & quyền' (/admin/users) → bấm '+ Tạo tài khoản' hoặc 'Phân quyền / Sửa' trên dòng nhân sự → gán vai trò mẫu và lưu phân quyền.",
-                "Vào 'Phạm vi kho' (/admin/warehouses) khi cần giới hạn thủ kho chi nhánh chỉ thao tác trên kho được giao.",
-                "Vào 'Kiểm thử luồng' (/admin/flow-tester) để kiểm tra tự động 15 kịch bản nghiệp vụ cốt lõi bất kỳ lúc nào."
+                "Vào 'Kiểm thử luồng' (/admin/flow-tester) để kiểm tra tự động các kịch bản nghiệp vụ cốt lõi bất kỳ lúc nào."
             ],
             Notes:
             [
@@ -1236,23 +1233,23 @@
         ["mod-06"] = new(
             Key: "mod-06",
             Category: "PHÂN HỆ CỐT LÕI 06",
-            Title: "06. Bảo mật RBAC, Giới hạn Kho & Hộp thoại Xem Log cố định",
-            RouteLabel: "/admin/users · /admin/warehouses · 📋 Xem log",
+            Title: "06. Bảo mật RBAC & Hộp thoại Xem Log cố định",
+            RouteLabel: "/admin/users · 📋 Xem log",
             PrimaryHref: "/admin/users",
             TabBadge: "Bảo mật & Kiểm toán",
             Actor: "Main / Chủ sở hữu (Owner) / Quản trị viên (Admin)",
-            Summary: "Ma trận phân quyền chi tiết theo vai trò & cá nhân, giới hạn phạm vi kho, khóa cứng quyền Xem Log cố định cho Main/Owner/Admin và kiểm thử tự động 15 bước.",
+            Summary: "Ma trận phân quyền chi tiết theo vai trò & cá nhân, khóa cứng quyền Xem Log cố định cho Main/Owner/Admin và kiểm thử tự động toàn luồng.",
             Purpose: "Đảm bảo an toàn dữ liệu tuyệt đối: phân quyền tức thì phía máy chủ, chống xóa cứng mất dấu vết và kiểm soát chặt quyền xem lịch sử hệ thống.",
-            RequiredAnyPermissions: [Permissions.UsersView, Permissions.WarehouseScopeManage, Permissions.ReportsAuditView, Permissions.ArchitectureView],
-            DetailPermissionKeys: [Permissions.UsersView, Permissions.UsersManage, Permissions.RolesManage, Permissions.UsersPermissions, Permissions.WarehouseScopeManage, Permissions.ReportsAuditView, Permissions.ArchitectureView],
+            RequiredAnyPermissions: [Permissions.UsersView, Permissions.ReportsAuditView, Permissions.ArchitectureView],
+            DetailPermissionKeys: [Permissions.UsersView, Permissions.UsersManage, Permissions.RolesManage, Permissions.UsersPermissions, Permissions.ReportsAuditView, Permissions.ArchitectureView],
             Tabs:
             [
-                new("Phân quyền RBAC & Phạm vi kho", "Quản lý vai trò mẫu, quyền riêng từng tài khoản và kho được phép thao tác."),
+                new("Phân quyền RBAC", "Quản lý vai trò mẫu và quyền riêng cho từng tài khoản nhân sự."),
                 new("Cơ chế Xem Log 2 cấp độ cố định", "(1) Nút '📋 Xem log' chung đầu trang / topbar: chỉ dành cho Main, Owner, Admin; (2) Nút 'Xem log' từng dòng trên bảng: chỉ dành riêng cho Main & Owner. Cả hai đều không thể tùy chỉnh cấp cho vai trò khác.")
             ],
             Steps:
             [
-                "Thiết lập tài khoản và ma trận phân quyền tại '/admin/users'; giới hạn kho tại '/admin/warehouses'.",
+                "Thiết lập tài khoản và ma trận phân quyền tại '/admin/users'.",
                 "Sử dụng nút '📋 Xem log' để mở Hộp thoại tra cứu lưu vết dữ liệu Trước/Sau và nhật ký nghiệp vụ.",
                 "Chạy '/admin/flow-tester' để kiểm tra tự động toàn bộ ràng buộc bảo mật và toàn vẹn dữ liệu."
             ],
@@ -1459,7 +1456,7 @@
         new("mod-03", "03", "Đơn hàng & Điều phối lắp đặt đa chế độ (SO)", "Hộp thoại tạo & xử lý đơn, chế độ Có lắp / Không tính công lắp, hoàn thành linh hoạt & đồng bộ ngược trước chốt số", [Permissions.OrdersView]),
         new("mod-04", "04", "Thiết bị đang hoạt động & Tái tục Gia hạn", "Cảnh báo thiết bị còn hạn ≤ 10 ngày trực tiếp trên menu trái, thêm thiết bị & gia hạn 12 tháng gắn hoa hồng NV bán hàng", [Permissions.DevicesView]),
         new("mod-05", "05", "Quản lý Thu/Chi, Công nợ Sổ quỹ & Báo cáo Kỳ", "Tùy biến loại Khoản Thu/Chi (/expenses) map với Phiếu Thu/Chi Sổ quỹ (/finance), quyết toán hoa hồng & Báo cáo tổng hợp (/reports)", [Permissions.FinanceView, Permissions.ReportsView]),
-        new("mod-06", "06", "Phân quyền RBAC, Phạm vi Kho & Hộp thoại Xem Log", "6 vai trò chuẩn + quyền riêng, giới hạn kho theo nhân sự, khóa cố định hộp thoại Xem log (Main/Owner/Admin) & FlowTester 15 bước", [Permissions.UsersView, Permissions.WarehouseScopeManage, Permissions.ReportsAuditView, Permissions.ArchitectureView])
+        new("mod-06", "06", "Phân quyền RBAC & Hộp thoại Xem Log", "6 vai trò chuẩn + quyền riêng, khóa cố định hộp thoại Xem log (Main/Owner/Admin) & Kiểm thử tự động toàn luồng", [Permissions.UsersView, Permissions.ReportsAuditView, Permissions.ArchitectureView])
     ];
 
     private static readonly List<CoreModuleVm> IntegrityRules =

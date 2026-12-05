@@ -66,7 +66,7 @@
                         <thead><tr><th>STT</th><th>PHÂN HỆ</th><th>CHỨC NĂNG</th></tr></thead>
                         <tbody>
                         @{ var pIdx = 0; }
-                        @foreach(var perm in Permissions.Definitions.Where(p => p.Implemented && effectiveSet.Contains(p.Key)))
+                        @foreach(var perm in VisiblePermissionDefs.Where(p => p.Implemented && effectiveSet.Contains(p.Key)))
                         {
                             pIdx++;
                             <tr><td><strong>@pIdx</strong></td><td>@perm.Area</td><td><strong>@perm.Feature</strong> — @perm.Label</td></tr>
@@ -203,7 +203,7 @@
                 {
                     <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(roleMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(roleMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(roleMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">@roleMessage</div>
                 }
-                @{ var pagedRolePerms = rolePermPager.Slice(Permissions.Definitions, out var totalRolePerms); }
+                @{ var pagedRolePerms = rolePermPager.Slice(VisiblePermissionDefs, out var totalRolePerms); }
                 <div class="panel-note" style="margin-bottom:10px">🔒 Các hạng mục <strong>Lịch sử / Lưu vết / Nhật ký / Log</strong> thuộc tính năng cố định cho <strong>Main / Owner / Admin</strong>, không tùy chỉnh trên các vai trò khác.</div>
                 <div class="table-wrap"><table><thead><tr><th>STT</th><th>PHÂN HỆ</th><th>QUYỀN HẠN</th><th>CHO PHÉP</th></tr></thead><tbody>
                 @foreach(var (stt, perm) in pagedRolePerms){<tr><td><strong>@stt</strong></td><td>@perm.Area / @perm.Feature</td><td>@perm.Label <small class="permission-key">Hạng mục #@perm.ExcelRow</small>@if(!perm.Implemented){<span class="chip orange-chip">Chưa triển khai</span>}</td><td>@if(Permissions.IsFixedSystemLogPermission(perm.Key)){<span class="chip blue-chip">🔒 Cố định: Main / Owner / Admin</span>}else{<input type="checkbox" checked="@rolePermissionKeys.Contains(perm.Key)" disabled="@(IsAdminRole || !perm.Implemented)" @onchange="e => ToggleRolePermission(perm.Key,e.Value is bool b && b)" />}</td></tr>}
@@ -262,7 +262,9 @@
         });
         await ExcelExporter.DownloadAsync(JS, "danh-sach-tai-khoan-nguoi-dung", "Tài khoản người dùng", headers, rows);
     }
-    private IEnumerable<PermissionDefinition> FilteredPermissions => Permissions.Definitions.Where(p=>
+    private static IEnumerable<PermissionDefinition> VisiblePermissionDefs =>
+        Permissions.Definitions.Where(p => p.Key != Permissions.WarehouseScopeManage);
+    private IEnumerable<PermissionDefinition> FilteredPermissions => VisiblePermissionDefs.Where(p=>
         (areaFilter=="ALL"||p.Area==areaFilter) &&
         (string.IsNullOrWhiteSpace(permissionSearch) || (p.Area+" "+p.Feature+" "+p.Label+" "+p.Key).Contains(permissionSearch,StringComparison.OrdinalIgnoreCase)));
     private bool canManageUsers,canManageRoles,canUserPermissions,canViewLog,canViewRowLog,showLogModal;
