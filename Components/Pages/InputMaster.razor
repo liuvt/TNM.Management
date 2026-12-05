@@ -2,6 +2,7 @@
 @page "/catalog/{Section}"
 @attribute [Authorize]
 @inject InputCatalog Catalog
+@inject ProductMaster ProductMaster
 @inject DemoDb Db
 @inject PermissionGate Gate
 @inject IJSRuntime JS
@@ -758,12 +759,12 @@ else
                     <tbody>
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
-                            <tr @key="row.Id" class="inv-summary-row" title="Nhấp đúp hoặc bấm Xem để xem chi tiết" @ondblclick="() => ViewRow(row)">
+                            <tr @key="row.Id" class="inv-summary-row" title="@(CurrentSection == "product-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem để xem danh sách sản phẩm thuộc nhóm {row.Name}" : "Nhấp đúp hoặc bấm Xem để xem chi tiết")" @ondblclick="() => ViewRow(row)">
                                 <td><strong>@stt</strong></td>
                                 <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td><strong>@row.Code</strong></td><td class="name-cell">@row.Name</td><td>@row.Group</td><td class="wrap-cell">@row.Details</td>
                                 <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
-                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">👁 Xem</button>
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">@(CurrentSection == "product-groups" ? "👁 Xem SP" : "👁 Xem")</button>
                                     @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
                                     @if(canCreate && CurrentSection=="customer-groups" && customerGroups.FirstOrDefault(g => g.Id == row.Id)?.ParentId is null)
                                     {
@@ -1164,6 +1165,181 @@ else
         </div>
     </div>
 }
+@if(showProductGroupDetailModal && selectedProductGroup is not null)
+{
+    var pg = selectedProductGroup;
+    var allGrpProds = groupMasterProducts.Where(p => p.GroupId == pg.Id).OrderByDescending(p => p.IsActive).ThenBy(p => p.Sku, StringComparer.OrdinalIgnoreCase).ToList();
+    var filteredGrpProds = FilteredProductGroupItems(allGrpProds);
+    var pagedGrpProds = productGroupDetailPager.Slice(filteredGrpProds, out var totalGrpProds);
+    var curPgIdx = FilteredRows.FindIndex(r => r.Id == pg.Id);
+    var activeCnt = allGrpProds.Count(p => p.IsActive);
+    var inactiveCnt = allGrpProds.Count - activeCnt;
+    var imeiCnt = allGrpProds.Count(p => p.Kind == "GOODS" && p.UsesImei);
+    var qtyGoodsCnt = allGrpProds.Count(p => p.Kind == "GOODS" && !p.UsesImei);
+    var serviceCnt = allGrpProds.Count(p => p.Kind != "GOODS");
+    var totalStockInGroup = allGrpProds.Where(p => p.Kind == "GOODS").Sum(p => p.StockInHand);
+
+    <div class="so-modal-overlay" @onclick="CloseProductGroupDetail">
+        <div class="so-modal-dialog" style="max-width:1140px;width:96vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT NHÓM SẢN PHẨM · DANH SÁCH CÁC SẢN PHẨM TRỰC THUỘC</div>
+                    <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>[@pg.Code] @pg.Name</span>
+                        <span class="chip blue-chip">@activeCnt SP đang kinh doanh</span>
+                        @if(inactiveCnt > 0)
+                        {
+                            <span class="chip orange-chip">@inactiveCnt ngừng bán</span>
+                        }
+                        <span class="chip green-chip">Tổng tồn kho: @totalStockInGroup.ToString("N0")</span>
+                    </h2>
+                    <p>Danh sách chi tiết toàn bộ sản phẩm &amp; dịch vụ thuộc nhóm <strong>@pg.Name</strong> (mã, phân loại, đơn giá khai báo, quản lý IMEI và tồn kho thực tế).</p>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curPgIdx <= 0)" @onclick="() => StepProductGroupDetail(-1)">◀ Nhóm trước</button>
+                    <span class="chip">@(curPgIdx >= 0 ? $"Nhóm {curPgIdx + 1} / {FilteredRows.Count}" : "1 / 1")</span>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curPgIdx < 0 || curPgIdx >= FilteredRows.Count - 1)" @onclick="() => StepProductGroupDetail(1)">Nhóm tiếp ▶</button>
+                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="() => ExportProductGroupItemsExcel(pg, filteredGrpProds)">📥 Xuất Excel SP (@filteredGrpProds.Count)</button>
+                    @if(canCreate)
+                    {
+                        <a class="btn btn-sm" href="@($"/products?groupId={pg.Id}&createInGroup={pg.Id}")">+ Thêm SP vào nhóm</a>
+                    }
+                    @if(canUpdate)
+                    {
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="EditFromProductGroupDetail">✏️ Sửa nhóm</button>
+                    }
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseProductGroupDetail">✕ Đóng</button>
+                </div>
+            </div>
+
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                <div class="device-summary-bar">
+                    <div class="device-summary-item total">
+                        <span>Tổng số sản phẩm thuộc nhóm:</span>
+                        <strong>@allGrpProds.Count sản phẩm</strong>
+                        <small style="color:#64748b">(@activeCnt đang bán@(inactiveCnt > 0 ? $" · {inactiveCnt} ngừng bán" : ""))</small>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Thiết bị quản lý IMEI:</span>
+                        <strong class="text-blue">@imeiCnt sản phẩm</strong>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Hàng theo SL &amp; Dịch vụ:</span>
+                        <strong class="text-purple">@qtyGoodsCnt hàng SL · @serviceCnt dịch vụ</strong>
+                    </div>
+                    <div class="device-summary-item">
+                        <span>Tổng tồn kho khả dụng:</span>
+                        <strong class="text-green">@totalStockInGroup.ToString("N0")</strong>
+                    </div>
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <div class="tabs">
+                        <button type="button" class="@(pgDetailFilter == "ALL" ? "selected" : "")" data-confirm="none" @onclick='() => SetPgDetailFilter("ALL")'>Tất cả (@allGrpProds.Count)</button>
+                        <button type="button" class="@(pgDetailFilter == "ACTIVE" ? "selected" : "")" data-confirm="none" @onclick='() => SetPgDetailFilter("ACTIVE")'>Đang bán (@activeCnt)</button>
+                        @if(inactiveCnt > 0)
+                        {
+                            <button type="button" class="@(pgDetailFilter == "INACTIVE" ? "selected" : "")" data-confirm="none" @onclick='() => SetPgDetailFilter("INACTIVE")'>Ngừng bán (@inactiveCnt)</button>
+                        }
+                        <button type="button" class="@(pgDetailFilter == "IMEI" ? "selected" : "")" data-confirm="none" @onclick='() => SetPgDetailFilter("IMEI")'>Theo IMEI (@imeiCnt)</button>
+                        <button type="button" class="@(pgDetailFilter == "NON_IMEI" ? "selected" : "")" data-confirm="none" @onclick='() => SetPgDetailFilter("NON_IMEI")'>Số lượng / Dịch vụ (@(qtyGoodsCnt + serviceCnt))</button>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                        <input class="search-input" style="min-width:260px" @bind="pgDetailSearch" @bind:event="oninput" @bind:after="() => productGroupDetailPager.Reset()" placeholder="🔍 Tìm mã SP, tên sản phẩm, ĐVT..." />
+                        <a class="btn secondary btn-sm" href="@($"/products?groupId={pg.Id}")">🔗 Mở trang Sản phẩm</a>
+                    </div>
+                </div>
+
+                <div class="table-wrap">
+                    <table data-custom-dblclick="1">
+                        <thead>
+                            <tr>
+                                <th>STT</th>
+                                <th>MÃ SP</th>
+                                <th>TÊN SẢN PHẨM / DỊCH VỤ</th>
+                                <th>PHÂN LOẠI</th>
+                                <th>ĐVT</th>
+                                <th>QUẢN LÝ KHO</th>
+                                <th>GIÁ BÁN KHAI BÁO</th>
+                                <th>GIÁ GH KHAI BÁO</th>
+                                <th>TỒN KHO KHẢ DỤNG</th>
+                                <th>BẢO HÀNH</th>
+                                <th>TRẠNG THÁI</th>
+                                <th>THAO TÁC</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if(pagedGrpProds.Count == 0)
+                            {
+                                <tr>
+                                    <td colspan="12" style="text-align:center;padding:24px;color:#64748b">
+                                        @if(allGrpProds.Count == 0)
+                                        {
+                                            <span>Nhóm <strong>@pg.Name</strong> hiện chưa có sản phẩm nào. Bấm <strong>+ Thêm SP vào nhóm</strong> ở góc trên để tạo sản phẩm mới.</span>
+                                        }
+                                        else
+                                        {
+                                            <span>Không có sản phẩm nào khớp bộ lọc / từ khóa tìm kiếm hiện tại.</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                            else
+                            {
+                                @foreach(var (stt, p) in pagedGrpProds)
+                                {
+                                    <tr @key="p.Id" style="cursor:pointer" title="Nhấp đúp để xem / chỉnh sửa sản phẩm @p.Sku trên trang Sản phẩm" @ondblclick='() => Nav.NavigateTo($"/products?groupId={pg.Id}&viewId={p.Id}")'>
+                                        <td><strong>@stt</strong></td>
+                                        <td><strong>@p.Sku</strong></td>
+                                        <td class="name-cell"><strong>@p.Name</strong></td>
+                                        <td>@VnLabels.ProductKind(p.Kind)</td>
+                                        <td>@p.Unit</td>
+                                        <td>
+                                            @if(p.Kind != "GOODS")
+                                            {
+                                                <small style="color:#64748b">Dịch vụ</small>
+                                            }
+                                            else if(p.UsesImei)
+                                            {
+                                                <span class="chip blue-chip">Theo IMEI</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="chip">Theo số lượng</span>
+                                            }
+                                        </td>
+                                        <td>@(p.StandardPriceVnd > 0 ? Money(p.StandardPriceVnd) : "—")</td>
+                                        <td>@(p.RenewalPriceVnd > 0 ? Money(p.RenewalPriceVnd) : "—")</td>
+                                        <td>
+                                            @if(p.Kind == "GOODS")
+                                            {
+                                                <span class="chip @(p.StockInHand > 0 ? "green-chip" : "orange-chip")">@p.StockInHand.ToString("N0") @p.Unit</span>
+                                            }
+                                            else
+                                            {
+                                                <span>—</span>
+                                            }
+                                        </td>
+                                        <td>@(p.WarrantyMonths > 0 ? $"{p.WarrantyMonths} tháng" : "—")</td>
+                                        <td><span class="chip @(p.IsActive ? "green-chip" : "orange-chip")">@(p.IsActive ? "Đang bán" : "Ngừng bán")</span></td>
+                                        <td @ondblclick:stopPropagation="true">
+                                            <a class="btn secondary btn-sm" href="@($"/products?groupId={pg.Id}&viewId={p.Id}")">👁 Chi tiết SP</a>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <TablePager Pager="productGroupDetailPager" TotalCount="totalGrpProds" OnChange="StateHasChanged" />
+            </div>
+
+            <div class="so-modal-footer">
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseProductGroupDetail">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
 @if(viewingCatalogRow is not null)
 {
     var vr = viewingCatalogRow;
@@ -1225,6 +1401,12 @@ else
     private readonly PagerState catalogPager = new();
     private readonly PagerState installerLogPager = new() { PageSize = 15 };
     private readonly PagerState sellerLogPager = new() { PageSize = 15 };
+    private readonly PagerState productGroupDetailPager = new() { PageSize = 15 };
+    private List<ProductMaster.ProductRow> groupMasterProducts = [];
+    private bool showProductGroupDetailModal;
+    private InputCatalog.Choice? selectedProductGroup;
+    private string pgDetailFilter = "ALL";
+    private string pgDetailSearch = "";
     private List<InputCatalog.SellerPeriodOption> sellerPeriods = [];
     private string sellerPeriodYm = DateTime.Today.ToString("yyyy-MM");
     private bool showSellerDetailModal;
@@ -1241,7 +1423,86 @@ else
     private string installerLogSearch = "";
     private long? editingId,pendingDelete;
     private CatalogRow? viewingCatalogRow;
-    private void ViewRow(CatalogRow row) { viewingCatalogRow = row; }
+    private void ViewRow(CatalogRow row)
+    {
+        if (CurrentSection == "product-groups")
+        {
+            OpenProductGroupDetail(row.Id);
+            return;
+        }
+        viewingCatalogRow = row;
+    }
+    private void OpenProductGroupDetail(long pgId)
+    {
+        var found = productGroups.FirstOrDefault(g => g.Id == pgId);
+        if (found is null) return;
+        selectedProductGroup = found;
+        pgDetailFilter = "ALL";
+        pgDetailSearch = "";
+        productGroupDetailPager.Reset();
+        showProductGroupDetailModal = true;
+    }
+    private void CloseProductGroupDetail()
+    {
+        showProductGroupDetailModal = false;
+        selectedProductGroup = null;
+    }
+    private void EditFromProductGroupDetail()
+    {
+        if (selectedProductGroup is null) return;
+        var pg = selectedProductGroup;
+        CloseProductGroupDetail();
+        EditRow(new CatalogRow(pg.Id, pg.Code, pg.Name, "—", ""));
+    }
+    private void SetPgDetailFilter(string nextFilter)
+    {
+        pgDetailFilter = nextFilter;
+        productGroupDetailPager.Reset();
+    }
+    private void StepProductGroupDetail(int delta)
+    {
+        if (selectedProductGroup is null) return;
+        var idx = FilteredRows.FindIndex(r => r.Id == selectedProductGroup.Id);
+        var nextIdx = idx + delta;
+        if (nextIdx >= 0 && nextIdx < FilteredRows.Count)
+        {
+            OpenProductGroupDetail(FilteredRows[nextIdx].Id);
+        }
+    }
+    private List<ProductMaster.ProductRow> FilteredProductGroupItems(List<ProductMaster.ProductRow> source) =>
+        source.Where(p =>
+            (pgDetailFilter switch
+            {
+                "ACTIVE" => p.IsActive,
+                "INACTIVE" => !p.IsActive,
+                "IMEI" => p.Kind == "GOODS" && p.UsesImei,
+                "NON_IMEI" => p.Kind != "GOODS" || !p.UsesImei,
+                _ => true
+            }) &&
+            (string.IsNullOrWhiteSpace(pgDetailSearch) ||
+             ($"{p.Sku} {p.Name} {p.Unit} {VnLabels.ProductKind(p.Kind)}").Contains(pgDetailSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+    private async Task ExportProductGroupItemsExcel(InputCatalog.Choice pg, List<ProductMaster.ProductRow> list)
+    {
+        var headers = new[] { "STT", "Mã nhóm", "Tên nhóm sản phẩm", "Mã SP", "Tên sản phẩm / Dịch vụ", "Phân loại", "ĐVT", "Quản lý kho", "Giá bán khai báo (VND)", "Giá gia hạn khai báo (VND)", "Tồn kho khả dụng", "Bảo hành (tháng)", "Trạng thái" };
+        var rows = list.Select((p, idx) => new object?[]
+        {
+            idx + 1,
+            pg.Code,
+            pg.Name,
+            p.Sku,
+            p.Name,
+            VnLabels.ProductKind(p.Kind),
+            p.Unit,
+            p.Kind != "GOODS" ? "Dịch vụ" : (p.UsesImei ? "Theo IMEI" : "Theo số lượng"),
+            p.StandardPriceVnd,
+            p.RenewalPriceVnd,
+            p.Kind == "GOODS" ? p.StockInHand : 0L,
+            p.WarrantyMonths,
+            p.IsActive ? "Đang kinh doanh" : "Ngừng kinh doanh"
+        });
+        await ExcelExporter.DownloadAsync(JS, $"nhom-sp-{pg.Code.ToLowerInvariant()}", $"Nhóm {pg.Code}", headers, rows);
+    }
     private bool showEditor,canView,canCreate,canUpdate,canExport,canAudit,canViewRowLog,scrollEditorPending,showQuickSubGroup,showLogModal;
     private string? logInitialTable;
     private long? logInitialRecordId;
@@ -1308,7 +1569,17 @@ else
     private string SelectedMainGroupName => customerGroups.FirstOrDefault(x => x.Id == groupId)?.Name ?? "";
     private List<CatalogRow> Rows => CurrentSection switch {
         "supplier-groups"=>supplierGroups.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,"—",$"{x.Suppliers} NCC")).ToList(),
-        "product-groups"=>productGroups.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,"—",$"{products.Count(p=>p.GroupId==x.Id)} sản phẩm đang bán")).ToList(),
+        "product-groups"=>productGroups.Select(x =>
+        {
+            var grpItems = groupMasterProducts.Where(p => p.GroupId == x.Id).ToList();
+            var activeCnt = grpItems.Count(p => p.IsActive);
+            var inactiveCnt = grpItems.Count - activeCnt;
+            var totalStock = grpItems.Where(p => p.Kind == "GOODS").Sum(p => p.StockInHand);
+            var preview = string.Join(", ", grpItems.Where(p => p.IsActive).Take(3).Select(p => p.Name));
+            var more = activeCnt > 3 ? $" (+{activeCnt - 3} SP khác)" : "";
+            var detailTxt = $"{activeCnt} SP đang bán{(inactiveCnt > 0 ? $" · {inactiveCnt} ngừng bán" : "")} · Tồn kho: {totalStock:N0}{(string.IsNullOrWhiteSpace(preview) ? "" : $" — {preview}{more}")}";
+            return new CatalogRow(x.Id, x.Code, x.Name, "—", detailTxt);
+        }).ToList(),
         "customer-groups"=>customerGroups.Select(x=>new CatalogRow(
             x.Id,
             x.Code,
@@ -1352,6 +1623,7 @@ else
         canViewRowLog=await Gate.CanViewRowLogsAsync();
         canExport=canView;
         showLogModal=false;
+        CloseProductGroupDetail();
         selected.Clear();catalogPager.Reset();instProdPager.Reset();search=query="";CloseEditor();message="";
         if(canView && IsValidSection)Reload();
     }
@@ -1362,7 +1634,7 @@ else
         switch(CurrentSection)
         {
             case "supplier-groups":supplierGroups=Catalog.SupplierGroups();suppliers=Catalog.Suppliers();break;
-            case "product-groups":productGroups=Catalog.ProductGroupChoices();products=Catalog.Products();break;
+            case "product-groups":productGroups=Catalog.ProductGroupChoices();products=Catalog.Products();groupMasterProducts=ProductMaster.Products(includeInactive:true);break;
             case "customer-groups":customerGroups=Catalog.CustomerGroupChoices();customers=Catalog.Customers();break;
             case "areas":areas=Catalog.Areas();warehouses=Catalog.Warehouses();break;
             case "suppliers":suppliers=Catalog.Suppliers();supplierGroups=Catalog.SupplierGroups();supplierGroupChoices=Catalog.SupplierGroupChoices();break;

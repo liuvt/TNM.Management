@@ -193,6 +193,9 @@
 }
 
 @code {
+    [SupplyParameterFromQuery(Name = "groupId")] public long? QueryGroupId { get; set; }
+    [SupplyParameterFromQuery(Name = "viewId")] public long? QueryViewId { get; set; }
+    [SupplyParameterFromQuery(Name = "createInGroup")] public long? QueryCreateInGroupId { get; set; }
     private List<ProductMaster.ProductRow> products=[];
     private List<ProductMaster.GroupRow> groups=[];
     private bool canCreate,canUpdate,canExport,canAudit,canViewRowLog,showEditor,scrollEditorPending,showLogModal;
@@ -257,6 +260,24 @@
         canViewRowLog=await Gate.CanViewRowLogsAsync();
         canExport=await Gate.CanAsync(Permissions.ProductsExport);
         Reload();
+        if (QueryGroupId is > 0 && groups.Any(g => g.Id == QueryGroupId.Value))
+        {
+            groupFilter = QueryGroupId.Value;
+        }
+        if (QueryViewId is > 0)
+        {
+            var targetProd = products.FirstOrDefault(p => p.Id == QueryViewId.Value);
+            if (targetProd is not null)
+            {
+                if (!targetProd.IsActive) statusFilter = "ALL";
+                viewingProduct = targetProd;
+            }
+        }
+        else if (QueryCreateInGroupId is > 0 && canCreate && groups.Any(g => g.Id == QueryCreateInGroupId.Value))
+        {
+            Create();
+            groupId = QueryCreateInGroupId.Value;
+        }
     }
     private void Reload(){groups=Master.Groups();products=Master.Products(includeInactive:true);}
     private void Create(){editingId=null;editingSku="";groupId=0;name="";kind="GOODS";unit="Cái";warrantyMonths=12;standardPriceVnd=0;renewalPriceVnd=0;imei=false;message="";showEditor=true;scrollEditorPending=true;}
