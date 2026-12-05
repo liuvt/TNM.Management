@@ -848,12 +848,12 @@ else
                     <tbody>
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
-                            <tr @key="row.Id" class="inv-summary-row" title="@(CurrentSection == "product-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem SP để xem danh sách sản phẩm thuộc nhóm {row.Name}" : CurrentSection == "customer-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem KH để xem danh sách khách hàng thuộc nhóm {row.Name}" : "Nhấp đúp hoặc bấm Xem để xem chi tiết")" @ondblclick="() => ViewRow(row)">
+                            <tr @key="row.Id" class="inv-summary-row" title="@(CurrentSection == "product-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem SP để xem danh sách sản phẩm thuộc nhóm {row.Name}" : CurrentSection == "customer-groups" ? $"Nhấp đúp (2 lần) hoặc bấm Xem KH để xem danh sách khách hàng thuộc nhóm {row.Name}" : CurrentSection == "warehouses" ? $"Nhấp đúp (2 lần) hoặc bấm Xem TB/IMEI để xem danh sách thiết bị và mã IMEI có trong {row.Name}" : "Nhấp đúp hoặc bấm Xem để xem chi tiết")" @ondblclick="() => ViewRow(row)">
                                 <td><strong>@stt</strong></td>
                                 <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td><strong>@row.Code</strong></td><td class="name-cell">@row.Name</td><td>@row.Group</td><td class="wrap-cell">@row.Details</td>
                                 <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
-                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">@(CurrentSection == "product-groups" ? "👁 Xem SP" : CurrentSection == "customer-groups" ? "👁 Xem KH" : "👁 Xem")</button>
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">@(CurrentSection == "product-groups" ? "👁 Xem SP" : CurrentSection == "customer-groups" ? "👁 Xem KH" : CurrentSection == "warehouses" ? "👁 Xem TB / IMEI" : "👁 Xem")</button>
                                     @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
                                     @if(canCreate && CurrentSection=="customer-groups" && customerGroups.FirstOrDefault(g => g.Id == row.Id)?.ParentId is null)
                                     {
@@ -1601,6 +1601,305 @@ else
         </div>
     </div>
 }
+@if(showWarehouseDetailModal && selectedWarehouseDetail is not null)
+{
+    var wh = selectedWarehouseDetail;
+    var curWhIdx = FilteredRows.FindIndex(r => r.Id == wh.Id);
+    var inStockImeiCnt = whDetailImeis.Count(x => x.Status == "IN_STOCK");
+    var consignTechCnt = whDetailImeis.Count(x => x.Status is "CONSIGNED" or "TECHNICIAN");
+    var installedCnt = whDetailImeis.Count(x => x.Status is not ("IN_STOCK" or "CONSIGNED" or "TECHNICIAN"));
+    var totalQtyStock = whDetailQuantities.Sum(x => x.Quantity);
+    var filteredWhImeis = FilteredWarehouseImeis;
+    var filteredWhQtys = FilteredWarehouseQuantities;
+    var inStockByProd = whDetailImeis
+        .Where(x => x.Status == "IN_STOCK")
+        .GroupBy(x => (x.ProductId, x.ProductSku, x.ProductName))
+        .Select(g => (g.Key.ProductId, g.Key.ProductSku, g.Key.ProductName, ImeiQty: (long)g.Count()))
+        .ToDictionary(x => x.ProductId, x => x);
+    var prodAvailableChips = inStockByProd.Values
+        .Select(x => (x.ProductId, x.ProductSku, x.ProductName, Qty: x.ImeiQty + whDetailQuantities.Where(q => q.ProductId == x.ProductId).Sum(q => q.Quantity)))
+        .Concat(whDetailQuantities
+            .Where(q => !inStockByProd.ContainsKey(q.ProductId))
+            .GroupBy(q => (q.ProductId, q.ProductSku, q.ProductName))
+            .Select(g => (g.Key.ProductId, g.Key.ProductSku, g.Key.ProductName, Qty: g.Sum(q => q.Quantity))))
+        .Where(x => x.Qty > 0)
+        .OrderByDescending(x => x.Qty)
+        .ThenBy(x => x.ProductSku, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    <div class="so-modal-overlay" @onclick="CloseWarehouseDetail">
+        <div class="so-modal-dialog" style="max-width:1180px;width:96vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT KHO HÀNG · DANH SÁCH THIẾT BỊ &amp; MÃ IMEI TẠI KHO</div>
+                    <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>[@wh.Code] @wh.Name</span>
+                        @if(!string.IsNullOrWhiteSpace(wh.Area))
+                        {
+                            <span class="chip blue-chip">🗺️ @wh.Area</span>
+                        }
+                        <span class="chip green-chip">Trong kho (IMEI): @inStockImeiCnt.ToString("N0")</span>
+                        @if(totalQtyStock != 0)
+                        {
+                            <span class="chip orange-chip">Tồn theo SL / Chờ IMEI: @totalQtyStock.ToString("N0")</span>
+                        }
+                        @if(consignTechCnt > 0)
+                        {
+                            <span class="chip purple-chip">Ký gửi / KT giữ: @consignTechCnt.ToString("N0")</span>
+                        }
+                    </h2>
+                    <p>
+                        📍 Địa chỉ kho: <strong>@(string.IsNullOrWhiteSpace(wh.Address) ? "Chưa cập nhật địa chỉ" : wh.Address)</strong>
+                        · Theo dõi trực tiếp từng mã IMEI, lô hàng theo số lượng, trạng thái ký gửi và lịch sử xuất lắp từ kho này.
+                    </p>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curWhIdx <= 0)" @onclick="() => StepWarehouseDetail(-1)">◀ Kho trước</button>
+                    <span class="chip">@(curWhIdx >= 0 ? $"Kho {curWhIdx + 1} / {FilteredRows.Count}" : "1 / 1")</span>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curWhIdx < 0 || curWhIdx >= FilteredRows.Count - 1)" @onclick="() => StepWarehouseDetail(1)">Kho tiếp ▶</button>
+                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportWarehouseDetailExcel">
+                        📥 Xuất Excel (@(whDetailTab == "QUANTITY" ? filteredWhQtys.Count : filteredWhImeis.Count))
+                    </button>
+                    @if(canUpdate)
+                    {
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="EditFromWarehouseDetail">✏️ Sửa kho</button>
+                    }
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseWarehouseDetail">✕ Đóng</button>
+                </div>
+            </div>
+
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                <div class="device-summary-bar">
+                    <button type="button" class="device-summary-item total @(whDetailTab == "IN_STOCK" ? "active" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("IN_STOCK")'>
+                        <span>Tồn IMEI khả dụng tại kho:</span>
+                        <strong class="text-green">@inStockImeiCnt.ToString("N0") IMEI</strong>
+                    </button>
+                    <button type="button" class="device-summary-item @(whDetailTab == "QUANTITY" ? "active" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("QUANTITY")'>
+                        <span>Tồn theo Số lượng / Chờ IMEI:</span>
+                        <strong class="text-orange">@totalQtyStock.ToString("N0") ĐVT (@whDetailQuantities.Count dòng)</strong>
+                    </button>
+                    <button type="button" class="device-summary-item @(whDetailTab == "CONSIGN_TECH" ? "active" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("CONSIGN_TECH")'>
+                        <span>Đang ký gửi / Kỹ thuật giữ:</span>
+                        <strong class="text-purple">@consignTechCnt.ToString("N0") IMEI</strong>
+                    </button>
+                    <button type="button" class="device-summary-item @(whDetailTab == "INSTALLED" ? "active" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("INSTALLED")'>
+                        <span>Đã lắp đặt / Kích hoạt / BH:</span>
+                        <strong class="text-blue">@installedCnt.ToString("N0") IMEI</strong>
+                    </button>
+                </div>
+
+                @if(prodAvailableChips.Count > 0)
+                {
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px">
+                        <strong style="color:#334155">📦 Cơ cấu tồn khả dụng trong kho:</strong>
+                        @if(whDetailProductFilter > 0)
+                        {
+                            <button type="button" class="btn secondary btn-sm" style="padding:2px 8px;min-height:24px" data-confirm="none" @onclick="() => SetWhProductFilter(0)">✕ Bỏ lọc SP</button>
+                        }
+                        @foreach(var chip in prodAvailableChips)
+                        {
+                            var isSelProd = whDetailProductFilter == chip.ProductId;
+                            <button type="button"
+                                    data-confirm="none"
+                                    style="border:1px solid @(isSelProd ? "#0284c7" : "#cbd5e1");background:@(isSelProd ? "#e0f2fe" : "#fff");color:#0f172a;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer;font-weight:@(isSelProd ? "700" : "500")"
+                                    title="Bấm để lọc riêng sản phẩm này"
+                                    @onclick="() => SetWhProductFilter(isSelProd ? 0 : chip.ProductId)">
+                                <strong>@chip.ProductSku</strong> · @chip.ProductName: <span style="color:#15803d;font-weight:800">@chip.Qty.ToString("N0")</span>
+                            </button>
+                        }
+                    </div>
+                }
+
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+                    <div class="tabs" style="flex-wrap:wrap">
+                        <button type="button" class="@(whDetailTab == "IN_STOCK" ? "selected" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("IN_STOCK")'>Trong kho khả dụng (@inStockImeiCnt)</button>
+                        <button type="button" class="@(whDetailTab == "CONSIGN_TECH" ? "selected" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("CONSIGN_TECH")'>Đang ký gửi &amp; KT giữ (@consignTechCnt)</button>
+                        <button type="button" class="@(whDetailTab == "INSTALLED" ? "selected" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("INSTALLED")'>Đã lắp đặt / Kích hoạt (@installedCnt)</button>
+                        <button type="button" class="@(whDetailTab == "ALL" ? "selected" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("ALL")'>Tất cả IMEI (@whDetailImeis.Count)</button>
+                        <button type="button" class="@(whDetailTab == "QUANTITY" ? "selected" : "")" data-confirm="none" @onclick='() => SetWhDetailTab("QUANTITY")'>📦 Hàng theo Số lượng / Chờ IMEI (@whDetailQuantities.Count)</button>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                        <input class="search-input" style="min-width:270px" @bind="whDetailSearch" @bind:event="oninput" @bind:after="() => warehouseDetailPager.Reset()" placeholder="🔍 Tìm IMEI, mã SP, tên thiết bị, biển số, mã đơn..." />
+                        <a class="btn secondary btn-sm" href="/inventory">🔗 Mở trang Quản lý Kho</a>
+                    </div>
+                </div>
+
+                @if(whDetailTab == "QUANTITY")
+                {
+                    var pagedWhQtys = warehouseDetailPager.Slice(filteredWhQtys, out var totalWhQtys);
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>STT</th>
+                                    <th>MÃ SP</th>
+                                    <th>TÊN SẢN PHẨM / DÒNG THIẾT BỊ</th>
+                                    <th>LOẠI QUẢN LÝ</th>
+                                    <th>VỊ TRÍ LƯU TRỮ</th>
+                                    <th>ĐVT</th>
+                                    <th>SỐ LƯỢNG TỒN</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if(pagedWhQtys.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="7" style="text-align:center;padding:24px;color:#64748b">Kho <strong>@wh.Name</strong> hiện không có mặt hàng quản lý theo số lượng nào khớp bộ lọc.</td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach(var (stt, q) in pagedWhQtys)
+                                    {
+                                        <tr>
+                                            <td><strong>@stt</strong></td>
+                                            <td><strong>@q.ProductSku</strong></td>
+                                            <td class="name-cell"><strong>@q.ProductName</strong></td>
+                                            <td>
+                                                @if(q.IsSerialized)
+                                                {
+                                                    <span class="chip orange-chip" title="Thiết bị có IMEI được nhập theo số lượng tổng, sẽ điền mã IMEI khi lắp đặt / xuất">Thiết bị chờ điền IMEI</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="chip">Hàng hóa theo số lượng</span>
+                                                }
+                                            </td>
+                                            <td><code>@q.LocationCode</code> — @q.LocationName</td>
+                                            <td>@q.Unit</td>
+                                            <td><span class="chip @(q.Quantity > 0 ? "green-chip" : "orange-chip")" style="font-weight:800">@q.Quantity.ToString("N0") @q.Unit</span></td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <TablePager Pager="warehouseDetailPager" TotalCount="totalWhQtys" OnChange="StateHasChanged" />
+                }
+                else
+                {
+                    var pagedWhImeis = warehouseDetailPager.Slice(filteredWhImeis, out var totalWhImeis);
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>STT</th>
+                                    <th>SỐ IMEI / SÊ-RI</th>
+                                    <th>MÃ SP</th>
+                                    <th>TÊN THIẾT BỊ</th>
+                                    <th>TRẠNG THÁI</th>
+                                    <th>VỊ TRÍ / ĐƠN VỊ GIỮ · BIỂN SỐ</th>
+                                    <th>MÃ ĐƠN / GHI CHÚ</th>
+                                    <th>CẬP NHẬT / HẾT HẠN</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if(pagedWhImeis.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="8" style="text-align:center;padding:24px;color:#64748b">
+                                            Không có mã IMEI nào trong mục này khớp bộ lọc hiện tại.
+                                            @if(whDetailTab == "IN_STOCK" && filteredWhQtys.Count > 0)
+                                            {
+                                                <div style="margin-top:6px;color:#0f766e;font-weight:600">
+                                                    💡 Kho hiện đang có <strong>@filteredWhQtys.Sum(x => x.Quantity).ToString("N0")</strong> đơn vị tồn theo Số lượng / Suất chờ điền IMEI ở bảng bên dưới.
+                                                </div>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach(var (stt, item) in pagedWhImeis)
+                                    {
+                                        <tr @key="item.StockUnitId">
+                                            <td><strong>@stt</strong></td>
+                                            <td><strong style="color:#0f172a">@item.Imei</strong></td>
+                                            <td><code>@item.ProductSku</code></td>
+                                            <td class="name-cell"><strong>@item.ProductName</strong></td>
+                                            <td><span class="chip @WarehouseStatusChipCss(item.Status)">@VnLabels.StockStatus(item.Status)</span></td>
+                                            <td class="wrap-cell">
+                                                <div><strong>@item.Holder</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(item.PlateNo))
+                                                {
+                                                    <small style="color:#0284c7;font-weight:700">🚘 BSX: @item.PlateNo</small>
+                                                }
+                                            </td>
+                                            <td class="wrap-cell">
+                                                @if(!string.IsNullOrWhiteSpace(item.OrderCode))
+                                                {
+                                                    <div><a href="/sales-orders" style="font-weight:700;color:#1d4ed8;text-decoration:underline">@item.OrderCode</a></div>
+                                                }
+                                                @if(!string.IsNullOrWhiteSpace(item.Notes))
+                                                {
+                                                    <small style="color:#64748b">@item.Notes</small>
+                                                }
+                                                @if(string.IsNullOrWhiteSpace(item.OrderCode) && string.IsNullOrWhiteSpace(item.Notes))
+                                                {
+                                                    <small style="color:#94a3b8">—</small>
+                                                }
+                                            </td>
+                                            <td class="wrap-cell">
+                                                @if(!string.IsNullOrWhiteSpace(item.ExpiresAt))
+                                                {
+                                                    <div><small style="color:#64748b">Hết hạn:</small> <strong>@ExcelExporter.FormatDateDdMmYyyy(item.ExpiresAt)</strong></div>
+                                                }
+                                                <small style="color:#64748b">@VnDateTimeHelper.FormatDisplay(item.UpdatedAt)</small>
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <TablePager Pager="warehouseDetailPager" TotalCount="totalWhImeis" OnChange="StateHasChanged" />
+
+                    @if(whDetailTab == "IN_STOCK" && filteredWhQtys.Count > 0)
+                    {
+                        <div style="margin-top:4px;padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px">
+                            <div style="font-weight:700;color:#92400e;margin-bottom:6px;font-size:12.5px">
+                                📦 Hàng hóa &amp; Thiết bị quản lý theo Số lượng / Chờ điền IMEI đang có sẵn tại kho (@filteredWhQtys.Sum(x => x.Quantity).ToString("N0") tồn):
+                            </div>
+                            <div class="table-wrap">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>STT</th>
+                                            <th>MÃ SP</th>
+                                            <th>TÊN SẢN PHẨM / THIẾT BỊ</th>
+                                            <th>PHÂN LOẠI</th>
+                                            <th>VỊ TRÍ</th>
+                                            <th>TỒN KHẢ DỤNG</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @{ var qIdx = 0; }
+                                        @foreach(var q in filteredWhQtys)
+                                        {
+                                            qIdx++;
+                                            <tr>
+                                                <td><strong>@qIdx</strong></td>
+                                                <td><strong>@q.ProductSku</strong></td>
+                                                <td><strong>@q.ProductName</strong></td>
+                                                <td>@(q.IsSerialized ? "Thiết bị chờ điền IMEI" : "Hàng theo số lượng")</td>
+                                                <td><code>@q.LocationCode</code> — @q.LocationName</td>
+                                                <td><span class="chip green-chip" style="font-weight:800">@q.Quantity.ToString("N0") @q.Unit</span></td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="so-modal-footer">
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseWarehouseDetail">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
 @if(viewingCatalogRow is not null)
 {
     var vr = viewingCatalogRow;
@@ -1703,6 +2002,7 @@ else
     private readonly PagerState sellerLogPager = new() { PageSize = 15 };
     private readonly PagerState productGroupDetailPager = new() { PageSize = 15 };
     private readonly PagerState customerGroupDetailPager = new() { PageSize = 15 };
+    private readonly PagerState warehouseDetailPager = new() { PageSize = 15 };
     private List<ProductMaster.ProductRow> groupMasterProducts = [];
     private bool showProductGroupDetailModal;
     private InputCatalog.Choice? selectedProductGroup;
@@ -1712,6 +2012,13 @@ else
     private InputCatalog.Choice? selectedCustomerGroup;
     private long cgDetailSubFilter = 0;
     private string cgDetailSearch = "";
+    private bool showWarehouseDetailModal;
+    private InputCatalog.Warehouse? selectedWarehouseDetail;
+    private List<InputCatalog.WarehouseImeiItem> whDetailImeis = [];
+    private List<InputCatalog.WarehouseQuantityItem> whDetailQuantities = [];
+    private string whDetailTab = "IN_STOCK";
+    private string whDetailSearch = "";
+    private long whDetailProductFilter = 0;
     private List<InputCatalog.SellerPeriodOption> sellerPeriods = [];
     private string sellerPeriodYm = DateTime.Today.ToString("yyyy-MM");
     private bool showSellerDetailModal;
@@ -1740,7 +2047,140 @@ else
             OpenCustomerGroupDetail(row.Id);
             return;
         }
+        if (CurrentSection == "warehouses")
+        {
+            OpenWarehouseDetail(row.Id);
+            return;
+        }
         viewingCatalogRow = row;
+    }
+    private static string WarehouseStatusChipCss(string status) => status switch
+    {
+        "IN_STOCK" => "green-chip",
+        "CONSIGNED" or "TECHNICIAN" => "purple-chip",
+        "INSTALLED" => "blue-chip",
+        "WARRANTY" => "orange-chip",
+        _ => ""
+    };
+    private void OpenWarehouseDetail(long warehouseId)
+    {
+        var found = warehouses.FirstOrDefault(w => w.Id == warehouseId);
+        if (found is null) return;
+        selectedWarehouseDetail = found;
+        var (imeis, qtys) = Catalog.WarehouseInventoryDetails(warehouseId);
+        whDetailImeis = imeis;
+        whDetailQuantities = qtys;
+        whDetailSearch = "";
+        whDetailProductFilter = 0;
+        if (imeis.Any(x => x.Status == "IN_STOCK") || qtys.Count > 0)
+            whDetailTab = "IN_STOCK";
+        else if (imeis.Any(x => x.Status is "CONSIGNED" or "TECHNICIAN"))
+            whDetailTab = "CONSIGN_TECH";
+        else if (imeis.Count > 0)
+            whDetailTab = "ALL";
+        else
+            whDetailTab = "IN_STOCK";
+        warehouseDetailPager.Reset();
+        showWarehouseDetailModal = true;
+    }
+    private void CloseWarehouseDetail()
+    {
+        showWarehouseDetailModal = false;
+        selectedWarehouseDetail = null;
+    }
+    private void EditFromWarehouseDetail()
+    {
+        if (selectedWarehouseDetail is null) return;
+        var wh = selectedWarehouseDetail;
+        CloseWarehouseDetail();
+        EditRow(new CatalogRow(wh.Id, wh.Code, wh.Name, wh.Area, ""));
+    }
+    private void SetWhDetailTab(string tab)
+    {
+        whDetailTab = tab;
+        warehouseDetailPager.Reset();
+    }
+    private void SetWhProductFilter(long prodId)
+    {
+        whDetailProductFilter = prodId;
+        warehouseDetailPager.Reset();
+    }
+    private void StepWarehouseDetail(int delta)
+    {
+        if (selectedWarehouseDetail is null) return;
+        var idx = FilteredRows.FindIndex(r => r.Id == selectedWarehouseDetail.Id);
+        var nextIdx = idx + delta;
+        if (nextIdx >= 0 && nextIdx < FilteredRows.Count)
+        {
+            OpenWarehouseDetail(FilteredRows[nextIdx].Id);
+        }
+    }
+    private List<InputCatalog.WarehouseImeiItem> FilteredWarehouseImeis =>
+        whDetailImeis.Where(x =>
+            (whDetailTab switch
+            {
+                "IN_STOCK" => x.Status == "IN_STOCK",
+                "CONSIGN_TECH" => x.Status is "CONSIGNED" or "TECHNICIAN",
+                "INSTALLED" => x.Status is not ("IN_STOCK" or "CONSIGNED" or "TECHNICIAN"),
+                _ => true
+            }) &&
+            (whDetailProductFilter == 0 || x.ProductId == whDetailProductFilter) &&
+            (string.IsNullOrWhiteSpace(whDetailSearch) ||
+             ($"{x.Imei} {x.ProductSku} {x.ProductName} {VnLabels.StockStatus(x.Status)} {x.Holder} {x.PlateNo} {x.OrderCode} {x.Notes}")
+                 .Contains(whDetailSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+    private List<InputCatalog.WarehouseQuantityItem> FilteredWarehouseQuantities =>
+        whDetailQuantities.Where(q =>
+            (whDetailProductFilter == 0 || q.ProductId == whDetailProductFilter) &&
+            (string.IsNullOrWhiteSpace(whDetailSearch) ||
+             ($"{q.ProductSku} {q.ProductName} {q.LocationCode} {q.LocationName} {q.Unit}")
+                 .Contains(whDetailSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+    private async Task ExportWarehouseDetailExcel()
+    {
+        if (selectedWarehouseDetail is null) return;
+        var wh = selectedWarehouseDetail;
+        if (whDetailTab == "QUANTITY")
+        {
+            var list = FilteredWarehouseQuantities;
+            var headers = new[] { "STT", "Mã Kho", "Tên Kho", "Mã SP", "Tên sản phẩm / Thiết bị", "Loại quản lý", "Mã vị trí", "Tên vị trí", "ĐVT", "Số lượng tồn" };
+            var rows = list.Select((q, idx) => new object?[]
+            {
+                idx + 1,
+                wh.Code,
+                wh.Name,
+                q.ProductSku,
+                q.ProductName,
+                q.IsSerialized ? "Thiết bị chờ điền IMEI" : "Hàng hóa theo số lượng",
+                q.LocationCode,
+                q.LocationName,
+                q.Unit,
+                q.Quantity
+            });
+            await ExcelExporter.DownloadAsync(JS, $"ton-so-luong-kho-{wh.Code.ToLowerInvariant()}", $"Tồn SL {wh.Code}", headers, rows);
+        }
+        else
+        {
+            var list = FilteredWarehouseImeis;
+            var headers = new[] { "STT", "Mã Kho", "Tên Kho", "Số IMEI / Sê-ri", "Mã SP", "Tên thiết bị", "Trạng thái", "Vị trí / Người giữ", "Biển số xe", "Mã đơn hàng", "Ngày hết hạn", "Cập nhật gần nhất", "Ghi chú" };
+            var rows = list.Select((x, idx) => new object?[]
+            {
+                idx + 1,
+                wh.Code,
+                wh.Name,
+                x.Imei,
+                x.ProductSku,
+                x.ProductName,
+                VnLabels.StockStatus(x.Status),
+                x.Holder,
+                x.PlateNo,
+                x.OrderCode,
+                ExcelExporter.FormatDateDdMmYyyy(x.ExpiresAt),
+                VnDateTimeHelper.FormatDisplay(x.UpdatedAt),
+                x.Notes
+            });
+            await ExcelExporter.DownloadAsync(JS, $"danh-sach-imei-kho-{wh.Code.ToLowerInvariant()}", $"IMEI {wh.Code}", headers, rows);
+        }
     }
     private List<InputCatalog.Customer> CustomersInGroup(InputCatalog.Choice cg)
     {
@@ -2003,7 +2443,12 @@ else
         "sellers"=>sellers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · KH: {x.CustomerCount} · Đơn HT: {x.CompletedOrders} ({x.CompletedDevices} TB, {Money(x.SalesRevenueVnd)}) · Gia hạn: {x.RenewalCount} ({Money(x.RenewalRevenueVnd)}) · HH dự kiến: {Money(x.EstimatedCommissionVnd)}")).ToList(),
         "installers"=>installers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · Đơn giá lắp: {x.RateSummary}")).ToList(),
         "installer-rates"=>installerRates.Select(x=>new CatalogRow(x.Id,x.EmployeeCode,$"{x.EmployeeName} → {x.Product}",x.EmployeeName,$"Đơn giá đi lắp: {Money(x.InstallRate)} · hiệu lực {x.EffectiveFrom}")).ToList(),
-        "warehouses"=>warehouses.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Area,$"{x.ImeiCount:N0} IMEI ({x.InStockCount:N0} trong kho · {x.InstalledCount:N0} đã kích hoạt){(string.IsNullOrWhiteSpace(x.Address)?"":$" · {x.Address}")}")).ToList(),
+        "warehouses"=>warehouses.Select(x=>new CatalogRow(
+            x.Id,
+            x.Code,
+            x.Name,
+            x.Area,
+            $"{x.InStockCount:N0} IMEI trong kho{(x.QtyStockCount > 0 ? $" · {x.QtyStockCount:N0} tồn theo SL" : "")}{(x.ConsignedOrTechCount > 0 ? $" · {x.ConsignedOrTechCount:N0} đang ký gửi/KT giữ" : "")} · {x.InstalledCount:N0} đã lắp đặt{(string.IsNullOrWhiteSpace(x.Address) ? "" : $" · 📍 {x.Address}")}")).ToList(),
         "buy-prices"=>purchasePrices.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Product,x.Group,$"Nhập: {Money(x.UnitCost)}{(x.RenewalCost > 0 ? $" · Gia hạn NCC: {Money(x.RenewalCost)}" : "")} · hiệu lực {x.EffectiveFrom}")).ToList(),
         "sale-prices"=>salePrices.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Product,x.Group,$"Thường {Money(x.Standard)} / Lắp {Money(x.Installed)} / Gia hạn {Money(x.Renewal)} · {x.EffectiveFrom}")).ToList(),
         "campaigns"=>campaigns.Select(x=>new CatalogRow(x.Id,x.Id.ToString(),x.Name,x.Group,$"Giảm {x.Discount}% · {x.From} – {x.To} · {(x.Active?"Đang bật":"Đã tắt")}")).ToList(),
@@ -2034,6 +2479,7 @@ else
         showLogModal=false;
         CloseProductGroupDetail();
         CloseCustomerGroupDetail();
+        CloseWarehouseDetail();
         viewingCatalogRow=null;
         selected.Clear();catalogPager.Reset();instProdPager.Reset();search=query="";CloseEditor();message="";
         if(canView && IsValidSection)

@@ -31,7 +31,40 @@ public sealed class InputCatalog(IWebHostEnvironment env)
         string BankAccountHolder = "",
         string BankAccountNumber = "");
     public record Area(long Id, string Code, string Name, long Warehouses);
-    public record Warehouse(long Id, string Code, string Name, long? AreaId, string Area, string Address, long ImeiCount = 0, long InStockCount = 0, long InstalledCount = 0);
+    public record Warehouse(
+        long Id,
+        string Code,
+        string Name,
+        long? AreaId,
+        string Area,
+        string Address,
+        long ImeiCount = 0,
+        long InStockCount = 0,
+        long InstalledCount = 0,
+        long ConsignedOrTechCount = 0,
+        long QtyStockCount = 0);
+    public record WarehouseImeiItem(
+        long StockUnitId,
+        string Imei,
+        long ProductId,
+        string ProductSku,
+        string ProductName,
+        string Status,
+        string Holder,
+        string PlateNo,
+        string OrderCode,
+        string UpdatedAt,
+        string ExpiresAt,
+        string Notes);
+    public record WarehouseQuantityItem(
+        long ProductId,
+        string ProductSku,
+        string ProductName,
+        string Unit,
+        bool IsSerialized,
+        string LocationCode,
+        string LocationName,
+        long Quantity);
     public record Product(long Id, string Code, string Name, long GroupId, string Group, bool Active);
     public record Customer(
         long Id,
@@ -508,18 +541,136 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     {
         using var c = Open();
         return Read(c, @"
-            SELECT w.id,w.code,w.name,w.area_id,COALESCE(a.name,''),COALESCE(w.address,''),
+            SELECT w.id, w.code, w.name, w.area_id, COALESCE(a.name,''), COALESCE(w.address,''),
                    (SELECT COUNT(*) FROM stock_units u LEFT JOIN customers cu ON cu.id=u.customer_id
-                    WHERE u.deleted_at IS NULL AND (u.warehouse_id=w.id OR (u.warehouse_id IS NULL AND cu.name=w.name))),
+                    WHERE u.deleted_at IS NULL
+                      AND (u.warehouse_id=w.id
+                           OR (u.warehouse_id IS NULL AND cu.name=w.name)
+                           OR (u.consigned_order_id IS NOT NULL AND EXISTS (SELECT 1 FROM v7_orders ok WHERE ok.id=u.consigned_order_id AND ok.warehouse_id=w.id AND ok.deleted_at IS NULL)))),
                    (SELECT COUNT(*) FROM stock_units u
                     WHERE u.deleted_at IS NULL AND u.status='IN_STOCK' AND u.warehouse_id=w.id),
                    (SELECT COUNT(*) FROM stock_units u LEFT JOIN customers cu ON cu.id=u.customer_id
-                    WHERE u.deleted_at IS NULL AND u.status!='IN_STOCK' AND (u.warehouse_id=w.id OR cu.name=w.name))
+                    WHERE u.deleted_at IS NULL AND u.status IN ('INSTALLED','WARRANTY')
+                      AND (u.warehouse_id=w.id OR cu.name=w.name OR EXISTS (SELECT 1 FROM activations ac JOIN v7_orders o2 ON o2.id=ac.v7_order_id WHERE ac.stock_unit_id=u.id AND o2.warehouse_id=w.id AND ac.deleted_at IS NULL AND o2.deleted_at IS NULL))),
+                   (SELECT COUNT(*) FROM stock_units u LEFT JOIN customers cu ON cu.id=u.customer_id
+                    WHERE u.deleted_at IS NULL AND u.status IN ('CONSIGNED','TECHNICIAN')
+                      AND (u.warehouse_id=w.id OR cu.name=w.name OR (u.consigned_order_id IS NOT NULL AND EXISTS (SELECT 1 FROM v7_orders ok WHERE ok.id=u.consigned_order_id AND ok.warehouse_id=w.id AND ok.deleted_at IS NULL)))),
+                   COALESCE((SELECT SUM(q.delta_qty) FROM quantity_movements q WHERE q.warehouse_id=w.id AND q.deleted_at IS NULL), 0)
             FROM warehouses w
             LEFT JOIN warehouse_areas a ON a.id=w.area_id
             WHERE w.deleted_at IS NULL
-            ORDER BY w.id ASC",
-            r => new Warehouse(r.GetInt64(0), Txt(r, 1), Txt(r, 2), Opt(r, 3), Txt(r, 4), Txt(r, 5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8)));
+            ORDER BY CASE WHEN UPPER(w.code)='KHO-TNM' OR w.id=1 THEN 0 ELSE 1 END, w.id ASC",
+            r => new Warehouse(r.GetInt64(0), Txt(r, 1), Txt(r, 2), Opt(r, 3), Txt(r, 4), Txt(r, 5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetInt64(10)));
+    }
+
+    public (List<WarehouseImeiItem> Imeis, List<WarehouseQuantityItem> Quantities) WarehouseInventoryDetails(long warehouseId)
+    {
+        using var c = Open();
+        var imeis = Read(c, @"
+            SELECT u.id,
+                   u.imei,
+                   p.id,
+                   p.sku,
+                   p.name,
+                   u.status,
+                   CASE
+                     WHEN u.status='IN_STOCK' THEN COALESCE(uw.name, tw.name, '-')
+                     WHEN u.status='CONSIGNED' THEN COALESCE(NULLIF(u.consigned_holder_name,''), cu.name, '-')
+                     WHEN u.status='TECHNICIAN' THEN COALESCE(NULLIF(u.consigned_holder_name,''), e.full_name, '-')
+                     WHEN u.status IN ('INSTALLED','WARRANTY') THEN COALESCE(act_cu.name, cu.name, '-')
+                     ELSE 'Nhà cung cấp'
+                   END AS holder,
+                   COALESCE(act.plate_no, ''),
+                   COALESCE(
+                     (SELECT ok.code FROM v7_orders ok WHERE ok.id = u.consigned_order_id AND ok.deleted_at IS NULL LIMIT 1),
+                     (SELECT o2.code FROM v7_orders o2 WHERE o2.id = act.v7_order_id AND o2.deleted_at IS NULL LIMIT 1),
+                     ''
+                   ) AS order_code,
+                   COALESCE(u.updated_at, ''),
+                   COALESCE(act.expires_at, ''),
+                   COALESCE(
+                     CASE WHEN u.status IN ('CONSIGNED','TECHNICIAN') AND u.consigned_order_id IS NOT NULL
+                          THEN (SELECT 'Đơn ký gửi ' || ok.code || CASE WHEN COALESCE(ok.notes,'')<>'' THEN ' · ' || ok.notes ELSE '' END FROM v7_orders ok WHERE ok.id=u.consigned_order_id AND ok.deleted_at IS NULL LIMIT 1)
+                          ELSE NULL END,
+                     (SELECT tx.notes FROM inventory_transaction_lines tl JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                      WHERE tl.stock_unit_id=u.id AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL ORDER BY tl.id DESC LIMIT 1),
+                     ''
+                   ) AS notes
+            FROM stock_units u
+            JOIN products p ON p.id = u.product_id
+            JOIN warehouses tw ON tw.id = $w
+            LEFT JOIN warehouses uw ON uw.id = u.warehouse_id
+            LEFT JOIN customers cu ON cu.id = u.customer_id
+            LEFT JOIN employees e ON e.id = u.employee_id
+            LEFT JOIN activations act ON act.id = (
+                SELECT a1.id FROM activations a1
+                WHERE a1.stock_unit_id = u.id AND a1.deleted_at IS NULL
+                ORDER BY a1.id DESC LIMIT 1
+            )
+            LEFT JOIN customers act_cu ON act_cu.id = act.customer_id
+            WHERE u.deleted_at IS NULL
+              AND (
+                  u.warehouse_id = $w
+                  OR (u.warehouse_id IS NULL AND cu.name = tw.name)
+                  OR (u.consigned_order_id IS NOT NULL AND EXISTS (SELECT 1 FROM v7_orders ok WHERE ok.id = u.consigned_order_id AND ok.warehouse_id = $w AND ok.deleted_at IS NULL))
+                  OR (act.v7_order_id IS NOT NULL AND EXISTS (SELECT 1 FROM v7_orders o2 WHERE o2.id = act.v7_order_id AND o2.warehouse_id = $w AND o2.deleted_at IS NULL))
+              )
+            ORDER BY
+              CASE u.status
+                WHEN 'IN_STOCK' THEN 0
+                WHEN 'CONSIGNED' THEN 1
+                WHEN 'TECHNICIAN' THEN 2
+                WHEN 'WARRANTY' THEN 3
+                ELSE 4
+              END ASC,
+              p.sku ASC,
+              u.id DESC",
+            r => new WarehouseImeiItem(
+                r.GetInt64(0),
+                Txt(r, 1),
+                r.GetInt64(2),
+                Txt(r, 3),
+                Txt(r, 4),
+                Txt(r, 5),
+                Txt(r, 6),
+                Txt(r, 7),
+                Txt(r, 8),
+                Txt(r, 9),
+                Txt(r, 10),
+                Txt(r, 11)),
+            ("$w", warehouseId));
+
+        var quantities = Read(c, @"
+            SELECT p.id,
+                   p.sku,
+                   p.name,
+                   COALESCE(m.unit, 'Cái'),
+                   p.is_serialized,
+                   COALESCE(l.code, 'MAIN'),
+                   COALESCE(l.name, 'Mặc định'),
+                   COALESCE(SUM(q.delta_qty), 0) AS qty
+            FROM quantity_movements q
+            JOIN products p ON p.id = q.product_id
+            LEFT JOIN product_catalog_metadata m ON m.product_id = p.id
+            LEFT JOIN warehouse_locations l ON l.id = q.location_id
+            WHERE q.warehouse_id = $w
+              AND q.deleted_at IS NULL
+              AND p.deleted_at IS NULL
+            GROUP BY p.id, q.location_id
+            HAVING COALESCE(SUM(q.delta_qty), 0) <> 0
+            ORDER BY p.is_serialized DESC, p.sku ASC, l.code ASC",
+            r => new WarehouseQuantityItem(
+                r.GetInt64(0),
+                Txt(r, 1),
+                Txt(r, 2),
+                Txt(r, 3),
+                r.GetInt64(4) == 1,
+                Txt(r, 5),
+                Txt(r, 6),
+                r.GetInt64(7)),
+            ("$w", warehouseId));
+
+        return (imeis, quantities);
     }
     public List<Product> Products() { using var c = Open(); return Read(c, "SELECT id,sku,name,group_id,group_name,is_active FROM v7_product_master WHERE is_active=1 ORDER BY id DESC", r => new Product(r.GetInt64(0), Txt(r, 1), Txt(r, 2), r.GetInt64(3), Txt(r, 4), r.GetInt64(5) == 1)); }
     public List<Customer> Customers()
