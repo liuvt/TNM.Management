@@ -1000,31 +1000,34 @@
         ["reports"] = new(
             Key: "reports",
             Category: "4. TÀI CHÍNH & BÁO CÁO",
-            Title: "Báo cáo Kế toán & Tổng hợp",
+            Title: "Trung tâm Báo cáo Tổng hợp ERP (7 Phân hệ · Chuẩn Excel 2 Sheet)",
             RouteLabel: "/reports",
             PrimaryHref: "/reports",
-            TabBadge: "Báo cáo Kỳ & Quỹ",
-            Actor: "Ban giám đốc / Kế toán / Quản lý",
-            Summary: "Tổng hợp báo cáo Công nợ tách theo Kỳ Tháng/Năm (Nợ mới / Nợ cũ), Bảng cân đối Sổ quỹ Tiền mặt & Ngân hàng và trích xuất Excel (.xlsx).",
-            Purpose: "Cung cấp số liệu tổng hợp nhanh gọn trên một màn hình cho Ban giám đốc và Kế toán đối chiếu công nợ Nhà cung cấp, Khách hàng, Kỹ thuật & Hoa hồng NV bán hàng cùng tồn quỹ thực tế.",
+            TabBadge: "7 Phân hệ · 2 Sheet Excel",
+            Actor: "Ban giám đốc / Kế toán / Quản lý / Kho / Kinh doanh / CSKH (theo phân quyền RBAC)",
+            Summary: "Trung tâm Báo cáo Tổng hợp phân tầng 7 phân hệ theo đúng luồng nghiệp vụ thực tế, xuất tệp Excel (.xlsx) chuẩn 2 trang tính: Sheet 'Tổng' và Sheet 'Chi tiết'.",
+            Purpose: "Tập trung toàn bộ nhu cầu đối soát và trích xuất dữ liệu điều hành về một giao diện chuẩn ERP duy nhất: người dùng xem trực tiếp cả Bảng Tổng hợp & Bảng Chi tiết trên màn hình trước khi tải tệp Excel (.xlsx).",
             RequiredAnyPermissions: [Permissions.ReportsView],
-            DetailPermissionKeys: [Permissions.ReportsView, Permissions.FinanceView, Permissions.FinanceExport],
+            DetailPermissionKeys: [Permissions.ReportsView, Permissions.CustomersView, Permissions.InventoryView, Permissions.OrdersView, Permissions.DevicesView, Permissions.FinanceView, Permissions.FinanceExport],
             Tabs:
             [
-                new("1. Báo cáo Công nợ tách theo Kỳ Tháng/Năm", "Đối chiếu Phát sinh – Đã thanh toán – Còn nợ của 3 nhóm lớn: Nhà cung cấp, Khách hàng (tách rõ Nợ kỳ này & Nợ cũ tồn đọng) và NV bán hàng / Kỹ thuật."),
-                new("2. Báo cáo Sổ quỹ: Tiền mặt & Ngân hàng", "Tổng hợp Tổng Thu, Tổng Chi và Tồn quỹ thực tế tách bạch giữa Quỹ Tiền mặt và Quỹ Ngân hàng, hỗ trợ tải tệp Excel (.xlsx) chuẩn kế toán.")
+                new("01 · Khách hàng & Đại lý / 02 · Nhà cung cấp", "Tổng hợp theo Nhóm khách hàng (Cha/Con) & Nhóm NCC, đối chiếu thông tin đại diện, NV bán hàng phụ trách, tài khoản ngân hàng NCC cùng dư nợ phải thu / phải trả."),
+                new("03 · Tồn kho & Sản phẩm / 04 · Đơn hàng & Doanh thu", "Tổng hợp tồn kho khả dụng, ký gửi, đã lắp đặt, vị trí kho số lượng và 4 loại đơn hàng (SO7 · TM7 · GH7 · KG7) kèm doanh thu – giá vốn – công lắp – lãi gộp."),
+                new("05 · Thiết bị & Gia hạn (kèm Mẫu Gửi Đối tác có Logo)", "Lọc toàn bộ xe hoặc theo kỳ hết hạn Tháng/Năm, hỗ trợ xuất Báo cáo 2 Sheet ('Tổng' + 'Chi tiết') hoặc Mẫu Thông báo Gia hạn gửi Đối tác có gắn sẵn Logo công ty."),
+                new("06 · Công nợ Phải thu/Trả / 07 · Sổ quỹ Thu/Chi & Hoa hồng", "Báo cáo công nợ theo kỳ (Nợ đầu kỳ chuyển sang · Phát sinh · Đã thu/chi · Cuối kỳ), cân đối Quỹ Tiền mặt & Ngân hàng, hạng mục Thu/Chi và hoa hồng NVBH.")
             ],
             Steps:
             [
-                "Mở mục 'Báo cáo tổng hợp' (/reports) trên menu Hoạt động.",
-                "Chọn kỳ Tháng/Năm ở góc phải bảng Công nợ để xem riêng từng kỳ hoặc xem lũy kế tất cả các kỳ.",
-                "Sử dụng các nút '📥 Xuất Excel Công nợ' và '📥 Xuất Excel Sổ quỹ Thu/Chi' ở góc phải đầu trang khi cần lưu trữ báo cáo ngoài."
+                "Mở mục 'Báo cáo tổng hợp' (/reports) → chọn 1 trong 7 thẻ phân hệ nghiệp vụ trên thanh điều hướng đầu trang.",
+                "Thiết lập bộ lọc kỳ thời gian, nhóm đối tác, kho hàng hoặc trạng thái; chuyển đổi linh hoạt giữa xem 'Hiển thị cả Tổng & Chi tiết', 'Chỉ xem Sheet Tổng' hoặc 'Chỉ xem Sheet Chi tiết'.",
+                "Bấm '📥 Xuất Excel Báo cáo (Sheet Tổng + Chi tiết)' để tải tệp .xlsx chuẩn 2 trang tính (hoặc bấm '📨 Xuất Mẫu Thông báo Đối tác' tại phân hệ Thiết bị)."
             ],
             Notes:
             [
-                "Các bảng Sổ xuất/nhập thiết bị và Nhật ký kiểm toán đã được ẩn khỏi giao diện trực tiếp của trang Báo cáo và chuyển vào hộp thoại '📋 Xem log' (chỉ hiển thị cho Main, Owner, Admin)."
+                "100% báo cáo tổng hợp tải xuống sử dụng định dạng chuẩn Excel (.xlsx) gồm đúng 2 trang tính: Sheet 1 'Tổng' (bảng tổng hợp + dòng TỔNG CỘNG) và Sheet 2 'Chi tiết' (danh sách chi tiết có đóng băng tiêu đề & bộ lọc AutoFilter).",
+                "Các bảng Sổ xuất/nhập thiết bị và Nhật ký kiểm toán hệ thống được gom tập trung vào hộp thoại '📋 Xem log hệ thống' (chỉ hiển thị cho Main, Owner, Admin)."
             ],
-            DataFlow: "Tổng hợp trực tiếp từ invoices, payments và kết quả tính hoa hồng v7_sellers."),
+            DataFlow: "Tổng hợp xuyên suốt theo phân quyền từ customers, suppliers, products, stock_units, quantity_movements, v7_orders, activations, invoices, payments và v7_sellers."),
 
         ["system-logs"] = new(
             Key: "system-logs",

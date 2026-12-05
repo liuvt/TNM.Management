@@ -1547,24 +1547,58 @@ public static class FlowTester
                 var finXlsx = ExcelExporter.BuildInvoicesWorkbook(db);
                 var qtyXlsx = ExcelExporter.BuildQuantityLedgerWorkbook(ops, ownerId);
                 var cashXlsx = ExcelExporter.BuildCashBookWorkbook(db);
-                Assert(invXlsx.Length > 200 && prodXlsx.Length > 200 && finXlsx.Length > 200 && qtyXlsx.Length > 200 && cashXlsx.Length > 200, "Dữ liệu xuất Excel (.xlsx) không được rỗng.");
+                var customTwoSheetXlsx = ExcelExporter.BuildTwoSheetWorkbook(
+                    "BÁO CÁO KHÁCH HÀNG TEST",
+                    "Kỳ kiểm thử tự động",
+                    ["STT", "Nhóm KH", "Số lượng"],
+                    [[1, "HTX", 5], ["—", "TỔNG CỘNG", 5]],
+                    ["STT", "Mã KH", "Tên KH"],
+                    [[1, "KH001", "HTX Nam Thắng"]]);
+                Assert(invXlsx.Length > 200 && prodXlsx.Length > 200 && finXlsx.Length > 200 && qtyXlsx.Length > 200 && cashXlsx.Length > 200 && customTwoSheetXlsx.Length > 200, "Dữ liệu xuất Excel (.xlsx) không được rỗng.");
 
-                static bool HasExcelNoteColumn(byte[] xlsxBytes)
+                static bool HasValidTwoSheetStructure(byte[] xlsxBytes)
                 {
                     using var ms = new MemoryStream(xlsxBytes);
                     using var za = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read);
-                    var sheet = za.GetEntry("xl/worksheets/sheet1.xml");
-                    if (sheet is null) return false;
-                    using var sr = new StreamReader(sheet.Open(), System.Text.Encoding.UTF8);
-                    return sr.ReadToEnd().Contains("Ghi chú");
+                    var wbEntry = za.GetEntry("xl/workbook.xml");
+                    var relsEntry = za.GetEntry("xl/_rels/workbook.xml.rels");
+                    var ctEntry = za.GetEntry("[Content_Types].xml");
+                    var s1Entry = za.GetEntry("xl/worksheets/sheet1.xml");
+                    var s2Entry = za.GetEntry("xl/worksheets/sheet2.xml");
+                    if (wbEntry is null || relsEntry is null || ctEntry is null || s1Entry is null || s2Entry is null)
+                        return false;
+
+                    string ReadEntry(System.IO.Compression.ZipArchiveEntry e)
+                    {
+                        using var sr = new StreamReader(e.Open(), System.Text.Encoding.UTF8);
+                        return sr.ReadToEnd();
+                    }
+
+                    var wbXml = ReadEntry(wbEntry);
+                    var relsXml = ReadEntry(relsEntry);
+                    var ctXml = ReadEntry(ctEntry);
+                    var s1Xml = ReadEntry(s1Entry);
+                    var s2Xml = ReadEntry(s2Entry);
+
+                    return wbXml.Contains("name=\"Tổng\"")
+                        && wbXml.Contains("name=\"Chi tiết\"")
+                        && relsXml.Contains("worksheets/sheet1.xml")
+                        && relsXml.Contains("worksheets/sheet2.xml")
+                        && ctXml.Contains("/xl/worksheets/sheet1.xml")
+                        && ctXml.Contains("/xl/worksheets/sheet2.xml")
+                        && s1Xml.Contains("Ghi chú")
+                        && s2Xml.Contains("Ghi chú")
+                        && s1Xml.Contains("tabSelected=\"1\"")
+                        && !s2Xml.Contains("tabSelected=\"1\"");
                 }
                 Assert(
-                    HasExcelNoteColumn(invXlsx) &&
-                    HasExcelNoteColumn(prodXlsx) &&
-                    HasExcelNoteColumn(finXlsx) &&
-                    HasExcelNoteColumn(qtyXlsx) &&
-                    HasExcelNoteColumn(cashXlsx),
-                    "Tất cả luồng xuất báo cáo Excel (.xlsx) bắt buộc phải có cột 'Ghi chú'.");
+                    HasValidTwoSheetStructure(invXlsx) &&
+                    HasValidTwoSheetStructure(prodXlsx) &&
+                    HasValidTwoSheetStructure(finXlsx) &&
+                    HasValidTwoSheetStructure(qtyXlsx) &&
+                    HasValidTwoSheetStructure(cashXlsx) &&
+                    HasValidTwoSheetStructure(customTwoSheetXlsx),
+                    "Tất cả luồng xuất báo cáo tổng hợp Excel (.xlsx) bắt buộc phải có đúng 2 sheet 'Tổng' & 'Chi tiết' kèm cột 'Ghi chú'.");
 
                 var (ensuredHeaders, ensuredRows) = ExcelExporter.EnsureNoteColumn(["STT", "Mã"], [[1, "A"]]);
                 Assert(ensuredHeaders.Count == 3 && ensuredHeaders[2] == "Ghi chú" && ensuredRows[0].Length == 3,

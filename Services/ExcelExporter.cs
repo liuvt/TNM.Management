@@ -29,6 +29,13 @@ public static class ExcelExporter
         string ActivatedAt,
         string ExpiresAt);
 
+    public sealed record ExcelSheetSpec(
+        string SheetName,
+        IReadOnlyList<string> Headers,
+        IEnumerable<object?[]> Rows,
+        string? ReportTitle = null,
+        string? ReportSubtitle = null);
+
     public static string FormatFriendlyDeviceName(string? rawLabel, string? fallbackSku = null)
     {
         var key = (rawLabel ?? "").Trim();
@@ -203,14 +210,92 @@ public static class ExcelExporter
         using var ms = new MemoryStream();
         using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
-            WriteXmlEntry(archive, "[Content_Types].xml", BuildContentTypesXml());
+            WriteXmlEntry(archive, "[Content_Types].xml", BuildContentTypesXml(1));
             WriteXmlEntry(archive, "_rels/.rels", BuildRootRelsXml());
-            WriteXmlEntry(archive, "xl/workbook.xml", BuildWorkbookXml(safeSheetName));
-            WriteXmlEntry(archive, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml());
+            WriteXmlEntry(archive, "xl/workbook.xml", BuildWorkbookXml([safeSheetName]));
+            WriteXmlEntry(archive, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(1));
             WriteXmlEntry(archive, "xl/styles.xml", BuildStylesXml());
-            WriteXmlEntry(archive, "xl/worksheets/sheet1.xml", BuildWorksheetXml(headers, rowList));
+            WriteXmlEntry(archive, "xl/worksheets/sheet1.xml", BuildWorksheetXml(headers, rowList, isSelectedTab: true));
         }
         return ms.ToArray();
+    }
+
+    public static byte[] BuildMultiSheetWorkbook(IReadOnlyList<ExcelSheetSpec> sheets)
+    {
+        if (sheets is null || sheets.Count == 0)
+            return BuildWorkbook("Tổng", ["STT", "Ghi chú"], Array.Empty<object?[]>());
+
+        var safeNames = new List<string>(sheets.Count);
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < sheets.Count; i++)
+        {
+            var baseName = SanitizeSheetName(sheets[i].SheetName);
+            var candidate = baseName;
+            var suffix = 2;
+            while (!usedNames.Add(candidate))
+            {
+                var suffixStr = $" ({suffix++})";
+                candidate = baseName.Length + suffixStr.Length > 31
+                    ? baseName[..(31 - suffixStr.Length)] + suffixStr
+                    : baseName + suffixStr;
+            }
+            safeNames.Add(candidate);
+        }
+
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteXmlEntry(archive, "[Content_Types].xml", BuildContentTypesXml(sheets.Count));
+            WriteXmlEntry(archive, "_rels/.rels", BuildRootRelsXml());
+            WriteXmlEntry(archive, "xl/workbook.xml", BuildWorkbookXml(safeNames));
+            WriteXmlEntry(archive, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(sheets.Count));
+            WriteXmlEntry(archive, "xl/styles.xml", BuildStylesXml());
+
+            for (var i = 0; i < sheets.Count; i++)
+            {
+                var spec = sheets[i];
+                var (finalHeaders, finalRows) = EnsureNoteColumn(spec.Headers, spec.Rows);
+                WriteXmlEntry(
+                    archive,
+                    $"xl/worksheets/sheet{i + 1}.xml",
+                    BuildWorksheetXml(finalHeaders, finalRows, isSelectedTab: i == 0, spec.ReportTitle, spec.ReportSubtitle));
+            }
+        }
+        return ms.ToArray();
+    }
+
+    public static byte[] BuildTwoSheetWorkbook(
+        string reportTitle,
+        string? reportSubtitle,
+        IReadOnlyList<string> summaryHeaders,
+        IEnumerable<object?[]> summaryRows,
+        IReadOnlyList<string> detailHeaders,
+        IEnumerable<object?[]> detailRows)
+    {
+        var exportedAt = VnDateTimeHelper.FormatDisplay(VnDateTimeHelper.NowVn);
+        var cleanSubtitle = string.IsNullOrWhiteSpace(reportSubtitle)
+            ? $"Đơn vị: Công ty TNHH TM DV Trường Nhật Minh · Xuất lúc: {exportedAt}"
+            : $"{reportSubtitle.Trim()} · Xuất lúc: {exportedAt}";
+
+        return BuildMultiSheetWorkbook(
+        [
+            new ExcelSheetSpec("Tổng", summaryHeaders, summaryRows, $"{reportTitle} — BẢNG TỔNG HỢP", cleanSubtitle),
+            new ExcelSheetSpec("Chi tiết", detailHeaders, detailRows, $"{reportTitle} — BẢNG CHI TIẾT", cleanSubtitle)
+        ]);
+    }
+
+    public static async Task DownloadTwoSheetAsync(
+        IJSRuntime js,
+        string fileNamePrefix,
+        string reportTitle,
+        string? reportSubtitle,
+        IReadOnlyList<string> summaryHeaders,
+        IEnumerable<object?[]> summaryRows,
+        IReadOnlyList<string> detailHeaders,
+        IEnumerable<object?[]> detailRows)
+    {
+        var bytes = BuildTwoSheetWorkbook(reportTitle, reportSubtitle, summaryHeaders, summaryRows, detailHeaders, detailRows);
+        await DownloadBytesAsync(js, fileNamePrefix, bytes);
     }
 
     private static void WriteXmlEntry(ZipArchive archive, string entryPath, XDocument doc)
@@ -226,26 +311,32 @@ public static class ExcelExporter
         doc.Save(writer);
     }
 
-    private static XDocument BuildContentTypesXml() =>
-        new(
-            new XDeclaration("1.0", "UTF-8", "yes"),
-            new XElement(ContentTypesNs + "Types",
-                new XElement(ContentTypesNs + "Default",
-                    new XAttribute("Extension", "rels"),
-                    new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
-                new XElement(ContentTypesNs + "Default",
-                    new XAttribute("Extension", "xml"),
-                    new XAttribute("ContentType", "application/xml")),
-                new XElement(ContentTypesNs + "Override",
-                    new XAttribute("PartName", "/xl/workbook.xml"),
-                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")),
-                new XElement(ContentTypesNs + "Override",
-                    new XAttribute("PartName", "/xl/worksheets/sheet1.xml"),
-                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")),
-                new XElement(ContentTypesNs + "Override",
-                    new XAttribute("PartName", "/xl/styles.xml"),
-                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"))
-            ));
+    private static XDocument BuildContentTypesXml(int sheetCount = 1)
+    {
+        var typesEl = new XElement(ContentTypesNs + "Types",
+            new XElement(ContentTypesNs + "Default",
+                new XAttribute("Extension", "rels"),
+                new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
+            new XElement(ContentTypesNs + "Default",
+                new XAttribute("Extension", "xml"),
+                new XAttribute("ContentType", "application/xml")),
+            new XElement(ContentTypesNs + "Override",
+                new XAttribute("PartName", "/xl/workbook.xml"),
+                new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml")));
+
+        for (var i = 1; i <= Math.Max(1, sheetCount); i++)
+        {
+            typesEl.Add(new XElement(ContentTypesNs + "Override",
+                new XAttribute("PartName", $"/xl/worksheets/sheet{i}.xml"),
+                new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml")));
+        }
+
+        typesEl.Add(new XElement(ContentTypesNs + "Override",
+            new XAttribute("PartName", "/xl/styles.xml"),
+            new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml")));
+
+        return new XDocument(new XDeclaration("1.0", "UTF-8", "yes"), typesEl);
+    }
 
     private static XDocument BuildRootRelsXml() =>
         new(
@@ -257,31 +348,44 @@ public static class ExcelExporter
                     new XAttribute("Target", "xl/workbook.xml"))
             ));
 
-    private static XDocument BuildWorkbookXml(string sheetName) =>
-        new(
+    private static XDocument BuildWorkbookXml(string sheetName) => BuildWorkbookXml([sheetName]);
+
+    private static XDocument BuildWorkbookXml(IReadOnlyList<string> sheetNames)
+    {
+        var sheetsEl = new XElement(MainNs + "sheets");
+        for (var i = 0; i < sheetNames.Count; i++)
+        {
+            sheetsEl.Add(new XElement(MainNs + "sheet",
+                new XAttribute("name", sheetNames[i]),
+                new XAttribute("sheetId", (i + 1).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute(RelNs + "id", $"rId{i + 1}")));
+        }
+
+        return new XDocument(
             new XDeclaration("1.0", "UTF-8", "yes"),
             new XElement(MainNs + "workbook",
                 new XAttribute(XNamespace.Xmlns + "r", RelNs.NamespaceName),
-                new XElement(MainNs + "sheets",
-                    new XElement(MainNs + "sheet",
-                        new XAttribute("name", sheetName),
-                        new XAttribute("sheetId", "1"),
-                        new XAttribute(RelNs + "id", "rId1"))
-                )));
+                sheetsEl));
+    }
 
-    private static XDocument BuildWorkbookRelsXml() =>
-        new(
-            new XDeclaration("1.0", "UTF-8", "yes"),
-            new XElement(PkgRelNs + "Relationships",
-                new XElement(PkgRelNs + "Relationship",
-                    new XAttribute("Id", "rId1"),
-                    new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"),
-                    new XAttribute("Target", "worksheets/sheet1.xml")),
-                new XElement(PkgRelNs + "Relationship",
-                    new XAttribute("Id", "rId2"),
-                    new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"),
-                    new XAttribute("Target", "styles.xml"))
-            ));
+    private static XDocument BuildWorkbookRelsXml(int sheetCount = 1)
+    {
+        var count = Math.Max(1, sheetCount);
+        var relsEl = new XElement(PkgRelNs + "Relationships");
+        for (var i = 1; i <= count; i++)
+        {
+            relsEl.Add(new XElement(PkgRelNs + "Relationship",
+                new XAttribute("Id", $"rId{i}"),
+                new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"),
+                new XAttribute("Target", $"worksheets/sheet{i}.xml")));
+        }
+        relsEl.Add(new XElement(PkgRelNs + "Relationship",
+            new XAttribute("Id", $"rId{count + 1}"),
+            new XAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"),
+            new XAttribute("Target", "styles.xml")));
+
+        return new XDocument(new XDeclaration("1.0", "UTF-8", "yes"), relsEl);
+    }
 
     private static XDocument BuildStylesXml() =>
         new(
@@ -294,31 +398,63 @@ public static class ExcelExporter
                         new XAttribute("formatCode", "#,##0"))
                 ),
                 new XElement(MainNs + "fonts",
-                    new XAttribute("count", "2"),
+                    new XAttribute("count", "5"),
+                    // 0: regular 11pt slate
                     new XElement(MainNs + "font",
                         new XElement(MainNs + "sz", new XAttribute("val", "11")),
                         new XElement(MainNs + "color", new XAttribute("rgb", "FF0F172A")),
                         new XElement(MainNs + "name", new XAttribute("val", "Segoe UI"))
                     ),
+                    // 1: bold 11pt white (table header)
                     new XElement(MainNs + "font",
                         new XElement(MainNs + "b"),
                         new XElement(MainNs + "sz", new XAttribute("val", "11")),
                         new XElement(MainNs + "color", new XAttribute("rgb", "FFFFFFFF")),
                         new XElement(MainNs + "name", new XAttribute("val", "Segoe UI"))
+                    ),
+                    // 2: bold 13pt dark teal (report title)
+                    new XElement(MainNs + "font",
+                        new XElement(MainNs + "b"),
+                        new XElement(MainNs + "sz", new XAttribute("val", "13")),
+                        new XElement(MainNs + "color", new XAttribute("rgb", "FF0F766E")),
+                        new XElement(MainNs + "name", new XAttribute("val", "Segoe UI"))
+                    ),
+                    // 3: italic 10pt muted slate (report subtitle)
+                    new XElement(MainNs + "font",
+                        new XElement(MainNs + "i"),
+                        new XElement(MainNs + "sz", new XAttribute("val", "10")),
+                        new XElement(MainNs + "color", new XAttribute("rgb", "FF475569")),
+                        new XElement(MainNs + "name", new XAttribute("val", "Segoe UI"))
+                    ),
+                    // 4: bold 11pt dark slate (total / summary row)
+                    new XElement(MainNs + "font",
+                        new XElement(MainNs + "b"),
+                        new XElement(MainNs + "sz", new XAttribute("val", "11")),
+                        new XElement(MainNs + "color", new XAttribute("rgb", "FF064E3B")),
+                        new XElement(MainNs + "name", new XAttribute("val", "Segoe UI"))
                     )
                 ),
                 new XElement(MainNs + "fills",
-                    new XAttribute("count", "3"),
+                    new XAttribute("count", "4"),
                     new XElement(MainNs + "fill",
                         new XElement(MainNs + "patternFill", new XAttribute("patternType", "none"))
                     ),
                     new XElement(MainNs + "fill",
                         new XElement(MainNs + "patternFill", new XAttribute("patternType", "gray125"))
                     ),
+                    // 2: teal header fill
                     new XElement(MainNs + "fill",
                         new XElement(MainNs + "patternFill",
                             new XAttribute("patternType", "solid"),
                             new XElement(MainNs + "fgColor", new XAttribute("rgb", "FF0F766E")),
+                            new XElement(MainNs + "bgColor", new XAttribute("indexed", "64"))
+                        )
+                    ),
+                    // 3: soft emerald summary/total row fill
+                    new XElement(MainNs + "fill",
+                        new XElement(MainNs + "patternFill",
+                            new XAttribute("patternType", "solid"),
+                            new XElement(MainNs + "fgColor", new XAttribute("rgb", "FFECFDF5")),
                             new XElement(MainNs + "bgColor", new XAttribute("indexed", "64"))
                         )
                     )
@@ -349,7 +485,7 @@ public static class ExcelExporter
                         new XAttribute("borderId", "0"))
                 ),
                 new XElement(MainNs + "cellXfs",
-                    new XAttribute("count", "5"),
+                    new XAttribute("count", "10"),
                     // 0: default
                     new XElement(MainNs + "xf",
                         new XAttribute("numFmtId", "0"),
@@ -411,11 +547,93 @@ public static class ExcelExporter
                         new XAttribute("applyAlignment", "1"),
                         new XElement(MainNs + "alignment",
                             new XAttribute("horizontal", "center"),
+                            new XAttribute("vertical", "center"))),
+                    // 5: report title cell (bold 13pt teal)
+                    new XElement(MainNs + "xf",
+                        new XAttribute("numFmtId", "0"),
+                        new XAttribute("fontId", "2"),
+                        new XAttribute("fillId", "0"),
+                        new XAttribute("borderId", "0"),
+                        new XAttribute("xfId", "0"),
+                        new XAttribute("applyFont", "1"),
+                        new XAttribute("applyAlignment", "1"),
+                        new XElement(MainNs + "alignment",
+                            new XAttribute("horizontal", "left"),
+                            new XAttribute("vertical", "center"))),
+                    // 6: report subtitle cell (italic 10pt slate)
+                    new XElement(MainNs + "xf",
+                        new XAttribute("numFmtId", "0"),
+                        new XAttribute("fontId", "3"),
+                        new XAttribute("fillId", "0"),
+                        new XAttribute("borderId", "0"),
+                        new XAttribute("xfId", "0"),
+                        new XAttribute("applyFont", "1"),
+                        new XAttribute("applyAlignment", "1"),
+                        new XElement(MainNs + "alignment",
+                            new XAttribute("horizontal", "left"),
+                            new XAttribute("vertical", "center"))),
+                    // 7: total/summary text cell (bold + emerald fill + border)
+                    new XElement(MainNs + "xf",
+                        new XAttribute("numFmtId", "0"),
+                        new XAttribute("fontId", "4"),
+                        new XAttribute("fillId", "3"),
+                        new XAttribute("borderId", "1"),
+                        new XAttribute("xfId", "0"),
+                        new XAttribute("applyFont", "1"),
+                        new XAttribute("applyFill", "1"),
+                        new XAttribute("applyBorder", "1"),
+                        new XAttribute("applyAlignment", "1"),
+                        new XElement(MainNs + "alignment",
+                            new XAttribute("vertical", "center"),
+                            new XAttribute("wrapText", "1"))),
+                    // 8: total/summary numeric cell (#,##0 + bold + emerald fill + border)
+                    new XElement(MainNs + "xf",
+                        new XAttribute("numFmtId", "164"),
+                        new XAttribute("fontId", "4"),
+                        new XAttribute("fillId", "3"),
+                        new XAttribute("borderId", "1"),
+                        new XAttribute("xfId", "0"),
+                        new XAttribute("applyNumberFormat", "1"),
+                        new XAttribute("applyFont", "1"),
+                        new XAttribute("applyFill", "1"),
+                        new XAttribute("applyBorder", "1"),
+                        new XAttribute("applyAlignment", "1"),
+                        new XElement(MainNs + "alignment",
+                            new XAttribute("horizontal", "right"),
+                            new XAttribute("vertical", "center"))),
+                    // 9: total/summary center cell (bold + emerald fill + border)
+                    new XElement(MainNs + "xf",
+                        new XAttribute("numFmtId", "0"),
+                        new XAttribute("fontId", "4"),
+                        new XAttribute("fillId", "3"),
+                        new XAttribute("borderId", "1"),
+                        new XAttribute("xfId", "0"),
+                        new XAttribute("applyFont", "1"),
+                        new XAttribute("applyFill", "1"),
+                        new XAttribute("applyBorder", "1"),
+                        new XAttribute("applyAlignment", "1"),
+                        new XElement(MainNs + "alignment",
+                            new XAttribute("horizontal", "center"),
                             new XAttribute("vertical", "center")))
                 )
             ));
 
-    private static XDocument BuildWorksheetXml(IReadOnlyList<string> headers, IReadOnlyList<object?[]> rows)
+    private static bool IsTotalSummaryRow(object?[] rowValues)
+    {
+        if (rowValues.Length == 0) return false;
+        var c0 = (rowValues[0]?.ToString() ?? "").Trim();
+        var c1 = rowValues.Length > 1 ? (rowValues[1]?.ToString() ?? "").Trim() : "";
+        return c0 == "—" ||
+               c0.StartsWith("TỔNG", StringComparison.OrdinalIgnoreCase) ||
+               c1.StartsWith("TỔNG", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static XDocument BuildWorksheetXml(
+        IReadOnlyList<string> headers,
+        IReadOnlyList<object?[]> rows,
+        bool isSelectedTab = true,
+        string? reportTitle = null,
+        string? reportSubtitle = null)
     {
         var colCount = Math.Max(1, headers.Count);
         var maxLengths = new int[colCount];
@@ -450,15 +668,49 @@ public static class ExcelExporter
         }
 
         var sheetData = new XElement(MainNs + "sheetData");
+        var merges = new List<string>();
+        var lastColName = GetColumnName(colCount - 1);
+        var hasBanner = !string.IsNullOrWhiteSpace(reportTitle);
+        var headerRowNum = hasBanner ? 4 : 1;
 
-        // Row 1: Header
+        if (hasBanner)
+        {
+            var titleRow = new XElement(MainNs + "row",
+                new XAttribute("r", "1"),
+                new XAttribute("ht", "25"),
+                new XAttribute("customHeight", "1"));
+            for (var c = 0; c < colCount; c++)
+            {
+                titleRow.Add(CreateInlineStringCell(GetColumnName(c) + "1", c == 0 ? reportTitle!.Trim() : "", styleIndex: 5));
+            }
+            sheetData.Add(titleRow);
+            if (colCount > 1) merges.Add($"A1:{lastColName}1");
+
+            var subRow = new XElement(MainNs + "row",
+                new XAttribute("r", "2"),
+                new XAttribute("ht", "19"),
+                new XAttribute("customHeight", "1"));
+            for (var c = 0; c < colCount; c++)
+            {
+                subRow.Add(CreateInlineStringCell(GetColumnName(c) + "2", c == 0 ? (reportSubtitle ?? "").Trim() : "", styleIndex: 6));
+            }
+            sheetData.Add(subRow);
+            if (colCount > 1) merges.Add($"A2:{lastColName}2");
+
+            sheetData.Add(new XElement(MainNs + "row",
+                new XAttribute("r", "3"),
+                new XAttribute("ht", "8"),
+                new XAttribute("customHeight", "1")));
+        }
+
+        // Table Header Row
         var headerRow = new XElement(MainNs + "row",
-            new XAttribute("r", "1"),
+            new XAttribute("r", headerRowNum.ToString(CultureInfo.InvariantCulture)),
             new XAttribute("ht", "26"),
             new XAttribute("customHeight", "1"));
         for (var c = 0; c < headers.Count; c++)
         {
-            var cellRef = GetColumnName(c) + "1";
+            var cellRef = GetColumnName(c) + headerRowNum.ToString(CultureInfo.InvariantCulture);
             headerRow.Add(CreateInlineStringCell(cellRef, headers[c] ?? "", styleIndex: 1));
         }
         sheetData.Add(headerRow);
@@ -466,10 +718,16 @@ public static class ExcelExporter
         // Data rows
         for (var rIdx = 0; rIdx < rows.Count; rIdx++)
         {
-            var excelRowNum = rIdx + 2;
+            var excelRowNum = headerRowNum + 1 + rIdx;
             var rowValues = rows[rIdx];
+            var isSummary = IsTotalSummaryRow(rowValues);
             var rowEl = new XElement(MainNs + "row",
                 new XAttribute("r", excelRowNum.ToString(CultureInfo.InvariantCulture)));
+            if (isSummary)
+            {
+                rowEl.SetAttributeValue("ht", "23");
+                rowEl.SetAttributeValue("customHeight", "1");
+            }
 
             var maxLinesInRow = 1;
             var limit = Math.Min(colCount, rowValues.Length);
@@ -479,11 +737,11 @@ public static class ExcelExporter
                 var val = rowValues[c];
                 if (c == 0 && IsNumeric(val, out var sttNum))
                 {
-                    rowEl.Add(CreateNumericCell(cellRef, sttNum, styleIndex: 4));
+                    rowEl.Add(CreateNumericCell(cellRef, sttNum, styleIndex: isSummary ? 9 : 4));
                 }
                 else if (IsNumeric(val, out var numStr))
                 {
-                    rowEl.Add(CreateNumericCell(cellRef, numStr, styleIndex: 3));
+                    rowEl.Add(CreateNumericCell(cellRef, numStr, styleIndex: isSummary ? 8 : 3));
                 }
                 else
                 {
@@ -493,7 +751,8 @@ public static class ExcelExporter
                         var lineCnt = text.Count(ch => ch == '\n') + 1;
                         if (lineCnt > maxLinesInRow) maxLinesInRow = lineCnt;
                     }
-                    rowEl.Add(CreateInlineStringCell(cellRef, text, styleIndex: 2));
+                    var styleIdx = isSummary ? (c == 0 ? 9 : 7) : 2;
+                    rowEl.Add(CreateInlineStringCell(cellRef, text, styleIndex: styleIdx));
                 }
             }
             if (maxLinesInRow > 1)
@@ -505,31 +764,39 @@ public static class ExcelExporter
             sheetData.Add(rowEl);
         }
 
-        var lastColName = GetColumnName(colCount - 1);
-        var lastRowNum = Math.Max(1, rows.Count + 1);
+        var lastRowNum = Math.Max(headerRowNum, headerRowNum + rows.Count);
+        var sheetViewEl = new XElement(MainNs + "sheetView",
+            new XAttribute("workbookViewId", "0"),
+            new XElement(MainNs + "pane",
+                new XAttribute("ySplit", headerRowNum.ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("topLeftCell", $"A{headerRowNum + 1}"),
+                new XAttribute("activePane", "bottomLeft"),
+                new XAttribute("state", "frozen")));
+        if (isSelectedTab)
+        {
+            sheetViewEl.SetAttributeValue("tabSelected", "1");
+        }
 
-        return new XDocument(
-            new XDeclaration("1.0", "UTF-8", "yes"),
-            new XElement(MainNs + "worksheet",
-                new XAttribute(XNamespace.Xmlns + "r", RelNs.NamespaceName),
-                new XElement(MainNs + "sheetViews",
-                    new XElement(MainNs + "sheetView",
-                        new XAttribute("tabSelected", "1"),
-                        new XAttribute("workbookViewId", "0"),
-                        new XElement(MainNs + "pane",
-                            new XAttribute("ySplit", "1"),
-                            new XAttribute("topLeftCell", "A2"),
-                            new XAttribute("activePane", "bottomLeft"),
-                            new XAttribute("state", "frozen"))
-                    )
-                ),
-                new XElement(MainNs + "sheetFormatPr",
-                    new XAttribute("defaultRowHeight", "20")),
-                colsElement,
-                sheetData,
-                new XElement(MainNs + "autoFilter",
-                    new XAttribute("ref", $"A1:{lastColName}{lastRowNum}"))
-            ));
+        var worksheetEl = new XElement(MainNs + "worksheet",
+            new XAttribute(XNamespace.Xmlns + "r", RelNs.NamespaceName),
+            new XElement(MainNs + "sheetViews", sheetViewEl),
+            new XElement(MainNs + "sheetFormatPr",
+                new XAttribute("defaultRowHeight", "20")),
+            colsElement,
+            sheetData,
+            new XElement(MainNs + "autoFilter",
+                new XAttribute("ref", $"A{headerRowNum}:{lastColName}{lastRowNum}")));
+
+        if (merges.Count > 0)
+        {
+            var mergeCellsEl = new XElement(MainNs + "mergeCells",
+                new XAttribute("count", merges.Count.ToString(CultureInfo.InvariantCulture)));
+            foreach (var mRef in merges)
+                mergeCellsEl.Add(new XElement(MainNs + "mergeCell", new XAttribute("ref", mRef)));
+            worksheetEl.Add(mergeCellsEl);
+        }
+
+        return new XDocument(new XDeclaration("1.0", "UTF-8", "yes"), worksheetEl);
     }
 
     private static XElement CreateInlineStringCell(string cellRef, string text, int styleIndex)
@@ -1057,60 +1324,171 @@ public static class ExcelExporter
 
     public static byte[] BuildInventoryWorkbook(DemoDb db)
     {
-        var headers = new[] { "STT", "Số IMEI", "Mã sản phẩm", "Tên thiết bị", "Trạng thái", "Nơi giữ", "Cập nhật", "Ghi chú" };
-        var rows = db.Stock().Select((x, idx) => new object?[]
+        var stock = db.Stock();
+        var sumHeaders = new[]
+        {
+            "STT", "Mã sản phẩm", "Tên thiết bị", "Tồn trong kho", "Đang ký gửi / KT giữ",
+            "Đã lắp đặt", "Bảo hành / Khác", "Tổng số IMEI", "Ghi chú"
+        };
+        var grouped = stock
+            .GroupBy(x => new { x.Sku, x.Product })
+            .OrderBy(g => g.Key.Sku)
+            .ToList();
+
+        var sumRows = new List<object?[]>(grouped.Count + 1);
+        for (var i = 0; i < grouped.Count; i++)
+        {
+            var g = grouped[i];
+            var inStock = g.Count(x => x.Status == "IN_STOCK");
+            var held = g.Count(x => x.Status is "CONSIGNED" or "TECHNICIAN");
+            var installed = g.Count(x => x.Status == "INSTALLED");
+            var other = g.Count() - inStock - held - installed;
+            sumRows.Add([i + 1, g.Key.Sku, g.Key.Product, inStock, held, installed, other, g.Count(), ""]);
+        }
+        sumRows.Add([
+            "—", "TỔNG CỘNG", $"{grouped.Count:N0} dòng thiết bị",
+            stock.Count(x => x.Status == "IN_STOCK"),
+            stock.Count(x => x.Status is "CONSIGNED" or "TECHNICIAN"),
+            stock.Count(x => x.Status == "INSTALLED"),
+            stock.Count(x => x.Status is not ("IN_STOCK" or "CONSIGNED" or "TECHNICIAN" or "INSTALLED")),
+            stock.Count,
+            "Tổng hợp toàn bộ IMEI hệ thống"
+        ]);
+
+        var detailHeaders = new[] { "STT", "Số IMEI", "Mã sản phẩm", "Tên thiết bị", "Trạng thái", "Nơi giữ", "Cập nhật", "Ghi chú" };
+        var detailRows = stock.Select((x, idx) => new object?[]
         {
             idx + 1, x.Imei, x.Sku, x.Product, VnLabels.StockStatus(x.Status), x.Holder, VnDateTimeHelper.FormatDisplay(x.UpdatedAt), x.Notes
         });
-        var (h, r) = EnsureNoteColumn(headers, rows);
-        return BuildWorkbook("Báo cáo Kho IMEI", h, r);
+
+        return BuildTwoSheetWorkbook("BÁO CÁO TỒN KHO THIẾT BỊ IMEI", $"Tổng số: {stock.Count:N0} thiết bị", sumHeaders, sumRows, detailHeaders, detailRows);
     }
 
     public static byte[] BuildProductCatalogWorkbook(ProductMaster master)
     {
-        var headers = new[] { "STT", "Mã sản phẩm", "Tên sản phẩm", "Nhóm sản phẩm", "Phân loại", "Đơn vị tính", "Quản lý IMEI", "Bảo hành (tháng)", "Trạng thái", "Ghi chú" };
-        var rows = master.Products(includeInactive: true).Select((x, idx) => new object?[]
+        var products = master.Products(includeInactive: true);
+        var sumHeaders = new[]
         {
-            idx + 1, x.Sku, x.Name, x.GroupName, VnLabels.ProductKind(x.Kind), x.Unit, x.UsesImei ? "Có" : "Không", x.WarrantyMonths, x.IsActive ? "Đang kinh doanh" : "Ngừng kinh doanh", x.Notes
+            "STT", "Nhóm sản phẩm", "Tổng số mã SP", "Quản lý theo IMEI", "Quản lý theo Số lượng",
+            "Dịch vụ / Khác", "Đang kinh doanh", "Ngừng kinh doanh", "Tổng tồn khả dụng", "Ghi chú"
+        };
+        var grouped = products
+            .GroupBy(x => string.IsNullOrWhiteSpace(x.GroupName) ? "Chưa phân nhóm" : x.GroupName)
+            .OrderBy(g => g.Key)
+            .ToList();
+
+        var sumRows = new List<object?[]>(grouped.Count + 1);
+        for (var i = 0; i < grouped.Count; i++)
+        {
+            var g = grouped[i];
+            sumRows.Add([
+                i + 1,
+                g.Key,
+                g.Count(),
+                g.Count(x => x.Kind == "GOODS" && x.UsesImei),
+                g.Count(x => x.Kind == "GOODS" && !x.UsesImei),
+                g.Count(x => x.Kind != "GOODS"),
+                g.Count(x => x.IsActive),
+                g.Count(x => !x.IsActive),
+                g.Sum(x => x.StockInHand),
+                ""
+            ]);
+        }
+        sumRows.Add([
+            "—", "TỔNG CỘNG", products.Count,
+            products.Count(x => x.Kind == "GOODS" && x.UsesImei),
+            products.Count(x => x.Kind == "GOODS" && !x.UsesImei),
+            products.Count(x => x.Kind != "GOODS"),
+            products.Count(x => x.IsActive),
+            products.Count(x => !x.IsActive),
+            products.Sum(x => x.StockInHand),
+            "Tổng hợp danh mục sản phẩm"
+        ]);
+
+        var detailHeaders = new[]
+        {
+            "STT", "Mã sản phẩm", "Tên sản phẩm", "Nhóm sản phẩm", "Phân loại", "Đơn vị tính",
+            "Quản lý IMEI", "Giá bán chuẩn (VND)", "Giá gia hạn 12T (VND)", "Tồn khả dụng", "Bảo hành (tháng)", "Trạng thái", "Ghi chú"
+        };
+        var detailRows = products.Select((x, idx) => new object?[]
+        {
+            idx + 1, x.Sku, x.Name, x.GroupName, VnLabels.ProductKind(x.Kind), x.Unit,
+            x.UsesImei ? "Có" : "Không", x.StandardPriceVnd, x.RenewalPriceVnd, x.StockInHand,
+            x.WarrantyMonths, x.IsActive ? "Đang kinh doanh" : "Ngừng kinh doanh", x.Notes
         });
-        var (h, r) = EnsureNoteColumn(headers, rows);
-        return BuildWorkbook("Danh mục Sản phẩm", h, r);
+
+        return BuildTwoSheetWorkbook("BÁO CÁO DANH MỤC SẢN PHẨM & TỒN KHO", $"Tổng số: {products.Count:N0} mã sản phẩm", sumHeaders, sumRows, detailHeaders, detailRows);
     }
 
     public static byte[] BuildQuantityLedgerWorkbook(V6Ops ops, long userId)
     {
-        var headers = new[] { "STT", "Thời gian", "Số phiếu", "Mã sản phẩm", "Kho", "Vị trí", "Số lượng +/-", "Nghiệp vụ kho", "Ghi chú" };
-        var rows = ops.Movements(userId, 200000).Select((x, idx) => new object?[]
+        var balances = ops.Balances(userId);
+        var movements = ops.Movements(userId, 200000);
+
+        var sumHeaders = new[] { "STT", "Kho hàng", "Vị trí lưu trữ", "Mã sản phẩm", "Tên sản phẩm", "Số lượng tồn hiện tại", "Ghi chú" };
+        var sumRows = new List<object?[]>(balances.Count + 1);
+        for (var i = 0; i < balances.Count; i++)
+        {
+            var b = balances[i];
+            sumRows.Add([i + 1, b.Warehouse, b.Location, b.Sku, b.Product, b.Quantity, ""]);
+        }
+        sumRows.Add(["—", "TỔNG CỘNG", $"{balances.Select(x => x.WarehouseId).Distinct().Count()} kho", "", $"{balances.Count} dòng vị trí", balances.Sum(x => x.Quantity), "Tổng tồn kho theo vị trí"]);
+
+        var detailHeaders = new[] { "STT", "Thời gian", "Số phiếu", "Mã sản phẩm", "Kho", "Vị trí", "Số lượng +/-", "Nghiệp vụ kho", "Ghi chú" };
+        var detailRows = movements.Select((x, idx) => new object?[]
         {
             idx + 1, VnDateTimeHelper.FormatDisplay(x.When), x.Document, x.Sku, x.Warehouse, x.Location, x.Delta, VnLabels.QuantityMovementType(x.Type), x.Note
         });
-        var (h, r) = EnsureNoteColumn(headers, rows);
-        return BuildWorkbook("Sổ Kho Số lượng", h, r);
+
+        return BuildTwoSheetWorkbook("BÁO CÁO TỒN & SỔ KHO SỐ LƯỢNG", $"Số dư vị trí: {balances.Count:N0} · Giao dịch kho: {movements.Count:N0}", sumHeaders, sumRows, detailHeaders, detailRows);
     }
 
     public static byte[] BuildInvoicesWorkbook(DemoDb db, IEnumerable<string>? visibleTypes = null, string? categoryFilter = null)
     {
-        var list = db.Invoices().Where(x => visibleTypes is null || visibleTypes.Contains(x.Type));
+        var query = db.Invoices().Where(x => visibleTypes is null || visibleTypes.Contains(x.Type));
         if (!string.IsNullOrWhiteSpace(categoryFilter) && categoryFilter != "ALL")
         {
-            list = categoryFilter.ToUpperInvariant() switch
+            query = categoryFilter.ToUpperInvariant() switch
             {
-                "PURCHASE" => list.Where(x => x.Type is "PURCHASE" or "SUPPLIER"),
-                "SALE" => list.Where(x => x.Type == "SALE"),
-                "RENEWAL" => list.Where(x => x.Type == "RENEWAL"),
-                "OTHER" => list.Where(x => x.Type is "SERVICE" or "COMMISSION" || x.Type is not ("SALE" or "RENEWAL" or "PURCHASE" or "SUPPLIER")),
-                _ => list.Where(x => string.Equals(x.Type, categoryFilter, StringComparison.OrdinalIgnoreCase))
+                "PURCHASE" => query.Where(x => x.Type is "PURCHASE" or "SUPPLIER"),
+                "SALE" => query.Where(x => x.Type == "SALE"),
+                "RENEWAL" => query.Where(x => x.Type == "RENEWAL"),
+                "OTHER" => query.Where(x => x.Type is "SERVICE" or "COMMISSION" || x.Type is not ("SALE" or "RENEWAL" or "PURCHASE" or "SUPPLIER")),
+                _ => query.Where(x => string.Equals(x.Type, categoryFilter, StringComparison.OrdinalIgnoreCase))
             };
         }
 
-        var headers = new[]
+        var list = query.ToList();
+        var sumHeaders = new[]
+        {
+            "STT", "Nhóm công nợ", "Tính chất", "Số chứng từ", "Tổng phát sinh (VND)", "Đã thanh toán (VND)", "Còn nợ (VND)", "Ghi chú"
+        };
+        var grouped = list
+            .GroupBy(x => new { TypeLabel = VnLabels.InvoiceType(x.Type), Nature = x.IsReceivable ? "Khoản phải thu (+)" : "Khoản phải trả (−)" })
+            .OrderBy(g => g.Key.Nature)
+            .ThenBy(g => g.Key.TypeLabel)
+            .ToList();
+
+        var sumRows = new List<object?[]>(grouped.Count + 1);
+        for (var i = 0; i < grouped.Count; i++)
+        {
+            var g = grouped[i];
+            sumRows.Add([i + 1, g.Key.TypeLabel, g.Key.Nature, g.Count(), g.Sum(x => x.Total), g.Sum(x => x.Paid), g.Sum(x => x.Balance), ""]);
+        }
+        sumRows.Add([
+            "—", "TỔNG CỘNG", "Toàn bộ chứng từ lọc", list.Count,
+            list.Sum(x => x.Total), list.Sum(x => x.Paid), list.Sum(x => x.Balance),
+            $"Phải thu còn lại: {list.Where(x => x.IsReceivable).Sum(x => x.Balance):N0} ₫ · Phải trả còn lại: {list.Where(x => !x.IsReceivable).Sum(x => x.Balance):N0} ₫"
+        ]);
+
+        var detailHeaders = new[]
         {
             "STT", "Kỳ Tháng/Năm", "Số chứng từ", "Loại công nợ", "Tính chất", "Đối tác / Thụ hưởng", "Tham chiếu",
             "Chi tiết mặt hàng / Nội dung", "Số EMEI & Biển số", "Phát sinh (VND)", "Đã thanh toán (VND)", "Còn nợ (VND)",
             "Trạng thái", "Ngày lập", "Đến hạn", "Ghi chú"
         };
 
-        var rows = list.Select((x, idx) =>
+        var detailRows = list.Select((x, idx) =>
         {
             var lineSummary = x.Lines is { Count: > 0 }
                 ? string.Join(" | ", x.Lines.Select(l => $"{(string.IsNullOrWhiteSpace(l.ProductSku) ? "" : $"[{l.ProductSku}] ")}{l.Description} (SL: {l.Quantity} × {l.UnitPrice:N0})"))
@@ -1124,28 +1502,55 @@ public static class ExcelExporter
             };
         });
 
-        var (h, r) = EnsureNoteColumn(headers, rows);
-        return BuildWorkbook("Báo cáo Công nợ", h, r);
+        return BuildTwoSheetWorkbook("BÁO CÁO CÔNG NỢ PHẢI THU & PHẢI TRẢ", $"Tổng số: {list.Count:N0} chứng từ công nợ", sumHeaders, sumRows, detailHeaders, detailRows);
     }
 
     public static byte[] BuildCashBookWorkbook(DemoDb db)
     {
         var summary = db.CashBookSummary();
-        var headers = new[]
+        var payments = db.Payments();
+
+        var sumHeaders = new[]
+        {
+            "STT", "Quỹ / Khoản mục Thu Chi", "Phân loại", "Số phiếu GD", "Tổng Thu (+) (VND)", "Tổng Chi (-) (VND)", "Chênh lệch / Tồn quỹ (VND)", "Ghi chú"
+        };
+        var sumRows = new List<object?[]>
+        {
+            new object?[] { 1, "1. Quỹ Tiền mặt", "Cân đối nguồn quỹ", payments.Count(p => p.Method == "CASH"), summary.CashInVnd, summary.CashOutVnd, summary.CashBalanceVnd, "Tồn quỹ Tiền mặt hiện tại" },
+            new object?[] { 2, "2. Quỹ Ngân hàng", "Cân đối nguồn quỹ", payments.Count(p => p.Method != "CASH"), summary.BankInVnd, summary.BankOutVnd, summary.BankBalanceVnd, "Tồn quỹ Ngân hàng hiện tại" }
+        };
+
+        var catGroups = payments
+            .GroupBy(p => !string.IsNullOrWhiteSpace(p.CategoryName)
+                ? p.CategoryName
+                : (p.Direction == "IN" ? "Khoản thu: Thu khách / Công nợ" : "Khoản chi: Thanh toán NCC / Vận hành"))
+            .OrderByDescending(g => g.Sum(x => x.Direction == "IN" ? x.Amount : 0L))
+            .ThenByDescending(g => g.Sum(x => x.Direction == "OUT" ? x.Amount : 0L))
+            .ToList();
+
+        var nextIdx = 3;
+        foreach (var cg in catGroups)
+        {
+            var inAmt = cg.Where(x => x.Direction == "IN").Sum(x => x.Amount);
+            var outAmt = cg.Where(x => x.Direction == "OUT").Sum(x => x.Amount);
+            sumRows.Add([nextIdx++, cg.Key, inAmt >= outAmt ? "Hạng mục Thu (+)" : "Hạng mục Chi (−)", cg.Count(), inAmt, outAmt, inAmt - outAmt, ""]);
+        }
+
+        sumRows.Add([
+            "—", "TỔNG CỘNG TOÀN SỔ QUỸ", "Tổng Thu − Tổng Chi", payments.Count,
+            summary.TotalInVnd, summary.TotalOutVnd, summary.TotalBalanceVnd,
+            "Tổng tồn quỹ toàn công ty (Tiền mặt + Ngân hàng)"
+        ]);
+
+        var detailHeaders = new[]
         {
             "STT", "Số phiếu", "Loại giao dịch", "Hạng mục Thu/Chi", "Nguồn quỹ", "Chứng từ công nợ",
             "Đối tác / Khách hàng / NCC / NV bán hàng", "Số tiền Thu (+)", "Số tiền Chi (-)", "Tồn quỹ sau GD", "Ngày giao dịch", "Ghi chú"
         };
 
-        var rows = new List<object?[]>
-        {
-            new object?[] { "—", "TỔNG HỢP", "1. Quỹ Tiền mặt", "Cân đối quỹ tiền mặt", "Tiền mặt", "", "", summary.CashInVnd, summary.CashOutVnd, summary.CashBalanceVnd, "", "Tồn quỹ Tiền mặt hiện tại" },
-            new object?[] { "—", "TỔNG HỢP", "2. Quỹ Ngân hàng", "Cân đối quỹ ngân hàng", "Ngân hàng", "", "", summary.BankInVnd, summary.BankOutVnd, summary.BankBalanceVnd, "", "Tồn quỹ Ngân hàng hiện tại" },
-            new object?[] { "—", "TỔNG CỘNG", "TOÀN BỘ SỔ QUỸ", "Tổng Thu - Tổng Chi", "Tất cả", "", "", summary.TotalInVnd, summary.TotalOutVnd, summary.TotalBalanceVnd, "", "Tổng tồn quỹ toàn công ty" }
-        };
-
-        int stt = 1;
-        foreach (var p in db.Payments())
+        var detailRows = new List<object?[]>(payments.Count);
+        var stt = 1;
+        foreach (var p in payments)
         {
             var itemCat = !string.IsNullOrWhiteSpace(p.CategoryName)
                 ? p.CategoryName
@@ -1154,8 +1559,7 @@ public static class ExcelExporter
                     : p.InvoiceType is "PURCHASE" or "SUPPLIER"
                         ? "Khoản chi: Nhập hàng NCC"
                         : "Khoản chi: Hoa hồng NV bán hàng / Kỹ thuật");
-            rows.Add(new object?[]
-            {
+            detailRows.Add([
                 stt++,
                 p.PaymentNo,
                 VnLabels.PaymentDirection(p.Direction),
@@ -1168,10 +1572,9 @@ public static class ExcelExporter
                 p.BalanceAfterTotalVnd,
                 VnDateTimeHelper.FormatDisplay(p.PaidAt),
                 p.Notes
-            });
+            ]);
         }
 
-        var (h, r) = EnsureNoteColumn(headers, rows);
-        return BuildWorkbook("Sổ quỹ Thu Chi Tồn", h, r);
+        return BuildTwoSheetWorkbook("BÁO CÁO SỔ QUỸ THU CHI & TỒN QUỸ", $"Tổng số: {payments.Count:N0} phiếu giao dịch", sumHeaders, sumRows, detailHeaders, detailRows);
     }
 }
