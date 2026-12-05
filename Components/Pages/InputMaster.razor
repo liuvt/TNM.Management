@@ -279,6 +279,25 @@ else
                     {
                         <label>Số điện thoại<input @bind="phone" placeholder="0901234567" /></label>
                         <label>Mã số thuế<input @bind="tax" placeholder="Nếu có" /></label>
+                        <label style="grid-column:1 / -1">Địa chỉ đơn vị Nhà cung cấp
+                            <input @bind="address" placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố..." maxlength="250" />
+                        </label>
+                        <div style="grid-column:1 / -1;padding:0.9rem 1rem;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px">
+                            <div style="font-weight:700;color:#0f172a;margin-bottom:0.65rem;display:flex;align-items:center;gap:6px">
+                                <span>🏦 Thông tin Ngân hàng thanh toán Nhà cung cấp</span>
+                            </div>
+                            <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+                                <label>Tên ngân hàng
+                                    <input @bind="bankName" placeholder="VD: Vietcombank, ACB, MB Bank, BIDV..." maxlength="120" />
+                                </label>
+                                <label>Tên chủ tài khoản
+                                    <input @bind="bankAccountHolder" placeholder="VD: CONG TY TNHH THIET BI..." maxlength="160" />
+                                </label>
+                                <label>Số tài khoản
+                                    <input @bind="bankAccountNumber" placeholder="VD: 0071001234567" maxlength="60" />
+                                </label>
+                            </div>
+                        </div>
                     }
                     else if(Section=="customers")
                     {
@@ -686,6 +705,76 @@ else
                         @if(PageRows.Count==0)
                         {
                             <tr><td colspan="11">Chưa có nhân viên bán hàng nào. Bấm <strong>“+ Khai báo nhân viên bán hàng”</strong> ở góc phải để thêm nhân viên bán hàng.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if(CurrentSection=="suppliers")
+            {
+                <table data-custom-dblclick="1">
+                    <thead><tr>
+                        <th>STT</th>
+                        <th><input type="checkbox" aria-label="Chọn tất cả dòng đang hiển thị" checked="@PageAllSelected" @onchange="TogglePage" /></th>
+                        <th>Mã NCC</th>
+                        <th>Đơn vị Nhà cung cấp &amp; Địa chỉ</th>
+                        <th>Nhóm NCC</th>
+                        <th>Điện thoại &amp; MST</th>
+                        <th>Thông tin Ngân hàng (Ngân hàng · Chủ TK · Số TK)</th>
+                        <th>Thao tác</th>
+                    </tr></thead>
+                    <tbody>
+                        @foreach(var (stt, row) in pagedCatalogRows)
+                        {
+                            var sup = suppliers.FirstOrDefault(s => s.Id == row.Id);
+                            var hasBank = sup is not null && (!string.IsNullOrWhiteSpace(sup.BankName) || !string.IsNullOrWhiteSpace(sup.BankAccountNumber) || !string.IsNullOrWhiteSpace(sup.BankAccountHolder));
+                            <tr @key="row.Id" class="inv-summary-row" title="Nhấp đúp hoặc bấm Xem để xem chi tiết đơn vị NCC" @ondblclick="() => ViewRow(row)">
+                                <td><strong>@stt</strong></td>
+                                <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
+                                <td><strong>@row.Code</strong></td>
+                                <td class="name-cell">
+                                    <div><strong>@row.Name</strong></div>
+                                    @if(!string.IsNullOrWhiteSpace(sup?.Address))
+                                    {
+                                        <small style="color:#475569">📍 @sup.Address</small>
+                                    }
+                                    else
+                                    {
+                                        <small style="color:#94a3b8">Chưa cập nhật địa chỉ</small>
+                                    }
+                                </td>
+                                <td><span class="chip blue-chip">@row.Group</span></td>
+                                <td class="wrap-cell">
+                                    <div><strong>@(string.IsNullOrWhiteSpace(sup?.Phone) ? "—" : $"📞 {sup.Phone}")</strong></div>
+                                    <small style="color:#64748b">MST: @(string.IsNullOrWhiteSpace(sup?.TaxCode) ? "—" : sup.TaxCode)</small>
+                                </td>
+                                <td class="wrap-cell">
+                                    @if(hasBank)
+                                    {
+                                        <div><strong style="color:#0284c7">🏦 @(string.IsNullOrWhiteSpace(sup!.BankName) ? "Ngân hàng" : sup.BankName)</strong>@(string.IsNullOrWhiteSpace(sup.BankAccountNumber) ? "" : $" · ")<code style="font-weight:800;color:#0f172a">@sup.BankAccountNumber</code></div>
+                                        @if(!string.IsNullOrWhiteSpace(sup.BankAccountHolder))
+                                        {
+                                            <small style="color:#15803d;font-weight:600">Chủ TK: @sup.BankAccountHolder</small>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <small style="color:#94a3b8">Chưa khai báo tài khoản ngân hàng</small>
+                                    }
+                                </td>
+                                <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">👁 Xem</button>
+                                    @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
+                                    @if(canUpdate)
+                                    {
+                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => EditRow(row)">Sửa</button>
+                                        <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Code}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                        @if(PageRows.Count==0)
+                        {
+                            <tr><td colspan="8">Không có đơn vị nhà cung cấp phù hợp. Bấm “+ Thêm mới” để khai báo.</td></tr>
                         }
                     </tbody>
                 </table>
@@ -1343,8 +1432,9 @@ else
 @if(viewingCatalogRow is not null)
 {
     var vr = viewingCatalogRow;
+    var vrSupplier = CurrentSection == "suppliers" ? suppliers.FirstOrDefault(s => s.Id == vr.Id) : null;
     <div class="so-modal-overlay" @onclick="() => viewingCatalogRow = null">
-        <div class="so-modal-dialog" style="max-width:680px" @onclick:stopPropagation="true">
+        <div class="so-modal-dialog" style="max-width:@(vrSupplier is not null ? "760px" : "680px")" @onclick:stopPropagation="true">
             <div class="so-modal-header">
                 <div>
                     <div class="eyebrow">CHI TIẾT BẢN GHI · @Title.ToUpperInvariant()</div>
@@ -1354,24 +1444,46 @@ else
                 <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingCatalogRow = null">✕ Đóng</button>
             </div>
             <div class="so-modal-body">
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
-                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
-                        <small style="color:#64748b;font-weight:600">MÃ ĐỊNH DANH</small>
-                        <div style="font-weight:800;margin-top:2px">@vr.Code</div>
+                @if(vrSupplier is not null)
+                {
+                    <div class="form-grid">
+                        <label>Mã Nhà cung cấp<input readonly value="@vrSupplier.Code" style="background:#f8fafc;font-weight:700" /></label>
+                        <label>Nhóm Nhà cung cấp<input readonly value="@vrSupplier.Group" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+                        <label style="grid-column:1 / -1">Tên đơn vị Nhà cung cấp<input readonly value="@vrSupplier.Name" style="background:#f0fdf4;font-weight:800;color:#14532d" /></label>
+                        <label>Số điện thoại liên hệ<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.Phone) ? "—" : vrSupplier.Phone)" style="background:#f8fafc" /></label>
+                        <label>Mã số thuế<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.TaxCode) ? "—" : vrSupplier.TaxCode)" style="background:#f8fafc" /></label>
+                        <label style="grid-column:1 / -1">Địa chỉ<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.Address) ? "Chưa cập nhật địa chỉ" : vrSupplier.Address)" style="background:#f8fafc" /></label>
                     </div>
-                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
-                        <small style="color:#64748b;font-weight:600">NHÓM / KHU VỰC</small>
-                        <div style="font-weight:800;margin-top:2px;color:#0284c7">@vr.Group</div>
+                    <div style="margin-top:12px;padding:12px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px">
+                        <div style="font-weight:700;color:#0369a1;margin-bottom:8px">🏦 Thông tin Ngân hàng thanh toán</div>
+                        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+                            <label>Tên ngân hàng<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.BankName) ? "—" : vrSupplier.BankName)" style="background:#fff;font-weight:700" /></label>
+                            <label>Tên chủ tài khoản<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.BankAccountHolder) ? "—" : vrSupplier.BankAccountHolder)" style="background:#fff;font-weight:700;color:#15803d" /></label>
+                            <label>Số tài khoản<input readonly value="@(string.IsNullOrWhiteSpace(vrSupplier.BankAccountNumber) ? "—" : vrSupplier.BankAccountNumber)" style="background:#fff;font-weight:800;color:#0f172a" /></label>
+                        </div>
                     </div>
-                    <div style="grid-column:1 / -1;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px">
-                        <small style="color:#166534;font-weight:700">TÊN / ĐỐI TƯỢNG</small>
-                        <div style="font-weight:800;font-size:1.02rem;color:#14532d;margin-top:3px">@vr.Name</div>
+                }
+                else
+                {
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
+                        <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                            <small style="color:#64748b;font-weight:600">MÃ ĐỊNH DANH</small>
+                            <div style="font-weight:800;margin-top:2px">@vr.Code</div>
+                        </div>
+                        <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                            <small style="color:#64748b;font-weight:600">NHÓM / KHU VỰC</small>
+                            <div style="font-weight:800;margin-top:2px;color:#0284c7">@vr.Group</div>
+                        </div>
+                        <div style="grid-column:1 / -1;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px">
+                            <small style="color:#166534;font-weight:700">TÊN / ĐỐI TƯỢNG</small>
+                            <div style="font-weight:800;font-size:1.02rem;color:#14532d;margin-top:3px">@vr.Name</div>
+                        </div>
+                        <div style="grid-column:1 / -1;padding:12px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:8px">
+                            <small style="color:#475569;font-weight:700">THÔNG TIN CHI TIẾT</small>
+                            <div style="margin-top:4px;line-height:1.55;color:#0f172a">@vr.Details</div>
+                        </div>
                     </div>
-                    <div style="grid-column:1 / -1;padding:12px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:8px">
-                        <small style="color:#475569;font-weight:700">THÔNG TIN CHI TIẾT</small>
-                        <div style="margin-top:4px;line-height:1.55;color:#0f172a">@vr.Details</div>
-                    </div>
-                </div>
+                }
             </div>
             <div class="so-modal-footer">
                 @if(canUpdate)
@@ -1508,7 +1620,7 @@ else
     private long? logInitialRecordId;
     private void OpenModuleLog() { logInitialTable = ActivityTable; logInitialRecordId = null; showLogModal = true; }
     private void OpenRecordLog(long id) { if (!canViewRowLog) return; logInitialTable = ActivityTable; logInitialRecordId = id; showLogModal = true; }
-    private string query="",search="",message="",code="",name="",phone="",address="",tax="",sourceName="",representativeName="",department="Kỹ thuật",installerProdSearch="",quickSubGroupName="";
+    private string query="",search="",message="",code="",name="",phone="",address="",tax="",bankName="",bankAccountHolder="",bankAccountNumber="",sourceName="",representativeName="",department="Kỹ thuật",installerProdSearch="",quickSubGroupName="";
     private long groupId,parentGroupId,subGroupId,productId,buyPrice,buyRenewalCost,standard,installed,renewal,bulkInstallerRate=150000,selectedSellerId;
     private int discount;
     private DateTime effective=DateTime.Today,until=DateTime.Today.AddDays(30);
@@ -1589,7 +1701,7 @@ else
                 ? $"{customers.Count(c=>c.SubGroupId==x.Id || c.GroupId==x.Id)} đại lý / KH áp dụng nhóm giá con này"
                 : $"{customers.Count(c=>c.GroupId==x.Id)} khách hàng / đại lý trực thuộc · {customerGroups.Count(sg=>sg.ParentId==x.Id)} nhóm giá con bên trong")).ToList(),
         "areas"=>areas.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,"—",$"{x.Warehouses} kho")).ToList(),
-        "suppliers"=>suppliers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Group,$"{x.Phone} · MST {x.TaxCode}")).ToList(),
+        "suppliers"=>suppliers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Group,$"{(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · MST {(string.IsNullOrWhiteSpace(x.TaxCode)?"—":x.TaxCode)}{(string.IsNullOrWhiteSpace(x.Address)?"":$" · ĐC: {x.Address}")}{(string.IsNullOrWhiteSpace(x.BankAccountNumber) && string.IsNullOrWhiteSpace(x.BankName)?"":$" · NH: {x.BankName} - {x.BankAccountHolder} - {x.BankAccountNumber}")}")).ToList(),
         "customers"=>customers.Select(x=>new CatalogRow(x.Id,x.Code,x.B2BDisplayName,x.FullGroupDisplay,$"{(string.IsNullOrWhiteSpace(x.Phone)?"Chưa có SĐT":x.Phone)}{(string.IsNullOrWhiteSpace(x.RepresentativeName)?"":$" · Người đại diện: {x.RepresentativeName}")}{(x.SubGroupId.HasValue?$" · Nhóm giá con: {x.SubGroupName}":"")} · NV bán hàng: {(string.IsNullOrWhiteSpace(x.SourceName)?"Chưa gán NV bán hàng":x.SourceName)}{(string.IsNullOrWhiteSpace(x.Address)?"":$" · {x.Address}")}")).ToList(),
         "sellers"=>sellers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · KH: {x.CustomerCount} · Đơn HT: {x.CompletedOrders} ({x.CompletedDevices} TB, {Money(x.SalesRevenueVnd)}) · Gia hạn: {x.RenewalCount} ({Money(x.RenewalRevenueVnd)}) · HH dự kiến: {Money(x.EstimatedCommissionVnd)}")).ToList(),
         "installers"=>installers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · Đơn giá lắp: {x.RateSummary}")).ToList(),
@@ -1662,7 +1774,7 @@ else
     private void ResetPage(){catalogPager.Reset();}
     private void ToggleRow(long id,bool value){if(value)selected.Add(id);else selected.Remove(id);}
     private void TogglePage(ChangeEventArgs e){bool check=e.Value is bool b && b;foreach(var r in PageRows){if(check)selected.Add(r.Id);else selected.Remove(r.Id);}}
-    private void ResetFields(){editingId=null;code=name=phone=tax=address=sourceName=representativeName=installerProdSearch=quickSubGroupName="";showQuickSubGroup=false;department=CurrentSection=="sellers"?"Kinh doanh nội bộ":"Kỹ thuật";groupId=parentGroupId=subGroupId=productId=buyPrice=buyRenewalCost=standard=installed=renewal=selectedSellerId=0;if(CurrentSection=="sellers"){standard=100000;renewal=50000;}bulkInstallerRate=150000;discount=0;effective=DateTime.Today;until=DateTime.Today.AddDays(30);installerProductRates.Clear();pendingDelete=null;}
+    private void ResetFields(){editingId=null;code=name=phone=tax=address=bankName=bankAccountHolder=bankAccountNumber=sourceName=representativeName=installerProdSearch=quickSubGroupName="";showQuickSubGroup=false;department=CurrentSection=="sellers"?"Kinh doanh nội bộ":"Kỹ thuật";groupId=parentGroupId=subGroupId=productId=buyPrice=buyRenewalCost=standard=installed=renewal=selectedSellerId=0;if(CurrentSection=="sellers"){standard=100000;renewal=50000;}bulkInstallerRate=150000;discount=0;effective=DateTime.Today;until=DateTime.Today.AddDays(30);installerProductRates.Clear();pendingDelete=null;}
     private void OnCustomerMainGroupChanged()
     {
         if (subGroupId > 0 && !customerGroups.Any(x => x.Id == subGroupId && x.ParentId == groupId))
@@ -1742,7 +1854,7 @@ else
                 parentGroupId = cg?.ParentId ?? 0;
                 break;
             }
-            case "suppliers":{var x=suppliers.First(s=>s.Id==row.Id);code=x.Code;name=x.Name;phone=x.Phone;tax=x.TaxCode;groupId=x.GroupId??0;break;}
+            case "suppliers":{var x=suppliers.First(s=>s.Id==row.Id);code=x.Code;name=x.Name;phone=x.Phone;tax=x.TaxCode;address=x.Address;bankName=x.BankName;bankAccountHolder=x.BankAccountHolder;bankAccountNumber=x.BankAccountNumber;groupId=x.GroupId??0;break;}
             case "customers":
             {
                 var x=customers.First(c=>c.Id==row.Id);
@@ -1793,7 +1905,7 @@ else
             switch(CurrentSection)
             {
                 case "supplier-groups":case "product-groups":case "customer-groups":case "areas": Catalog.SaveGroup(actor,GroupType,editingId,code,name,parentGroupId>0?parentGroupId:null);break;
-                case "suppliers":Catalog.SaveSupplier(actor,editingId,code,name,groupId,phone,tax);break;
+                case "suppliers":Catalog.SaveSupplier(actor,editingId,code,name,groupId,phone,tax,address,bankName,bankAccountHolder,bankAccountNumber);break;
                 case "customers":Catalog.SaveCustomer(actor,editingId,code,name,groupId,phone,address,sourceName,representativeName,selectedSellerId>0?selectedSellerId:null,subGroupId>0?subGroupId:null);break;
                 case "sellers":Catalog.SaveSeller(actor,editingId,code,name,phone,department,standard,renewal,address);break;
                 case "installers":Catalog.SaveInstaller(actor,editingId,code,name,phone,department,installerProductRates);break;
@@ -1879,11 +1991,11 @@ else
             }
             case "suppliers":
             {
-                headers = ["STT", "Mã NCC", "Tên Nhà cung cấp", "Nhóm NCC", "Số điện thoại", "Mã số thuế", "Ghi chú"];
+                headers = ["STT", "Mã NCC", "Tên Nhà cung cấp", "Nhóm NCC", "Số điện thoại", "Mã số thuế", "Địa chỉ", "Tên ngân hàng", "Tên chủ tài khoản", "Số tài khoản"];
                 var items = suppliers.Where(s => rowIds.Contains(s.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Group, x.Phone, x.TaxCode, ""
+                    idx + 1, x.Code, x.Name, x.Group, x.Phone, x.TaxCode, x.Address, x.BankName, x.BankAccountHolder, x.BankAccountNumber
                 });
                 break;
             }

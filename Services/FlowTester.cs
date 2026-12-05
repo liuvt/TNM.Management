@@ -188,7 +188,10 @@ public static class FlowTester
             Step("3. Danh mục & Định giá V7", "Tạo Nhóm NCC, NCC, Nhóm SP, Khu vực, Kho, Nhóm KH & Khách hàng", () =>
             {
                 supGroupId = catalog.SaveGroup(ownerId, "SUPPLIER", null, "NCC_DIENTU", "Nhóm NCC Điện tử");
-                supplierId = catalog.SaveSupplier(ownerId, null, "NCC001", "Công ty Thiết bị Định vị Á Châu", supGroupId, "0909111222", "0301234567");
+                supplierId = catalog.SaveSupplier(ownerId, null, "NCC001", "Công ty Thiết bị Định vị Á Châu", supGroupId, "0909111222", "0301234567", "123 Nguyễn Văn Linh, Q7, TP.HCM", "Vietcombank", "CONG TY TNHH DINH VI A CHAU", "0071009998888");
+                var supCheck = catalog.Suppliers().First(s => s.Id == supplierId);
+                Assert(supCheck.Address.Contains("Nguyễn Văn Linh") && supCheck.BankName == "Vietcombank" && supCheck.BankAccountHolder == "CONG TY TNHH DINH VI A CHAU" && supCheck.BankAccountNumber == "0071009998888",
+                    "Lưu và đọc thông tin Địa chỉ & Ngân hàng Nhà cung cấp không khớp.");
 
                 prodGroupId = catalog.SaveGroup(ownerId, "PRODUCT", null, "GPS_CAM", "Thiết bị Giám sát Hành trình");
                 custGroupId = catalog.SaveGroup(ownerId, "CUSTOMER", null, "HTX_VIP", "Hợp tác xã Vận tải VIP");

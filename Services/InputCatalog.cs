@@ -18,7 +18,18 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             : Name;
     }
     public record SupplierGroup(long Id, string Code, string Name, long Suppliers);
-    public record Supplier(long Id, string Code, string Name, long? GroupId, string Group, string Phone, string TaxCode);
+    public record Supplier(
+        long Id,
+        string Code,
+        string Name,
+        long? GroupId,
+        string Group,
+        string Phone,
+        string TaxCode,
+        string Address = "",
+        string BankName = "",
+        string BankAccountHolder = "",
+        string BankAccountNumber = "");
     public record Area(long Id, string Code, string Name, long Warehouses);
     public record Warehouse(long Id, string Code, string Name, long? AreaId, string Area, string Address, long ImeiCount = 0, long InStockCount = 0, long InstalledCount = 0);
     public record Product(long Id, string Code, string Name, long GroupId, string Group, bool Active);
@@ -186,6 +197,16 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             var cgCols = Read(c, "PRAGMA table_info(customer_groups)", r => Txt(r, 1));
             if (!cgCols.Any(x => string.Equals(x, "parent_id", StringComparison.OrdinalIgnoreCase)))
                 Do(c, "ALTER TABLE customer_groups ADD COLUMN parent_id INTEGER REFERENCES customer_groups(id)");
+
+            var supCols = Read(c, "PRAGMA table_info(suppliers)", r => Txt(r, 1));
+            if (!supCols.Any(x => string.Equals(x, "address", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE suppliers ADD COLUMN address TEXT NOT NULL DEFAULT ''");
+            if (!supCols.Any(x => string.Equals(x, "bank_name", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE suppliers ADD COLUMN bank_name TEXT NOT NULL DEFAULT ''");
+            if (!supCols.Any(x => string.Equals(x, "bank_account_holder", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE suppliers ADD COLUMN bank_account_holder TEXT NOT NULL DEFAULT ''");
+            if (!supCols.Any(x => string.Equals(x, "bank_account_number", StringComparison.OrdinalIgnoreCase)))
+                Do(c, "ALTER TABLE suppliers ADD COLUMN bank_account_number TEXT NOT NULL DEFAULT ''");
 
             // Khởi tạo sẵn các nhóm con mẫu cho Đại lý / HTX (AGENCY / DEALER / COOP) nếu nhóm đó chưa có nhóm con nào
             var cgDelCond = cgCols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase)) ? "AND deleted_at IS NULL" : "";
@@ -455,7 +476,19 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     public List<Choice> InstallerChoices() { using var c = Open(); return Read(c, "SELECT id,code,full_name FROM employees WHERE is_active=1 AND deleted_at IS NULL ORDER BY full_name", r => new Choice(r.GetInt64(0), Txt(r, 1), Txt(r, 2))); }
     public List<Choice> SellerChoices() { using var c = Open(); return Read(c, "SELECT id,code,full_name FROM v7_sellers WHERE is_active=1 AND deleted_at IS NULL ORDER BY id ASC, full_name ASC", r => new Choice(r.GetInt64(0), Txt(r, 1), Txt(r, 2))); }
     public List<SupplierGroup> SupplierGroups() { using var c = Open(); return Read(c, "SELECT g.id,g.code,g.name,COUNT(s.id) FROM supplier_groups g LEFT JOIN suppliers s ON s.group_id=g.id AND s.deleted_at IS NULL WHERE g.deleted_at IS NULL GROUP BY g.id ORDER BY g.name", r => new SupplierGroup(r.GetInt64(0), Txt(r, 1), Txt(r, 2), r.GetInt64(3))); }
-    public List<Supplier> Suppliers() { using var c = Open(); return Read(c, "SELECT s.id,s.code,s.name,s.group_id,COALESCE(g.name,'Chưa phân nhóm'),COALESCE(s.phone,''),COALESCE(s.tax_code,'') FROM suppliers s LEFT JOIN supplier_groups g ON g.id=s.group_id WHERE s.deleted_at IS NULL ORDER BY s.name", r => new Supplier(r.GetInt64(0), Txt(r, 1), Txt(r, 2), Opt(r, 3), Txt(r, 4), Txt(r, 5), Txt(r, 6))); }
+    public List<Supplier> Suppliers()
+    {
+        using var c = Open();
+        return Read(c, @"
+            SELECT s.id, s.code, s.name, s.group_id, COALESCE(g.name,'Chưa phân nhóm'),
+                   COALESCE(s.phone,''), COALESCE(s.tax_code,''), COALESCE(s.address,''),
+                   COALESCE(s.bank_name,''), COALESCE(s.bank_account_holder,''), COALESCE(s.bank_account_number,'')
+            FROM suppliers s
+            LEFT JOIN supplier_groups g ON g.id = s.group_id
+            WHERE s.deleted_at IS NULL
+            ORDER BY s.name",
+            r => new Supplier(r.GetInt64(0), Txt(r, 1), Txt(r, 2), Opt(r, 3), Txt(r, 4), Txt(r, 5), Txt(r, 6), Txt(r, 7), Txt(r, 8), Txt(r, 9), Txt(r, 10)));
+    }
     public List<Area> Areas() { using var c = Open(); return Read(c, "SELECT a.id,a.code,a.name,COUNT(w.id) FROM warehouse_areas a LEFT JOIN warehouses w ON w.area_id=a.id AND w.deleted_at IS NULL WHERE a.deleted_at IS NULL GROUP BY a.id ORDER BY a.name", r => new Area(r.GetInt64(0), Txt(r, 1), Txt(r, 2), r.GetInt64(3))); }
     public List<Warehouse> Warehouses()
     {
@@ -1032,13 +1065,52 @@ public sealed class InputCatalog(IWebHostEnvironment env)
             throw new InvalidOperationException("Nhóm đã phát sinh dữ liệu liên quan, không thể xóa cứng.", ex);
         }
     }
-    public long SaveSupplier(long actor, long? id, string code, string name, long groupId, string phone, string tax)
+    public long SaveSupplier(
+        long actor,
+        long? id,
+        string code,
+        string name,
+        long groupId,
+        string phone,
+        string tax,
+        string address = "",
+        string bankName = "",
+        string bankAccountHolder = "",
+        string bankAccountNumber = "")
     {
-        code = Code(code); name = Required(name, "Tên NCC"); return Write(actor, c => {
-            Exists(c, "supplier_groups", groupId); long sid;
-            if (id.HasValue) { Exists(c, "suppliers", id.Value); Do(c, "UPDATE suppliers SET code=$code,name=$name,group_id=$g,phone=$phone,tax_code=$tax WHERE id=$id", ("$code", code), ("$name", name), ("$g", groupId), ("$phone", phone.Trim()), ("$tax", tax.Trim()), ("$id", id.Value)); sid = id.Value; }
-            else { Do(c, "INSERT INTO suppliers(code,name,group_id,phone,tax_code) VALUES($code,$name,$g,$phone,$tax)", ("$code", code), ("$name", name), ("$g", groupId), ("$phone", phone.Trim()), ("$tax", tax.Trim())); sid = Num(c, "SELECT last_insert_rowid()"); }
-            Audit(c, actor, id.HasValue ? "UPDATE" : "CREATE", "SUPPLIER", sid, code); return sid;
+        code = Code(code);
+        name = Required(name, "Tên NCC");
+        var addr = (address ?? "").Trim();
+        var bName = (bankName ?? "").Trim();
+        var bHolder = (bankAccountHolder ?? "").Trim();
+        var bNumber = (bankAccountNumber ?? "").Trim();
+        return Write(actor, c => {
+            Exists(c, "supplier_groups", groupId);
+            long sid;
+            if (id.HasValue)
+            {
+                Exists(c, "suppliers", id.Value);
+                Do(c, @"UPDATE suppliers
+                        SET code=$code, name=$name, group_id=$g, phone=$phone, tax_code=$tax,
+                            address=$addr, bank_name=$bname, bank_account_holder=$bholder, bank_account_number=$bnum
+                        WHERE id=$id",
+                    ("$code", code), ("$name", name), ("$g", groupId),
+                    ("$phone", (phone ?? "").Trim()), ("$tax", (tax ?? "").Trim()),
+                    ("$addr", addr), ("$bname", bName), ("$bholder", bHolder), ("$bnum", bNumber),
+                    ("$id", id.Value));
+                sid = id.Value;
+            }
+            else
+            {
+                Do(c, @"INSERT INTO suppliers(code,name,group_id,phone,tax_code,address,bank_name,bank_account_holder,bank_account_number)
+                        VALUES($code,$name,$g,$phone,$tax,$addr,$bname,$bholder,$bnum)",
+                    ("$code", code), ("$name", name), ("$g", groupId),
+                    ("$phone", (phone ?? "").Trim()), ("$tax", (tax ?? "").Trim()),
+                    ("$addr", addr), ("$bname", bName), ("$bholder", bHolder), ("$bnum", bNumber));
+                sid = Num(c, "SELECT last_insert_rowid()");
+            }
+            Audit(c, actor, id.HasValue ? "UPDATE" : "CREATE", "SUPPLIER", sid, code);
+            return sid;
         });
     }
     public long SaveWarehouse(long actor, long? id, string code, string name, long areaId, string address)

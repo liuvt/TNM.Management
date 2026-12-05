@@ -82,7 +82,11 @@ CREATE TABLE IF NOT EXISTS suppliers(
   name TEXT NOT NULL,
   group_id INTEGER REFERENCES supplier_groups(id),
   phone TEXT,
-  tax_code TEXT
+  tax_code TEXT,
+  address TEXT NOT NULL DEFAULT '',
+  bank_name TEXT NOT NULL DEFAULT '',
+  bank_account_holder TEXT NOT NULL DEFAULT '',
+  bank_account_number TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS product_groups(
