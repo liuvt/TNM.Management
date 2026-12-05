@@ -3,18 +3,254 @@
 @inject V6Ops Ops
 @inject PermissionGate Gate
 <PageTitle>Phạm vi kho · TNM.Management</PageTitle>
-<div class="page-head"><div><div class="eyebrow">HỆ THỐNG / PHẠM VI KHO HÀNG</div><h1>Giới hạn kho theo tài khoản</h1><p>Áp dụng tại truy vấn và giao dịch sổ kho số lượng, mua hàng, kiểm kê. Tài khoản Quản trị viên luôn truy cập toàn bộ kho.</p></div></div>
-<section class="panel"><div class="form-grid">
-<label>Tài khoản người dùng<select @bind="user" @bind:after="Load"><option value="0">— Chọn tài khoản —</option>@foreach(var x in users){<option value="@x.Id">@x.Username — @x.Name (@VnLabels.WarehouseScope(x.Scope))</option>}</select></label>
-<label>Phạm vi truy cập kho<select @bind="scopeMode"><option value="ALL">Toàn bộ các kho</option><option value="SELECTED">Theo kho được phân công</option></select></label>
-</div><p>Chọn các kho được phép thao tác khi bật chế độ giới hạn:</p>
-@foreach(var w in warehouses){<label style="display:block;margin:7px 0"><input type="checkbox" checked="@selected.Contains(w.Id)" @onchange="e=>Change(w.Id,e.Value is true)" /> @w.Code — @w.Name</label>}
-<div class="form-actions"><button class="btn" @onclick="Save">Lưu phạm vi kho</button><button class="btn secondary" data-confirm="none" @onclick="Load">Nạp quyền tài khoản</button><span class="feedback">@message</span></div>
-<div class="panel-note">Khi đổi phạm vi kho, mã bảo mật phiên làm việc được làm mới tự động để người dùng đăng nhập lại và nhận phạm vi kho mới.</div></section>
+
+<div class="page-head">
+    <div>
+        <div class="eyebrow">HỆ THỐNG / PHẠM VI KHO HÀNG</div>
+        <h1>Giới hạn kho theo tài khoản</h1>
+        <p>Áp dụng tại truy vấn và giao dịch sổ kho số lượng, mua hàng, kiểm kê. Tài khoản Quản trị viên luôn truy cập toàn bộ kho.</p>
+    </div>
+    <div class="button-group">
+        <button type="button" class="btn" data-confirm="none" @onclick="OpenNewScopeConfig">+ Cấu hình phạm vi kho</button>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(message))
+{
+    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(message.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(message.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(message.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">
+        @message
+    </div>
+}
+
+<section class="panel">
+    <div class="panel-head">
+        <div>
+            <h2>Danh sách phạm vi kho theo tài khoản</h2>
+            <p>Nhấp đúp dòng hoặc bấm <strong>👁 Xem</strong> / <strong>✏️ Cấu hình kho</strong> để mở hộp thoại thiết lập phạm vi kho.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input class="search-input" @bind="search" @bind:event="oninput" @bind:after="() => scopePager.Reset()" placeholder="Tìm tài khoản, họ tên, phạm vi kho..." />
+        </div>
+    </div>
+    @{ var pagedUsers = scopePager.Slice(FilteredUsers, out var totalUsers); }
+    <div class="table-wrap">
+        <table data-custom-dblclick="1">
+            <thead>
+                <tr>
+                    <th>STT</th>
+                    <th>TÊN ĐĂNG NHẬP</th>
+                    <th>HỌ TÊN NHÂN SỰ</th>
+                    <th>CHẾ ĐỘ PHẠM VI KHO</th>
+                    <th>CÁC KHO ĐƯỢC PHÉP THAO TÁC</th>
+                    <th>THAO TÁC</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var (stt, u) in pagedUsers)
+                {
+                    var assignedText = GetAssignedText(u);
+                    <tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết phạm vi kho của @u.Username" @ondblclick="() => viewingUser = u">
+                        <td><strong>@stt</strong></td>
+                        <td><strong>@u.Username</strong></td>
+                        <td>@u.Name</td>
+                        <td>
+                            <span class="chip @(u.Scope == "SELECTED" ? "orange-chip" : "green-chip")">
+                                @VnLabels.WarehouseScope(u.Scope)
+                            </span>
+                        </td>
+                        <td class="wrap-cell">@assignedText</td>
+                        <td @ondblclick:stopPropagation="true">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap">
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingUser = u">👁 Xem</button>
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenEditUserScope(u)">✏️ Cấu hình kho</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <TablePager Pager="scopePager" TotalCount="totalUsers" OnChange="StateHasChanged" />
+</section>
+
+@if (viewingUser is not null)
+{
+    <div class="so-modal-overlay" @onclick="() => viewingUser = null">
+        <div class="so-modal-dialog" style="max-width:640px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT PHẠM VI KHO TÀI KHOẢN</div>
+                    <h2>👁 @viewingUser.Username — @viewingUser.Name</h2>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingUser = null">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                <div class="form-grid">
+                    <label>Tên đăng nhập<input readonly value="@viewingUser.Username" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Họ tên người dùng<input readonly value="@viewingUser.Name" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Chế độ phạm vi kho<input readonly value="@VnLabels.WarehouseScope(viewingUser.Scope)" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+                </div>
+                <div class="form-grid one" style="margin-top:10px">
+                    <label>Danh sách kho được phép thao tác<input readonly value="@GetAssignedText(viewingUser)" style="background:#f8fafc" /></label>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                @{ var targetScopeUser = viewingUser; }
+                <button type="button" class="btn" data-confirm="none" @onclick="() => { viewingUser = null; OpenEditUserScope(targetScopeUser); }">✏️ Chỉnh sửa phạm vi kho</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingUser = null">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showEditModal)
+{
+    <div class="so-modal-overlay" @onclick="() => showEditModal = false">
+        <div class="so-modal-dialog" style="max-width:660px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">THIẾT LẬP QUYỀN TRUY CẬP KHO</div>
+                    <h2>✏️ Cấu hình phạm vi kho theo tài khoản</h2>
+                    <p>Khi đổi phạm vi kho, mã bảo mật phiên làm việc được làm mới tự động để người dùng đăng nhập lại và nhận phạm vi kho mới.</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showEditModal = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                @if (!string.IsNullOrWhiteSpace(modalError))
+                {
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+                        @modalError
+                    </div>
+                }
+                <div class="form-grid">
+                    <label>Tài khoản người dùng *
+                        <select @bind="user" @bind:after="Load">
+                            <option value="0">— Chọn tài khoản —</option>
+                            @foreach (var x in users)
+                            {
+                                <option value="@x.Id">@x.Username — @x.Name (@VnLabels.WarehouseScope(x.Scope))</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Phạm vi truy cập kho *
+                        <select @bind="scopeMode">
+                            <option value="ALL">Toàn bộ các kho</option>
+                            <option value="SELECTED">Theo kho được phân công</option>
+                        </select>
+                    </label>
+                </div>
+                @if (scopeMode == "SELECTED")
+                {
+                    <div style="margin-top:12px;padding:12px 14px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1">
+                        <div style="font-weight:600;margin-bottom:8px;color:#334155">Chọn các kho được phép thao tác:</div>
+                        @foreach (var w in warehouses)
+                        {
+                            <label style="display:block;margin:7px 0;cursor:pointer">
+                                <input type="checkbox" checked="@selected.Contains(w.Id)" @onchange="e => Change(w.Id, e.Value is true)" />
+                                <strong>@w.Code</strong> — @w.Name
+                            </label>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="panel-note" style="margin-top:12px">Tài khoản đang ở chế độ <strong>Toàn bộ các kho</strong> — có thể xem và giao dịch trên tất cả @warehouses.Count kho.</div>
+                }
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu phạm vi kho" data-confirm-msg="Bạn có chắc chắn muốn lưu cấu hình phạm vi kho cho tài khoản này không?" @onclick="Save">💾 Lưu phạm vi kho</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showEditModal = false">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
- private long user;private string scopeMode="ALL";private bool all { get => scopeMode=="ALL"; set => scopeMode = value ? "ALL" : "SELECTED"; }private List<WarehousePick> warehouses=[];private List<UserWarehouseRow> users=[];private HashSet<long> selected=[];private string message="";
- protected override async Task OnInitializedAsync(){await Gate.RequireAsync(Permissions.WarehouseScopeManage);warehouses=Ops.AllWarehouses();users=Ops.UsersWarehouseScopes();}
- private void Change(long id,bool value){if(value)selected.Add(id);else selected.Remove(id);}
- private void Load(){var account=users.FirstOrDefault(x=>x.Id==user);all=account?.Scope!="SELECTED";selected=Ops.AssignedWarehouses(user).ToHashSet();message="Đã nạp cấu hình phạm vi kho.";}
- private async Task Save(){try{var actor=await Gate.RequireAsync(Permissions.WarehouseScopeManage);Ops.SetWarehouseScope(actor,user,all,selected);users=Ops.UsersWarehouseScopes();message="Đã lưu cấu hình và yêu cầu tài khoản đăng nhập lại.";}catch(Exception ex){message=ex.Message;}}
+    private long user;
+    private string scopeMode = "ALL", search = "", message = "", modalError = "";
+    private bool showEditModal;
+    private UserWarehouseRow? viewingUser;
+    private readonly PagerState scopePager = new();
+    private bool all { get => scopeMode == "ALL"; set => scopeMode = value ? "ALL" : "SELECTED"; }
+    private List<WarehousePick> warehouses = [];
+    private List<UserWarehouseRow> users = [];
+    private Dictionary<long, HashSet<long>> assignedByUser = new();
+    private HashSet<long> selected = [];
+
+    private List<UserWarehouseRow> FilteredUsers => users.Where(u =>
+        string.IsNullOrWhiteSpace(search) ||
+        ($"{u.Username} {u.Name} {VnLabels.WarehouseScope(u.Scope)} {GetAssignedText(u)}").Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Gate.RequireAsync(Permissions.WarehouseScopeManage);
+        warehouses = Ops.AllWarehouses();
+        ReloadAll();
+    }
+
+    private void ReloadAll()
+    {
+        users = Ops.UsersWarehouseScopes();
+        assignedByUser.Clear();
+        foreach (var u in users)
+        {
+            assignedByUser[u.Id] = Ops.AssignedWarehouses(u.Id).ToHashSet();
+        }
+    }
+
+    private string GetAssignedText(UserWarehouseRow u)
+    {
+        if (u.Scope != "SELECTED")
+            return $"Toàn bộ các kho ({warehouses.Count} kho)";
+        if (!assignedByUser.TryGetValue(u.Id, out var ids) || ids.Count == 0)
+            return "Chưa chọn kho nào (Giới hạn rỗng)";
+        return string.Join(", ", warehouses.Where(w => ids.Contains(w.Id)).Select(w => $"{w.Code} ({w.Name})"));
+    }
+
+    private void OpenNewScopeConfig()
+    {
+        modalError = "";
+        if (user <= 0 && users.Count > 0) user = users[0].Id;
+        Load();
+        showEditModal = true;
+    }
+
+    private void OpenEditUserScope(UserWarehouseRow u)
+    {
+        modalError = "";
+        user = u.Id;
+        Load();
+        showEditModal = true;
+    }
+
+    private void Change(long id, bool value)
+    {
+        if (value) selected.Add(id);
+        else selected.Remove(id);
+    }
+
+    private void Load()
+    {
+        var account = users.FirstOrDefault(x => x.Id == user);
+        all = account?.Scope != "SELECTED";
+        selected = Ops.AssignedWarehouses(user).ToHashSet();
+    }
+
+    private async Task Save()
+    {
+        try
+        {
+            var actor = await Gate.RequireAsync(Permissions.WarehouseScopeManage);
+            Ops.SetWarehouseScope(actor, user, all, selected);
+            ReloadAll();
+            modalError = "";
+            showEditModal = false;
+            var acc = users.FirstOrDefault(x => x.Id == user);
+            message = $"Đã lưu cấu hình phạm vi kho cho tài khoản {acc?.Username ?? $"#{user}"} và yêu cầu đăng nhập lại.";
+        }
+        catch (Exception ex)
+        {
+            modalError = "Lỗi: " + ex.Message;
+        }
+    }
 }

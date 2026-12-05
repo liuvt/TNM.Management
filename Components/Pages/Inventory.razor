@@ -62,14 +62,14 @@
       </button>
       @if (canReceive)
       {
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleImeiForm(nameof(showReceive))">
-          @(showReceive ? "Đóng · + Nhập IMEI" : "+ Nhập IMEI")
+        <button type="button" class="btn" data-confirm="none" @onclick="() => OpenImeiModal(nameof(showReceive))">
+          + Nhập IMEI
         </button>
       }
       @if (canMove)
       {
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleImeiForm(nameof(showMove))">
-          @(showMove ? "Đóng · Điều chuyển IMEI" : "Điều chuyển IMEI")
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => OpenImeiModal(nameof(showMove))">
+          🔄 Điều chuyển IMEI
         </button>
       }
     }
@@ -77,22 +77,29 @@
     {
       @if (canQtyMove)
       {
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleQtyForm(nameof(showQtyMove))">
-          @(showQtyMove ? "Đóng · + Nhập/xuất SL" : "+ Nhập/xuất SL")
+        <button type="button" class="btn" data-confirm="none" @onclick="() => OpenQtyModal(nameof(showQtyMove))">
+          + Nhập/xuất SL
         </button>
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleQtyForm(nameof(showTransfer))">
-          @(showTransfer ? "Đóng · + Điều chuyển vị trí" : "+ Điều chuyển vị trí")
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => OpenQtyModal(nameof(showTransfer))">
+          🔄 Điều chuyển vị trí
         </button>
       }
       @if (canLocation)
       {
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => ToggleQtyForm(nameof(showLocation))">
-          @(showLocation ? "Đóng · + Thêm vị trí" : "+ Thêm vị trí")
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => OpenQtyModal(nameof(showLocation))">
+          + Thêm vị trí
         </button>
       }
     }
   </div>
 </div>
+
+@if (!string.IsNullOrWhiteSpace(inventoryNotice))
+{
+  <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #86efac;color:#166534;font-weight:600">
+    @inventoryNotice
+  </div>
+}
 
 @if (!canImeiView && !canQtyView)
 {
@@ -100,104 +107,139 @@
 }
 else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
 {
-  <div class="two-column">
-    @if (canReceive)
-    {
-      <section class="panel edit-panel" hidden="@(!showReceive)">
-        <div class="panel-head"><h2>Nhập kho thiết bị IMEI mới</h2></div>
-        <div class="form-grid one">
-          <label>Nhà cung cấp
-            <select @bind="supplierId" @bind:after="OnImeiSupplierOrProductChanged">
-              <option value="0">— Tự động theo bảng giá NCC@(string.IsNullOrWhiteSpace(imeiAutoSupplierName) ? "" : $" ({imeiAutoSupplierName})") —</option>
-              @foreach (var s in suppliers)
-              {
-                <option value="@s.Id">@s.Name</option>
-              }
-            </select>
-          </label>
-          <label>Sản phẩm có IMEI
-            <select @bind="productId" @bind:after="OnImeiSupplierOrProductChanged">
-              @foreach (var p in products.Where(x => x.IsSerialized))
-              {
-                <option value="@p.Id">@p.Sku — @p.Name (Tồn hiện tại: @p.StockInHand)</option>
-              }
-            </select>
-          </label>
-          <label>Kho nhận
-            <select @bind="warehouseId">
-              @foreach (var w in warehouses)
-              {
-                <option value="@w.Id">@w.Name</option>
-              }
-            </select>
-          </label>
-          <label>Đơn giá nhập / thiết bị (VND)
-            <input type="number" min="0" step="10000" @bind="imeiUnitCost" disabled="@IsSelectedReturnSupplier" />
-          </label>
-          <label>Số lượng nhập (nếu chưa có sẵn mã IMEI từng thiết bị)
-            <input type="number" min="1" max="500" @bind="receiveQty" />
-          </label>
-          <label>Danh sách IMEI (mỗi dòng một mã — tùy chọn, nếu để trống sẽ tạo theo Số lượng nhập)
-            <textarea @bind="imeis" rows="5" placeholder="359111000000008&#10;359111000000009&#10;(Nếu để trống hệ thống sẽ nhập theo Số lượng nhập ở trên và cập nhật IMEI khi lắp đặt)"></textarea>
-          </label>
+  @if (showReceive && canReceive)
+  {
+    <div class="so-modal-overlay" @onclick="() => showReceive = false">
+      <div class="so-modal-dialog" style="max-width:760px" @onclick:stopPropagation="true">
+        <div class="so-modal-header">
+          <div>
+            <div class="eyebrow">NHẬP KHO LÔ THIẾT BỊ</div>
+            <h2>+ Nhập kho thiết bị IMEI mới</h2>
+            <p>Nhập lô thiết bị mới theo mã IMEI hoặc theo số lượng chờ điền IMEI, tự động đồng bộ công nợ Nhà cung cấp.</p>
+          </div>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showReceive = false">✕ Đóng</button>
         </div>
-        <div class="panel-note" style="margin-top:8px">
-          @(IsSelectedReturnSupplier
-              ? "Nguồn hoàn trả: Hệ thống tăng tồn kho khả dụng, KHÔNG phát sinh công nợ Nhà cung cấp (0 ₫)."
-              : $"Dự kiến ghi nhận Công nợ Nhà cung cấp: {EffectiveImeiInputCount:N0} thiết bị × {imeiUnitCost:N0} ₫ = {(EffectiveImeiInputCount * imeiUnitCost):N0} ₫")
+        <div class="so-modal-body">
+          @if (!string.IsNullOrWhiteSpace(receiveMessage))
+          {
+            <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+              @receiveMessage
+            </div>
+          }
+          <div class="form-grid">
+            <label>Nhà cung cấp
+              <select @bind="supplierId" @bind:after="OnImeiSupplierOrProductChanged">
+                <option value="0">— Tự động theo bảng giá NCC@(string.IsNullOrWhiteSpace(imeiAutoSupplierName) ? "" : $" ({imeiAutoSupplierName})") —</option>
+                @foreach (var s in suppliers)
+                {
+                  <option value="@s.Id">@s.Name</option>
+                }
+              </select>
+            </label>
+            <label>Sản phẩm có IMEI *
+              <select @bind="productId" @bind:after="OnImeiSupplierOrProductChanged">
+                @foreach (var p in products.Where(x => x.IsSerialized))
+                {
+                  <option value="@p.Id">@p.Sku — @p.Name (Tồn hiện tại: @p.StockInHand)</option>
+                }
+              </select>
+            </label>
+            <label>Kho nhận *
+              <select @bind="warehouseId">
+                @foreach (var w in warehouses)
+                {
+                  <option value="@w.Id">@w.Name</option>
+                }
+              </select>
+            </label>
+            <label>Đơn giá nhập / thiết bị (VND) *
+              <input type="number" min="0" step="10000" @bind="imeiUnitCost" disabled="@IsSelectedReturnSupplier" />
+            </label>
+            <label>Số lượng nhập (nếu chưa có sẵn mã IMEI từng thiết bị)
+              <input type="number" min="1" max="500" @bind="receiveQty" />
+            </label>
+          </div>
+          <div class="form-grid one" style="margin-top:10px">
+            <label>Danh sách IMEI (mỗi dòng một mã — tùy chọn, nếu để trống sẽ tạo theo Số lượng nhập)
+              <textarea @bind="imeis" rows="5" placeholder="359111000000008&#10;359111000000009&#10;(Nếu để trống hệ thống sẽ nhập theo Số lượng nhập ở trên và cập nhật IMEI khi lắp đặt)"></textarea>
+            </label>
+          </div>
+          <div class="panel-note" style="margin-top:10px">
+            @(IsSelectedReturnSupplier
+                ? "Nguồn hoàn trả: Hệ thống tăng tồn kho khả dụng, KHÔNG phát sinh công nợ Nhà cung cấp (0 ₫)."
+                : $"Dự kiến ghi nhận Công nợ Nhà cung cấp: {EffectiveImeiInputCount:N0} thiết bị × {imeiUnitCost:N0} ₫ = {(EffectiveImeiInputCount * imeiUnitCost):N0} ₫")
+          </div>
         </div>
-        <div class="form-actions">
-          <button class="btn" @onclick="Receive">@(IsSelectedReturnSupplier ? "+ Nhập kho thiết bị hoàn trả (Không tính công nợ NCC)" : "+ Nhập kho & Ghi nhận công nợ NCC")</button>
-          <span class="feedback">@receiveMessage</span>
+        <div class="so-modal-footer">
+          <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Nhập kho thiết bị IMEI" data-confirm-msg="@($"Bạn có chắc chắn muốn nhập kho {EffectiveImeiInputCount:N0} thiết bị vào kho đã chọn không?")" @onclick="Receive">@(IsSelectedReturnSupplier ? "+ Nhập kho thiết bị hoàn trả (0 ₫ công nợ)" : "+ Nhập kho & Ghi nhận công nợ NCC")</button>
+          <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showReceive = false">Hủy</button>
         </div>
-      </section>
-    }
-    @if (canMove)
-    {
-      <section class="panel edit-panel" hidden="@(!showMove)">
-        <div class="panel-head"><h2>Điều chuyển / thu hồi IMEI</h2></div>
-        <div class="form-grid one">
-          <label>IMEI cần thao tác
-            <select @bind="stockId">
-              @foreach (var x in stock.Where(x => x.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN"))
-              {
-                <option value="@x.Id">@x.Imei — @VnLabels.StockStatus(x.Status)</option>
-              }
-            </select>
-          </label>
-          <label>Loại điều chuyển
-            <select @bind="moveType">
-              @if (canConsignOut) { <option value="CONSIGN_OUT">Xuất ký gửi khách hàng</option> }
-              @if (canConsignReturn) { <option value="CONSIGN_RETURN">Thu hồi ký gửi về kho</option> }
-              @if (canTechOut) { <option value="TECH_OUT">Xuất cho kỹ thuật</option> }
-              @if (canTechReturn) { <option value="TECH_RETURN">Nhận lại từ kỹ thuật</option> }
-            </select>
-          </label>
-          <label>@(moveType == "CONSIGN_OUT" ? "Khách hàng nhận" : moveType == "TECH_OUT" ? "Kỹ thuật nhận" : "Kho nhận")
-            <select @bind="targetId">
-              @if (moveType == "CONSIGN_OUT")
-              {
-                @foreach (var c in customers) { <option value="@c.Id">@c.Name</option> }
-              }
-              else if (moveType == "TECH_OUT")
-              {
-                @foreach (var e in techs) { <option value="@e.Id">@e.Name</option> }
-              }
-              else
-              {
-                @foreach (var w in warehouses) { <option value="@w.Id">@w.Name</option> }
-              }
-            </select>
-          </label>
+      </div>
+    </div>
+  }
+
+  @if (showMove && canMove)
+  {
+    <div class="so-modal-overlay" @onclick="() => showMove = false">
+      <div class="so-modal-dialog" style="max-width:640px" @onclick:stopPropagation="true">
+        <div class="so-modal-header">
+          <div>
+            <div class="eyebrow">LUÂN CHUYỂN THIẾT BỊ NỘI BỘ / KÝ GỬI</div>
+            <h2>🔄 Điều chuyển / Thu hồi IMEI</h2>
+            <p>Xuất cho kỹ thuật, xuất ký gửi nhanh hoặc thu hồi thiết bị về kho khả dụng.</p>
+          </div>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showMove = false">✕ Đóng</button>
         </div>
-        <div class="form-actions">
-          <button class="btn" @onclick="Move">Xác nhận điều chuyển</button>
-          <span class="feedback">@moveMessage</span>
+        <div class="so-modal-body">
+          @if (!string.IsNullOrWhiteSpace(moveMessage))
+          {
+            <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+              @moveMessage
+            </div>
+          }
+          <div class="form-grid one">
+            <label>IMEI cần thao tác *
+              <select @bind="stockId">
+                @foreach (var x in stock.Where(x => x.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN"))
+                {
+                  <option value="@x.Id">@x.Imei — @x.Product [@VnLabels.StockStatus(x.Status)]</option>
+                }
+              </select>
+            </label>
+            <label>Loại điều chuyển *
+              <select @bind="moveType">
+                @if (canConsignOut) { <option value="CONSIGN_OUT">Xuất ký gửi khách hàng</option> }
+                @if (canConsignReturn) { <option value="CONSIGN_RETURN">Thu hồi ký gửi về kho</option> }
+                @if (canTechOut) { <option value="TECH_OUT">Xuất cho kỹ thuật</option> }
+                @if (canTechReturn) { <option value="TECH_RETURN">Nhận lại từ kỹ thuật</option> }
+              </select>
+            </label>
+            <label>@(moveType == "CONSIGN_OUT" ? "Khách hàng nhận *" : moveType == "TECH_OUT" ? "Kỹ thuật nhận *" : "Kho nhận *")
+              <select @bind="targetId">
+                @if (moveType == "CONSIGN_OUT")
+                {
+                  @foreach (var c in customers) { <option value="@c.Id">@c.Name</option> }
+                }
+                else if (moveType == "TECH_OUT")
+                {
+                  @foreach (var e in techs) { <option value="@e.Id">@e.Name</option> }
+                }
+                else
+                {
+                  @foreach (var w in warehouses) { <option value="@w.Id">@w.Name</option> }
+                }
+              </select>
+            </label>
+          </div>
+          <div class="panel-note" style="margin-top:10px">Kiểm tra trạng thái và lưu cả phiếu xuất/nhập trước khi cập nhật vị trí IMEI.</div>
         </div>
-        <div class="panel-note">Kiểm tra trạng thái và lưu cả phiếu xuất/nhập trước khi cập nhật vị trí IMEI.</div>
-      </section>
-    }
-  </div>
+        <div class="so-modal-footer">
+          <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Điều chuyển IMEI" data-confirm-msg="Bạn có chắc chắn muốn thực hiện điều chuyển IMEI đã chọn không?" @onclick="Move">💾 Xác nhận điều chuyển</button>
+          <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showMove = false">Hủy</button>
+        </div>
+      </div>
+    </div>
+  }
 
   @if (activeTab == "SUMMARY")
   {
@@ -277,13 +319,14 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
             <th class="th-sortable @(summarySortCol == "INSTALLED" ? "is-sorted" : "")" @onclick='() => ToggleSummarySort("INSTALLED")' title="Bấm để sắp xếp theo Đã lắp đặt / Kích hoạt">
               ĐÃ LẮP ĐẶT / KÍCH HOẠT <span class="th-sort-ind">@SummarySortIcon("INSTALLED")</span>
             </th>
+            <th>THAO TÁC</th>
           </tr>
         </thead>
         <tbody>
           @if (pagedSummaries.Count == 0)
           {
             <tr>
-              <td colspan="7" style="text-align:center;padding:18px;color:#64748b">Không tìm thấy sản phẩm phù hợp với từ khóa / bộ lọc hiện tại.</td>
+              <td colspan="8" style="text-align:center;padding:18px;color:#64748b">Không tìm thấy sản phẩm phù hợp với từ khóa / bộ lọc hiện tại.</td>
             </tr>
           }
           else
@@ -309,6 +352,9 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
                   }
                 </td>
                 <td><strong>@s.InstalledQty.ToString("N0")</strong></td>
+                <td @ondblclick:stopPropagation="true">
+                  <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenSummaryDetail(s)">👁 Xem</button>
+                </td>
               </tr>
             }
           }
@@ -348,7 +394,7 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
     </div>
     @{ var pagedStock = stockPager.Slice(FilteredStock, out var totalStock); }
     <div class="table-wrap">
-      <table>
+      <table data-custom-dblclick="1">
         <thead>
           <tr>
             <th>STT</th>
@@ -359,12 +405,13 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
             <th>VỊ TRÍ / NGƯỜI GIỮ</th>
             <th>ĐƠN KÝ GỬI / GHI CHÚ</th>
             <th>CẬP NHẬT</th>
+            <th>THAO TÁC</th>
           </tr>
         </thead>
         <tbody>
           @foreach (var (stt, x) in pagedStock)
           {
-            <tr>
+            <tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết IMEI @x.Imei" @ondblclick="() => viewingStockItem = x">
               <td><strong>@stt</strong></td>
               <td><strong>@x.Imei</strong></td>
               <td>@x.Sku</td>
@@ -373,6 +420,15 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
               <td class="wrap-cell"><strong>@x.Holder</strong></td>
               <td class="wrap-cell"><small style="color:#475569">@(string.IsNullOrWhiteSpace(x.Notes) ? "—" : x.Notes)</small></td>
               <td>@VnDateTimeHelper.FormatDisplay(x.UpdatedAt)</td>
+              <td @ondblclick:stopPropagation="true">
+                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                  <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingStockItem = x">👁 Xem</button>
+                  @if (canMove && x.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN")
+                  {
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => QuickMoveStockItem(x)">🔄 Điều chuyển</button>
+                  }
+                </div>
+              </td>
             </tr>
           }
         </tbody>
@@ -384,172 +440,226 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
 }
 else if (activeTab == "QUANTITY" && canQtyView)
 {
-  <div class="two-column">
-    @if (canQtyMove)
-    {
-      <section class="panel edit-panel" hidden="@(!showQtyMove)">
-        <div class="panel-head"><h2>Phiếu nhập / xuất kho số lượng</h2></div>
-        <div class="form-grid one">
-          <label>Hình thức
-            <select @bind="moveKind" @bind:after="OnQtySupplierOrProductChanged">
-              <option value="IN">Nhập kho từ Nhà cung cấp / Hoàn trả</option>
-              <option value="OUT">Xuất kho sử dụng / Điều chỉnh giảm</option>
-            </select>
-          </label>
-          @if (moveKind == "IN")
+  @if (showQtyMove && canQtyMove)
+  {
+    <div class="so-modal-overlay" @onclick="() => showQtyMove = false">
+      <div class="so-modal-dialog" style="max-width:720px" @onclick:stopPropagation="true">
+        <div class="so-modal-header">
+          <div>
+            <div class="eyebrow">GIAO DỊCH KHO SỐ LƯỢNG</div>
+            <h2>+ Phiếu nhập / xuất kho số lượng</h2>
+            <p>Nhập kho từ Nhà cung cấp / Hoàn trả hoặc xuất kho sử dụng / điều chỉnh giảm.</p>
+          </div>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showQtyMove = false">✕ Đóng</button>
+        </div>
+        <div class="so-modal-body">
+          @if (!string.IsNullOrWhiteSpace(qtyMessage))
           {
-            <label>Nhà cung cấp
-              <select @bind="qtySupplierId" @bind:after="OnQtySupplierOrProductChanged">
-                <option value="0">— Tự động theo bảng giá NCC@(string.IsNullOrWhiteSpace(qtyAutoSupplierName) ? "" : $" ({qtyAutoSupplierName})") —</option>
-                @foreach (var s in suppliers)
+            <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+              @qtyMessage
+            </div>
+          }
+          <div class="form-grid">
+            <label>Hình thức *
+              <select @bind="moveKind" @bind:after="OnQtySupplierOrProductChanged">
+                <option value="IN">Nhập kho từ Nhà cung cấp / Hoàn trả</option>
+                <option value="OUT">Xuất kho sử dụng / Điều chỉnh giảm</option>
+              </select>
+            </label>
+            @if (moveKind == "IN")
+            {
+              <label>Nhà cung cấp
+                <select @bind="qtySupplierId" @bind:after="OnQtySupplierOrProductChanged">
+                  <option value="0">— Tự động theo bảng giá NCC@(string.IsNullOrWhiteSpace(qtyAutoSupplierName) ? "" : $" ({qtyAutoSupplierName})") —</option>
+                  @foreach (var s in suppliers)
+                  {
+                    <option value="@s.Id">@s.Name</option>
+                  }
+                </select>
+              </label>
+            }
+            <label>Sản phẩm quản lý số lượng (không IMEI) *
+              <select @bind="qtyProductId" @bind:after="OnQtySupplierOrProductChanged">
+                @if (qtyProducts.Count == 0)
                 {
-                  <option value="@s.Id">@s.Name</option>
+                  <option value="0">— Chưa có sản phẩm quản lý số lượng (không IMEI) —</option>
+                }
+                else
+                {
+                  <option value="0">— Chọn sản phẩm —</option>
+                  @foreach (var x in qtyProducts)
+                  {
+                    <option value="@x.Id">@x.Name</option>
+                  }
                 }
               </select>
             </label>
-          }
-          <label>Sản phẩm quản lý số lượng (không IMEI)
-            <select @bind="qtyProductId" @bind:after="OnQtySupplierOrProductChanged">
-              @if (qtyProducts.Count == 0)
-              {
-                <option value="0">— Chưa có sản phẩm quản lý số lượng (không IMEI) —</option>
-              }
-              else
-              {
-                <option value="0">— Chọn sản phẩm —</option>
-                @foreach (var x in qtyProducts)
+            <label>Kho *
+              <select @bind="qtyWarehouseId" @bind:after="() => locationId = FirstLocation(qtyWarehouseId)">
+                @foreach (var x in qtyWarehouses)
                 {
-                  <option value="@x.Id">@x.Name</option>
+                  <option value="@x.Id">@x.Code — @x.Name</option>
                 }
-              }
-            </select>
-          </label>
-          <label>Kho
-            <select @bind="qtyWarehouseId" @bind:after="() => locationId = FirstLocation(qtyWarehouseId)">
-              @foreach (var x in qtyWarehouses)
-              {
-                <option value="@x.Id">@x.Code — @x.Name</option>
-              }
-            </select>
-          </label>
-          <label>Vị trí
-            <select @key="qtyWarehouseId" @bind="locationId">
-              @foreach (var x in locations.Where(l => l.WarehouseId == qtyWarehouseId))
-              {
-                <option value="@x.Id">@x.Code — @x.Name</option>
-              }
-            </select>
-          </label>
-          <label>Số lượng<input type="number" min="1" @bind="quantity" /></label>
-          @if (moveKind == "IN")
-          {
-            <label>Đơn giá nhập / ĐVT (VND)
-              <input type="number" min="0" step="1000" @bind="qtyUnitCost" disabled="@IsSelectedQtyReturnSupplier" />
+              </select>
             </label>
-          }
-          <label>Ghi chú<input @bind="note" placeholder="Lý do / số chứng từ / ghi chú lô nhập..." /></label>
-        </div>
-        @if (moveKind == "IN" && qtyProductId > 0)
-        {
-          <div class="panel-note" style="margin-top:8px">
-            @(IsSelectedQtyReturnSupplier
-                ? "Nguồn hoàn trả: Hệ thống tăng tồn kho số lượng, KHÔNG phát sinh công nợ Nhà cung cấp (0 ₫)."
-                : $"Dự kiến ghi nhận Công nợ Nhà cung cấp: {Math.Max(0, quantity):N0} × {qtyUnitCost:N0} ₫ = {(Math.Max(0, quantity) * qtyUnitCost):N0} ₫")
+            <label>Vị trí *
+              <select @key="qtyWarehouseId" @bind="locationId">
+                @foreach (var x in locations.Where(l => l.WarehouseId == qtyWarehouseId))
+                {
+                  <option value="@x.Id">@x.Code — @x.Name</option>
+                }
+              </select>
+            </label>
+            <label>Số lượng *<input type="number" min="1" @bind="quantity" /></label>
+            @if (moveKind == "IN")
+            {
+              <label>Đơn giá nhập / ĐVT (VND) *
+                <input type="number" min="0" step="1000" @bind="qtyUnitCost" disabled="@IsSelectedQtyReturnSupplier" />
+              </label>
+            }
+            <label>Ghi chú<input @bind="note" placeholder="Lý do / số chứng từ / ghi chú lô nhập..." /></label>
           </div>
-        }
-        <div class="form-actions">
-          <button class="btn" @onclick="SaveMovement">
+          @if (moveKind == "IN" && qtyProductId > 0)
+          {
+            <div class="panel-note" style="margin-top:10px">
+              @(IsSelectedQtyReturnSupplier
+                  ? "Nguồn hoàn trả: Hệ thống tăng tồn kho số lượng, KHÔNG phát sinh công nợ Nhà cung cấp (0 ₫)."
+                  : $"Dự kiến ghi nhận Công nợ Nhà cung cấp: {Math.Max(0, quantity):N0} × {qtyUnitCost:N0} ₫ = {(Math.Max(0, quantity) * qtyUnitCost):N0} ₫")
+            </div>
+          }
+        </div>
+        <div class="so-modal-footer">
+          <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Phiếu Nhập / Xuất Kho Số Lượng" data-confirm-msg="@($"Bạn có chắc chắn muốn thực hiện phiếu {(moveKind == "IN" ? "nhập kho" : "xuất kho")} số lượng {quantity:N0} không?")" @onclick="SaveMovement">
             @(moveKind == "IN"
                 ? (IsSelectedQtyReturnSupplier ? "+ Nhập kho hoàn trả (0 ₫ công nợ)" : "+ Nhập kho & Ghi nhận công nợ NCC")
                 : "Xác nhận Xuất kho")
           </button>
-          <span class="feedback">@qtyMessage</span>
+          <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showQtyMove = false">Hủy</button>
         </div>
-      </section>
+      </div>
+    </div>
+  }
 
-      <section class="panel edit-panel" hidden="@(!showTransfer)">
-        <div class="panel-head"><h2>Điều chuyển vị trí</h2></div>
-        <div class="form-grid one">
-          <label>Sản phẩm
-            <select @bind="qtyProductId">
-              @if (qtyProducts.Count == 0)
-              {
-                <option value="0">— Chưa có sản phẩm quản lý số lượng (không IMEI) —</option>
-              }
-              else
-              {
-                <option value="0">— Chọn sản phẩm —</option>
-                @foreach (var x in qtyProducts)
+  @if (showTransfer && canQtyMove)
+  {
+    <div class="so-modal-overlay" @onclick="() => showTransfer = false">
+      <div class="so-modal-dialog" style="max-width:680px" @onclick:stopPropagation="true">
+        <div class="so-modal-header">
+          <div>
+            <div class="eyebrow">CHUYỂN KHO / VỊ TRÍ LƯU TRỮ</div>
+            <h2>🔄 Điều chuyển vị trí kho số lượng</h2>
+            <p>Luân chuyển tồn kho số lượng giữa các kho hoặc vị trí kệ hàng nội bộ.</p>
+          </div>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showTransfer = false">✕ Đóng</button>
+        </div>
+        <div class="so-modal-body">
+          @if (!string.IsNullOrWhiteSpace(transferMessage))
+          {
+            <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+              @transferMessage
+            </div>
+          }
+          <div class="form-grid">
+            <label>Sản phẩm *
+              <select @bind="qtyProductId">
+                @if (qtyProducts.Count == 0)
+                {
+                  <option value="0">— Chưa có sản phẩm quản lý số lượng (không IMEI) —</option>
+                }
+                else
+                {
+                  <option value="0">— Chọn sản phẩm —</option>
+                  @foreach (var x in qtyProducts)
+                  {
+                    <option value="@x.Id">@x.Name</option>
+                  }
+                }
+              </select>
+            </label>
+            <label>Số lượng chuyển *<input type="number" min="1" @bind="transferQty" /></label>
+            <label>Từ kho *
+              <select @bind="fromWarehouse" @bind:after="() => fromLocation = FirstLocation(fromWarehouse)">
+                @foreach (var x in qtyWarehouses)
                 {
                   <option value="@x.Id">@x.Name</option>
                 }
-              }
-            </select>
-          </label>
-          <label>Từ kho
-            <select @bind="fromWarehouse" @bind:after="() => fromLocation = FirstLocation(fromWarehouse)">
-              @foreach (var x in qtyWarehouses)
-              {
-                <option value="@x.Id">@x.Name</option>
-              }
-            </select>
-          </label>
-          <label>Từ vị trí
-            <select @key="fromWarehouse" @bind="fromLocation">
-              @foreach (var x in locations.Where(l => l.WarehouseId == fromWarehouse))
-              {
-                <option value="@x.Id">@x.Name</option>
-              }
-            </select>
-          </label>
-          <label>Đến kho
-            <select @bind="toWarehouse" @bind:after="() => toLocation = FirstLocation(toWarehouse)">
-              @foreach (var x in qtyWarehouses)
-              {
-                <option value="@x.Id">@x.Name</option>
-              }
-            </select>
-          </label>
-          <label>Đến vị trí
-            <select @key="toWarehouse" @bind="toLocation">
-              @foreach (var x in locations.Where(l => l.WarehouseId == toWarehouse))
-              {
-                <option value="@x.Id">@x.Name</option>
-              }
-            </select>
-          </label>
-          <label>Số lượng<input type="number" min="1" @bind="transferQty" /></label>
-          <label>Ghi chú<input @bind="note" placeholder="Lý do điều chuyển" /></label>
+              </select>
+            </label>
+            <label>Từ vị trí *
+              <select @key="fromWarehouse" @bind="fromLocation">
+                @foreach (var x in locations.Where(l => l.WarehouseId == fromWarehouse))
+                {
+                  <option value="@x.Id">@x.Name</option>
+                }
+              </select>
+            </label>
+            <label>Đến kho *
+              <select @bind="toWarehouse" @bind:after="() => toLocation = FirstLocation(toWarehouse)">
+                @foreach (var x in qtyWarehouses)
+                {
+                  <option value="@x.Id">@x.Name</option>
+                }
+              </select>
+            </label>
+            <label>Đến vị trí *
+              <select @key="toWarehouse" @bind="toLocation">
+                @foreach (var x in locations.Where(l => l.WarehouseId == toWarehouse))
+                {
+                  <option value="@x.Id">@x.Name</option>
+                }
+              </select>
+            </label>
+          </div>
+          <div class="form-grid one" style="margin-top:10px">
+            <label>Ghi chú điều chuyển<input @bind="note" placeholder="Lý do điều chuyển..." /></label>
+          </div>
         </div>
-        <div class="form-actions">
-          <button class="btn" @onclick="Transfer">Điều chuyển</button>
-          <span class="feedback">@transferMessage</span>
+        <div class="so-modal-footer">
+          <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Điều chuyển vị trí kho" data-confirm-msg="@($"Bạn có chắc chắn muốn điều chuyển {transferQty:N0} đơn vị sang vị trí mới không?")" @onclick="Transfer">💾 Xác nhận điều chuyển</button>
+          <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showTransfer = false">Hủy</button>
         </div>
-      </section>
-    }
-  </div>
+      </div>
+    </div>
+  }
 
-  @if (canLocation)
+  @if (showLocation && canLocation)
   {
-    <section class="panel edit-panel" hidden="@(!showLocation)">
-      <div class="panel-head"><h2>Tạo vị trí kho</h2></div>
-      <div class="form-grid">
-        <label>Kho
-          <select @bind="newLocationWarehouse">
-            @foreach (var x in qtyWarehouses)
-            {
-              <option value="@x.Id">@x.Name</option>
-            }
-          </select>
-        </label>
-        <label>Mã vị trí<input @bind="newLocationCode" placeholder="VD: BH, VT, KE-A" /></label>
-        <label>Tên vị trí<input @bind="newLocationName" /></label>
+    <div class="so-modal-overlay" @onclick="() => showLocation = false">
+      <div class="so-modal-dialog" style="max-width:600px" @onclick:stopPropagation="true">
+        <div class="so-modal-header">
+          <div>
+            <div class="eyebrow">KHỞI TẠO KỆ / VỊ TRÍ KHO</div>
+            <h2>+ Tạo vị trí lưu trữ kho mới</h2>
+            <p>Khai báo mã và tên vị trí lưu trữ bên trong kho hàng.</p>
+          </div>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showLocation = false">✕ Đóng</button>
+        </div>
+        <div class="so-modal-body">
+          @if (!string.IsNullOrWhiteSpace(locationMessage))
+          {
+            <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+              @locationMessage
+            </div>
+          }
+          <div class="form-grid one">
+            <label>Kho trực thuộc *
+              <select @bind="newLocationWarehouse">
+                @foreach (var x in qtyWarehouses)
+                {
+                  <option value="@x.Id">@x.Name</option>
+                }
+              </select>
+            </label>
+            <label>Mã vị trí *<input @bind="newLocationCode" placeholder="VD: BH, VT, KE-A" /></label>
+            <label>Tên vị trí *<input @bind="newLocationName" placeholder="VD: Kệ hàng A1, Khu bảo hành..." /></label>
+          </div>
+        </div>
+        <div class="so-modal-footer">
+          <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Tạo vị trí kho" data-confirm-msg="Bạn có chắc chắn muốn thêm vị trí lưu trữ mới này vào kho không?" @onclick="AddLocation">+ Tạo vị trí</button>
+          <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLocation = false">Hủy</button>
+        </div>
       </div>
-      <div class="form-actions">
-        <button class="btn" @onclick="AddLocation">+ Tạo vị trí</button>
-        <span class="feedback">@locationMessage</span>
-      </div>
-    </section>
+    </div>
   }
 
   <section class="panel">
@@ -572,7 +682,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
     </div>
     @{ var pagedBalances = balancePager.Slice(FilteredBalances, out var totalBalances); }
     <div class="table-wrap">
-      <table>
+      <table data-custom-dblclick="1">
         <thead>
           <tr>
             <th>STT</th>
@@ -581,18 +691,28 @@ else if (activeTab == "QUANTITY" && canQtyView)
             <th>Kho</th>
             <th>Vị trí / Trạng thái</th>
             <th>Tồn</th>
+            <th>Thao tác</th>
           </tr>
         </thead>
         <tbody>
           @foreach (var (stt, x) in pagedBalances)
           {
-            <tr>
+            <tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết tồn số lượng @x.Sku" @ondblclick="() => viewingQtyBalance = x">
               <td><strong>@stt</strong></td>
               <td><strong>@x.Sku</strong></td>
               <td class="wrap-cell">@x.Product</td>
               <td>@x.Warehouse</td>
               <td>@x.Location</td>
               <td><strong>@x.Quantity.ToString("N0")</strong></td>
+              <td @ondblclick:stopPropagation="true">
+                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                  <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingQtyBalance = x">👁 Xem</button>
+                  @if (canQtyMove)
+                  {
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => QuickOpenQtyMoveForBalance(x)">+ Nhập/xuất</button>
+                  }
+                </div>
+              </td>
             </tr>
           }
         </tbody>
@@ -600,6 +720,74 @@ else if (activeTab == "QUANTITY" && canQtyView)
     </div>
     <TablePager Pager="balancePager" TotalCount="totalBalances" OnChange="StateHasChanged" />
   </section>
+}
+
+@if (viewingStockItem is not null)
+{
+  <div class="so-modal-overlay" @onclick="() => viewingStockItem = null">
+    <div class="so-modal-dialog" style="max-width:680px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">CHI TIẾT THIẾT BỊ TRONG KHO</div>
+          <h2>👁 Thiết bị IMEI: @viewingStockItem.Imei</h2>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingStockItem = null">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        <div class="form-grid">
+          <label>Số IMEI / Sê-ri<input readonly value="@viewingStockItem.Imei" style="background:#f8fafc;font-weight:700" /></label>
+          <label>Trạng thái hiện tại<input readonly value="@StatusText(viewingStockItem.Status)" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+          <label>Mã hàng (SKU)<input readonly value="@viewingStockItem.Sku" style="background:#f8fafc" /></label>
+          <label>Tên thiết bị<input readonly value="@viewingStockItem.Product" style="background:#f8fafc" /></label>
+          <label>Vị trí / Người giữ<input readonly value="@viewingStockItem.Holder" style="background:#f8fafc;font-weight:700" /></label>
+          <label>Cập nhật gần nhất<input readonly value="@VnDateTimeHelper.FormatDisplay(viewingStockItem.UpdatedAt)" style="background:#f8fafc" /></label>
+        </div>
+        <div class="form-grid one" style="margin-top:10px">
+          <label>Đơn ký gửi / Ghi chú<input readonly value="@(string.IsNullOrWhiteSpace(viewingStockItem.Notes) ? "—" : viewingStockItem.Notes)" style="background:#f8fafc" /></label>
+        </div>
+      </div>
+      <div class="so-modal-footer">
+        @if (canMove && viewingStockItem.Status is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN")
+        {
+          var itemToMove = viewingStockItem;
+          <button type="button" class="btn" data-confirm="none" @onclick="() => { viewingStockItem = null; QuickMoveStockItem(itemToMove); }">🔄 Điều chuyển / Thu hồi IMEI này</button>
+        }
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingStockItem = null">Đóng</button>
+      </div>
+    </div>
+  </div>
+}
+
+@if (viewingQtyBalance is not null)
+{
+  <div class="so-modal-overlay" @onclick="() => viewingQtyBalance = null">
+    <div class="so-modal-dialog" style="max-width:640px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">CHI TIẾT TỒN KHO SỐ LƯỢNG</div>
+          <h2>👁 [@viewingQtyBalance.Sku] @viewingQtyBalance.Product</h2>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingQtyBalance = null">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        <div class="form-grid">
+          <label>Mã hàng (SKU)<input readonly value="@viewingQtyBalance.Sku" style="background:#f8fafc;font-weight:700" /></label>
+          <label>Tên sản phẩm<input readonly value="@viewingQtyBalance.Product" style="background:#f8fafc;font-weight:700" /></label>
+          <label>Kho lưu trữ<input readonly value="@viewingQtyBalance.Warehouse" style="background:#f8fafc" /></label>
+          <label>Vị trí / Kệ hàng<input readonly value="@viewingQtyBalance.Location" style="background:#f8fafc" /></label>
+          <label>Số lượng tồn hiện tại<input readonly value="@viewingQtyBalance.Quantity.ToString("N0")" style="background:#f8fafc;font-weight:700;color:#16a34a" /></label>
+        </div>
+      </div>
+      <div class="so-modal-footer">
+        @if (canQtyMove)
+        {
+          var balTarget = viewingQtyBalance;
+          <button type="button" class="btn" data-confirm="none" @onclick="() => { viewingQtyBalance = null; QuickOpenQtyMoveForBalance(balTarget); }">+ Nhập / Xuất mặt hàng này</button>
+        }
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingQtyBalance = null">Đóng</button>
+      </div>
+    </div>
+  </div>
 }
 
 @if (showSummaryDetailModal && selectedSummaryDetail is not null)
@@ -952,6 +1140,9 @@ else if (activeTab == "QUANTITY" && canQtyView)
 
   // IMEI state
   private bool showReceive, showMove;
+  private string inventoryNotice = "";
+  private StockVm? viewingStockItem;
+  private QuantityBalance? viewingQtyBalance;
   private readonly PagerState summaryPager = new();
   private readonly PagerState stockPager = new();
   private List<ProductVm> products = [];
@@ -1378,17 +1569,52 @@ else if (activeTab == "QUANTITY" && canQtyView)
     activeTab = tab;
   }
 
-  private void ToggleImeiForm(string form)
+  private void OpenImeiModal(string form)
   {
-    showReceive = form == nameof(showReceive) && !showReceive;
-    showMove = form == nameof(showMove) && !showMove;
+    receiveMessage = "";
+    moveMessage = "";
+    showReceive = form == nameof(showReceive);
+    showMove = form == nameof(showMove);
   }
 
-  private void ToggleQtyForm(string form)
+  private void OpenQtyModal(string form)
   {
-    showQtyMove = form == nameof(showQtyMove) && !showQtyMove;
-    showTransfer = form == nameof(showTransfer) && !showTransfer;
-    showLocation = form == nameof(showLocation) && !showLocation;
+    qtyMessage = "";
+    transferMessage = "";
+    locationMessage = "";
+    showQtyMove = form == nameof(showQtyMove);
+    showTransfer = form == nameof(showTransfer);
+    showLocation = form == nameof(showLocation);
+  }
+
+  private void QuickMoveStockItem(StockVm item)
+  {
+    stockId = item.Id;
+    if (item.Status == "CONSIGNED" && canConsignReturn) moveType = "CONSIGN_RETURN";
+    else if (item.Status == "TECHNICIAN" && canTechReturn) moveType = "TECH_RETURN";
+    else if (canConsignOut) moveType = "CONSIGN_OUT";
+    else if (canTechOut) moveType = "TECH_OUT";
+    moveMessage = "";
+    showReceive = false;
+    showMove = true;
+  }
+
+  private void QuickOpenQtyMoveForBalance(QuantityBalance bal)
+  {
+    var matchedProd = qtyProducts.FirstOrDefault(p => p.Name.Contains(bal.Sku, StringComparison.OrdinalIgnoreCase) || p.Name.Contains(bal.Product, StringComparison.OrdinalIgnoreCase));
+    if (matchedProd is not null) qtyProductId = matchedProd.Id;
+    var matchedWh = qtyWarehouses.FirstOrDefault(w => string.Equals(w.Name, bal.Warehouse, StringComparison.OrdinalIgnoreCase));
+    if (matchedWh is not null)
+    {
+      qtyWarehouseId = matchedWh.Id;
+      locationId = locations.FirstOrDefault(l => l.WarehouseId == qtyWarehouseId && string.Equals(l.Name, bal.Location, StringComparison.OrdinalIgnoreCase))?.Id
+        ?? FirstLocation(qtyWarehouseId);
+    }
+    OnQtySupplierOrProductChanged();
+    qtyMessage = "";
+    showTransfer = false;
+    showLocation = false;
+    showQtyMove = true;
   }
 
   private void ReloadImei()
@@ -1471,7 +1697,9 @@ else if (activeTab == "QUANTITY" && canQtyView)
       ReloadImei();
       imeis = "";
       receiveQty = 1;
-      receiveMessage = isReturn
+      receiveMessage = "";
+      showReceive = false;
+      inventoryNotice = isReturn
         ? $"Đã nhập kho {n} thiết bị hoàn trả - đã kích hoạt (không phát sinh công nợ NCC)."
         : $"Đã nhập kho {n} thiết bị & ghi nhận công nợ NCC ({(n * imeiUnitCost):N0} ₫).";
     }
@@ -1496,7 +1724,9 @@ else if (activeTab == "QUANTITY" && canQtyView)
       Db.ActorId = await Gate.RequireAsync(required);
       Db.MoveStock(stockId, moveType, targetId);
       ReloadImei();
-      moveMessage = "Điều chuyển thành công.";
+      moveMessage = "";
+      showMove = false;
+      inventoryNotice = "Đã điều chuyển / cập nhật trạng thái IMEI thành công.";
     }
     catch (Exception ex)
     {
@@ -1524,11 +1754,13 @@ else if (activeTab == "QUANTITY" && canQtyView)
         incoming && qtySupplierId > 0 ? qtySupplierId : null,
         incoming ? (isReturn ? 0 : qtyUnitCost) : null);
       RefreshQty();
-      qtyMessage = incoming
+      qtyMessage = "";
+      showQtyMove = false;
+      inventoryNotice = incoming
         ? (isReturn
             ? $"Đã nhập kho hoàn trả +{quantity:N0} (không phát sinh công nợ NCC)."
             : $"Đã nhập kho +{quantity:N0} & ghi nhận công nợ NCC ({(quantity * qtyUnitCost):N0} ₫).")
-        : $"Đã xuất kho -{quantity:N0}.";
+        : $"Đã xuất kho -{quantity:N0} thành công.";
     }
     catch (Exception e)
     {
@@ -1547,11 +1779,13 @@ else if (activeTab == "QUANTITY" && canQtyView)
         ?? locations.FirstOrDefault(x => x.WarehouseId == toWarehouse)?.Id ?? 0;
       Ops.TransferQuantity(actor, qtyProductId, fromWarehouse, src, toWarehouse, dest, transferQty, note);
       RefreshQty();
-      transferMessage = "Đã chuyển kho.";
+      transferMessage = "";
+      showTransfer = false;
+      inventoryNotice = $"Đã điều chuyển {transferQty:N0} đơn vị sang kho / vị trí mới thành công.";
     }
     catch (Exception e)
     {
-      transferMessage = e.Message;
+      transferMessage = "Lỗi: " + e.Message;
     }
   }
 
@@ -1562,11 +1796,15 @@ else if (activeTab == "QUANTITY" && canQtyView)
       actor = await Gate.RequireAsync(Permissions.WarehouseLocationManage);
       Ops.AddLocation(actor, newLocationWarehouse, newLocationCode, newLocationName);
       locations = Ops.Locations(actor);
-      locationMessage = "Đã tạo vị trí.";
+      newLocationCode = "";
+      newLocationName = "";
+      locationMessage = "";
+      showLocation = false;
+      inventoryNotice = "Đã tạo vị trí lưu trữ kho mới thành công.";
     }
     catch (Exception e)
     {
-      locationMessage = e.Message;
+      locationMessage = "Lỗi: " + e.Message;
     }
   }
 

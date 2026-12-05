@@ -24,23 +24,26 @@
 </div>
 <div class="crud-actionbar">
     @if(canRenew || canUpdateDevice){<button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Thêm thiết bị / Khai báo xe</button>}
-    @if(canRenew || canUpdateDevice){<button type="button" class="btn @(showImportPanel?"":"secondary")" data-confirm="none" @onclick="()=>ToggleForm(nameof(showImportPanel))">@(showImportPanel?"Đóng · Import Excel/CSV":"📤 Import Excel / CSV (12 cột)")</button>}
+    @if(canRenew || canUpdateDevice){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => showImportPanel = true">📤 Import Excel / CSV (12 cột)</button>}
     <button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Gửi Đối Tác (@FilteredDevicesList.Count)</button>
     <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel Thiết bị (@FilteredDevicesList.Count)</button>
 </div>
 
-@if(canRenew || canUpdateDevice){
-<div class="panel edit-panel" hidden="@(!showImportPanel)">
-    <div class="panel-head">
+@if(showImportPanel && (canRenew || canUpdateDevice)){
+<div class="so-modal-overlay" @onclick="() => showImportPanel = false">
+<div class="so-modal-dialog" style="max-width:1080px" @onclick:stopPropagation="true">
+    <div class="so-modal-header">
         <div>
+            <div class="eyebrow">NHẬP LIỆU HỒ SƠ HÀNG LOẠT</div>
             <h2>📤 Import Hồ sơ Thiết bị &amp; Phương tiện Chuẩn 12 Cột (.xlsx / .csv)</h2>
             <p>Kiểm định nghiêm ngặt dữ liệu đầu vào trước khi ghi — Đảm bảo đồng nhất 100% thông luồng <strong>Thiết bị ↔ Đơn hàng (SO7/TM7/GH7) ↔ Kho ↔ Kế toán</strong> (không trừ kho trùng, không ghi đè đơn gia hạn ERP, không sinh công nợ ảo).</p>
         </div>
-        <div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="DownloadStandardImportTemplate">📄 Tải file mẫu chuẩn 12 cột (.xlsx)</button>
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showImportPanel = false">✕ Đóng</button>
         </div>
     </div>
-
+    <div class="so-modal-body">
     <div class="panel-note" style="margin-bottom:12px;padding:12px 14px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;color:#334155;font-size:13px;line-height:1.55">
         <div><strong>📌 Ràng buộc bắt buộc đối với dữ liệu đầu vào (12 cột theo đúng thứ tự):</strong></div>
         <div><code>1. STT</code> · <code>2. Biển số xe/Số khung</code> · <code>3. Số EMEI Thiết bị</code> · <code>4. Tên Thiết bị</code> (chỉ nhận: <strong>XANHGPS, NASAGPS, TDCGPS, AICAM, mGPS, CAM4CH</strong>) · <code>5. Tên Đại lý</code> · <code>6. Tên Khách hàng</code> · <code>7. SĐT Khách hàng</code> · <code>8. Trạng thái thiết bị</code> · <code>9. Ngày kích hoạt</code> (<code>dd/MM/yyyy</code>) · <code>10. Ngày hết hạn</code> (<code>dd/MM/yyyy</code>) · <code>11. Ngày gia hạn gần nhất (nếu có)</code> · <code>12. Số lần gia hạn</code>.</div>
@@ -150,6 +153,11 @@
             </div>
         }
     }
+    </div>
+    <div class="so-modal-footer">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showImportPanel = false">Đóng</button>
+    </div>
+</div>
 </div>
 }
 
@@ -989,57 +997,105 @@
 
             @if(editingRenewalId > 0 && (canUpdateDevice || canRenew))
             {
-                <div class="panel edit-panel" style="margin-bottom:14px;background:#f8fafc;border:1px solid #93c5fd">
-                    <div class="panel-head">
-                        <div>
-                            <h2>Cập nhật Lịch sử gia hạn #@editingRenewalId (IMEI: @editingRenewalImei · Thiết bị: @editingRenewalDeviceName)</h2>
-                            <p>Thay đổi thời gian gia hạn, số tiền, hình thức thanh toán hoặc nhân viên bán hàng sẽ tự động cập nhật lại hạn thiết bị và các luồng Kế toán.</p>
+                <div class="so-modal-overlay" @onclick="CancelEditRenewal">
+                    <div class="so-modal-dialog" style="max-width:780px" @onclick:stopPropagation="true">
+                        <div class="so-modal-header">
+                            <div>
+                                <div class="eyebrow">CHỈNH SỬA ĐỢT GIA HẠN THIẾT BỊ</div>
+                                <h2>✏️ Cập nhật Lịch sử gia hạn #@editingRenewalId (IMEI: @editingRenewalImei)</h2>
+                                <p>Thay đổi thời gian gia hạn, số tiền, hình thức thanh toán hoặc nhân viên bán hàng sẽ tự động cập nhật lại hạn thiết bị và các luồng Kế toán.</p>
+                            </div>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CancelEditRenewal">✕ Đóng</button>
                         </div>
-                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CancelEditRenewal">Đóng</button>
+                        <div class="so-modal-body">
+                            @if(!string.IsNullOrWhiteSpace(historyMessage) && historyMessage.StartsWith("Lỗi"))
+                            {
+                                <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+                                    @historyMessage
+                                </div>
+                            }
+                            <div class="form-grid">
+                                <label>Tên thiết bị (Mã sản phẩm)
+                                    <input readonly value="@editingRenewalDeviceName" style="background:#f1f5f9;font-weight:700;color:#0284c7" />
+                                </label>
+                                <label>Nhân viên bán hàng gia hạn (Tính hoa hồng) *
+                                    <select @bind="editRenewalSellerId">
+                                        <option value="0">— Chưa gán nhân viên bán hàng —</option>
+                                        @foreach(var sl in sellerChoices)
+                                        {
+                                            <option value="@sl.Id">@sl.Code — @sl.Name [HH gia hạn: @sl.RenewalCommissionVnd.ToString("N0") ₫]</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>Nguồn gia hạn *
+                                    <select @bind="editRenewalSource">
+                                        <option value="TNM">Trường Nhật Minh</option>
+                                        <option value="NCC">Nhà cung cấp</option>
+                                        <option value="HTX">Hợp tác xã / Đại lý</option>
+                                        <option value="B2C">Khách lẻ trực tiếp</option>
+                                    </select>
+                                </label>
+                                <label>Ngày thực hiện gia hạn *
+                                    <input type="date" @bind="editRenewalStartDate" />
+                                </label>
+                                <label>Hạn cũ (Trước khi gia hạn) *
+                                    <input type="date" @bind="editRenewalPrevExpiry" />
+                                </label>
+                                <label>Hạn mới (Thời gian gia hạn mới của TB) *
+                                    <input type="date" @bind="editRenewalEndDate" />
+                                </label>
+                                <label>Số tiền gia hạn / Doanh thu (VND) *
+                                    <input type="number" min="0" step="10000" @bind="editRenewalPrice" />
+                                </label>
+                                <label>Hình thức thanh toán *
+                                    <select @bind="editRenewalPayMethod">
+                                        <option value="DEBT">Ghi công nợ (Chưa thanh toán)</option>
+                                        <option value="CASH">Thanh toán ngay (Thu tiền mặt)</option>
+                                    </select>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="so-modal-footer">
+                            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật Lịch sử gia hạn" data-confirm-msg="@($"Bạn có chắc chắn muốn lưu cập nhật lịch sử gia hạn #{editingRenewalId} (IMEI: {editingRenewalImei} · Thiết bị: {editingRenewalDeviceName}) và đồng bộ lại Kế toán không?")" @onclick="SaveRenewalEdit">💾 Lưu cập nhật &amp; Đồng bộ Kế toán</button>
+                            <button type="button" class="btn secondary" data-confirm="none" @onclick="CancelEditRenewal">Hủy</button>
+                        </div>
                     </div>
-                    <div class="form-grid">
-                        <label>Tên thiết bị (Mã sản phẩm)
-                            <input readonly value="@editingRenewalDeviceName" style="background:#f1f5f9;font-weight:700;color:#0284c7" />
-                        </label>
-                        <label>Nhân viên bán hàng gia hạn (Tính hoa hồng) *
-                            <select @bind="editRenewalSellerId">
-                                <option value="0">— Chưa gán nhân viên bán hàng —</option>
-                                @foreach(var sl in sellerChoices)
-                                {
-                                    <option value="@sl.Id">@sl.Code — @sl.Name [HH gia hạn: @sl.RenewalCommissionVnd.ToString("N0") ₫]</option>
-                                }
-                            </select>
-                        </label>
-                        <label>Nguồn gia hạn *
-                            <select @bind="editRenewalSource">
-                                <option value="TNM">Trường Nhật Minh</option>
-                                <option value="NCC">Nhà cung cấp</option>
-                                <option value="HTX">Hợp tác xã / Đại lý</option>
-                                <option value="B2C">Khách lẻ trực tiếp</option>
-                            </select>
-                        </label>
-                        <label>Ngày thực hiện gia hạn *
-                            <input type="date" @bind="editRenewalStartDate" />
-                        </label>
-                        <label>Hạn cũ (Trước khi gia hạn) *
-                            <input type="date" @bind="editRenewalPrevExpiry" />
-                        </label>
-                        <label>Hạn mới (Thời gian gia hạn mới của TB) *
-                            <input type="date" @bind="editRenewalEndDate" />
-                        </label>
-                        <label>Số tiền gia hạn / Doanh thu (VND) *
-                            <input type="number" min="0" step="10000" @bind="editRenewalPrice" />
-                        </label>
-                        <label>Hình thức thanh toán *
-                            <select @bind="editRenewalPayMethod">
-                                <option value="DEBT">Ghi công nợ (Chưa thanh toán)</option>
-                                <option value="CASH">Thanh toán ngay (Thu tiền mặt)</option>
-                            </select>
-                        </label>
-                    </div>
-                    <div class="form-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                        <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật Lịch sử gia hạn" data-confirm-msg="@($"Bạn có chắc chắn muốn lưu cập nhật lịch sử gia hạn #{editingRenewalId} (IMEI: {editingRenewalImei} · Thiết bị: {editingRenewalDeviceName}) và đồng bộ lại Kế toán không?")" @onclick="SaveRenewalEdit">Lưu cập nhật &amp; Đồng bộ Kế toán</button>
-                        <button type="button" class="btn secondary" data-confirm="none" @onclick="CancelEditRenewal">Hủy</button>
+                </div>
+            }
+
+            @if(viewingRenewal is not null)
+            {
+                <div class="so-modal-overlay" @onclick="() => viewingRenewal = null">
+                    <div class="so-modal-dialog" style="max-width:680px" @onclick:stopPropagation="true">
+                        <div class="so-modal-header">
+                            <div>
+                                <div class="eyebrow">CHI TIẾT ĐỢT GIA HẠN THIẾT BỊ</div>
+                                <h2>👁 Lịch sử gia hạn #@viewingRenewal.Id — IMEI: @viewingRenewal.Imei</h2>
+                            </div>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingRenewal = null">✕ Đóng</button>
+                        </div>
+                        <div class="so-modal-body">
+                            <div class="form-grid">
+                                <label>Số IMEI<input readonly value="@viewingRenewal.Imei" style="background:#f8fafc;font-weight:700" /></label>
+                                <label>Thiết bị / Mã SP<input readonly value="@($"{(string.IsNullOrWhiteSpace(viewingRenewal.DeviceName) ? "—" : viewingRenewal.DeviceName)} ({viewingRenewal.ProductSku})")" style="background:#f8fafc" /></label>
+                                <label>Khách hàng / Đại lý<input readonly value="@(string.IsNullOrWhiteSpace(viewingRenewal.CustomerName) ? "—" : viewingRenewal.CustomerName)" style="background:#f8fafc" /></label>
+                                <label>Biển số xe<input readonly value="@(string.IsNullOrWhiteSpace(viewingRenewal.PlateNo) ? "—" : viewingRenewal.PlateNo)" style="background:#f8fafc;font-weight:700" /></label>
+                                <label>NV bán hàng gia hạn<input readonly value="@(string.IsNullOrWhiteSpace(viewingRenewal.SellerName) ? "—" : viewingRenewal.SellerName)" style="background:#f8fafc" /></label>
+                                <label>Nguồn gia hạn<input readonly value="@VnLabels.RenewalSource(viewingRenewal.Source)" style="background:#f8fafc" /></label>
+                                <label>Ngày gia hạn<input readonly value="@viewingRenewal.StartDate" style="background:#f8fafc" /></label>
+                                <label>Hạn cũ → Hạn mới<input readonly value="@($"{(string.IsNullOrWhiteSpace(viewingRenewal.PreviousExpiry) ? "—" : viewingRenewal.PreviousExpiry)} → {viewingRenewal.EndDate}")" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+                                <label>Số tiền gia hạn<input readonly value="@($"{viewingRenewal.Price:N0} ₫")" style="background:#f8fafc;font-weight:700;color:#16a34a" /></label>
+                                <label>Thanh toán &amp; Kế toán<input readonly value="@($"{(viewingRenewal.PaymentMethod == "DEBT" ? "Công nợ" : "Thanh toán ngay")} · {(viewingRenewal.IsLocked ? $"Đã chốt số KT ({viewingRenewal.LockedAt})" : "Chưa chốt số")}")" style="background:#f8fafc" /></label>
+                            </div>
+                        </div>
+                        <div class="so-modal-footer">
+                            @if(!viewingRenewal.IsLocked && (canUpdateDevice || canRenew))
+                            {
+                                var targetRen = viewingRenewal;
+                                <button type="button" class="btn" data-confirm="none" @onclick="() => { viewingRenewal = null; StartEditRenewal(targetRen); }">✏️ Chỉnh sửa đợt gia hạn</button>
+                            }
+                            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingRenewal = null">Đóng</button>
+                        </div>
                     </div>
                 </div>
             }
@@ -1057,8 +1113,8 @@
             }
 
             @{ var pagedRenewals = renewalPager.Slice(FilteredRenewals, out var totalRenewals); }
-            <div class="table-wrap"><table><thead><tr><th>STT</th><th>IMEI</th><th>TÊN THIẾT BỊ</th><th>KHÁCH HÀNG / BIỂN SỐ</th><th>NV BÁN HÀNG GIA HẠN</th><th>NGUỒN</th><th>NGÀY GIA HẠN</th><th>HẠN CŨ → HẠN MỚI</th><th>SỐ TIỀN GIA HẠN</th><th>THANH TOÁN</th><th>TRẠNG THÁI KT</th><th>THAO TÁC</th></tr></thead><tbody>
-            @foreach(var (stt, x) in pagedRenewals){<tr @key="x.Id">
+            <div class="table-wrap"><table data-custom-dblclick="1"><thead><tr><th>STT</th><th>IMEI</th><th>TÊN THIẾT BỊ</th><th>KHÁCH HÀNG / BIỂN SỐ</th><th>NV BÁN HÀNG GIA HẠN</th><th>NGUỒN</th><th>NGÀY GIA HẠN</th><th>HẠN CŨ → HẠN MỚI</th><th>SỐ TIỀN GIA HẠN</th><th>THANH TOÁN</th><th>TRẠNG THÁI KT</th><th>THAO TÁC</th></tr></thead><tbody>
+            @foreach(var (stt, x) in pagedRenewals){<tr @key="x.Id" style="cursor:pointer" title="Nhấp đúp để xem chi tiết đợt gia hạn #@x.Id" @ondblclick="() => viewingRenewal = x">
                 <td><strong>@stt</strong></td>
                 <td><strong>@x.Imei</strong></td>
                 <td>
@@ -1087,8 +1143,9 @@
                         <span class="chip blue-chip">Chưa chốt số</span>
                     }
                 </td>
-                <td>
+                <td @ondblclick:stopPropagation="true">
                     <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingRenewal = x">👁 Xem</button>
                         @if(!x.IsLocked && (canUpdateDevice || canRenew))
                         {
                             <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => StartEditRenewal(x)">Sửa</button>
@@ -1114,6 +1171,7 @@
 }
 @code {
  private bool showEditAct, showCreateDevice, showImportPanel, importBusy;
+ private RenewalVm? viewingRenewal;
  private byte[]? pendingImportBytes;
  private string importSourceName = "", importCsvPaste = "", importStatusMsg = "";
  private DeviceImportReport? importReport;

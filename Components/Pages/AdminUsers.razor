@@ -13,91 +13,210 @@
     <div class="stat"><small>Vai trò mẫu</small><strong>@roles.Count</strong><span>Có thể tạo tài khoản chỉ với quyền trực tiếp</span></div>
     <div class="stat"><small>Quyền chức năng</small><strong>@Permissions.Definitions.Count(p=>p.Implemented) / @Permissions.Definitions.Length</strong><span>Đang triển khai / tổng quyền nghiệp vụ</span></div>
 </div>
-@if(!string.IsNullOrWhiteSpace(userMessage)){<p class="feedback" role="status">@userMessage</p>}
-<section class="panel"><div class="panel-head"><div><h2>Danh sách tài khoản</h2><p>Chọn “Phân quyền” để cấp quyền riêng cho từng người dùng. Những người không có quyền sẽ không thấy menu tương ứng.</p></div>
+@if(!string.IsNullOrWhiteSpace(userMessage) && !showUserEditor){<div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(userMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(userMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(userMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600" role="status">@userMessage</div>}
+<section class="panel"><div class="panel-head"><div><h2>Danh sách tài khoản</h2><p>Chọn <strong>👁 Xem</strong> hoặc <strong>Phân quyền / Sửa</strong> để mở hộp thoại quản lý từng người dùng.</p></div>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
 <input class="search-input" @bind="userSearch" @bind:event="oninput" @bind:after="() => userPager.Reset()" placeholder="Tìm tài khoản, họ tên, vai trò..." />
 <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportUsersExcel">📥 Xuất Excel (@FilteredUsers.Count)</button>
-@if(canManageUsers){<button class="btn" data-confirm="none" @onclick="ResetForm">+ Tạo tài khoản</button>}
+@if(canManageRoles){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => { roleMessage = string.Empty; showRoleEditor = true; }">🛡️ Quyền theo vai trò</button>}
+@if(canManageUsers){<button type="button" class="btn" data-confirm="none" @onclick="ResetForm">+ Tạo tài khoản</button>}
 </div></div>
 @{ var pagedUsers = userPager.Slice(FilteredUsers, out var totalUsers); }
-<div class="table-wrap"><table><thead><tr><th>STT</th><th>TÊN ĐĂNG NHẬP</th><th>HỌ TÊN NHÂN SỰ</th><th>VAI TRÒ MẪU</th><th>QUYỀN HIỆU LỰC</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead><tbody>
-@foreach(var (stt, u) in pagedUsers){<tr><td><strong>@stt</strong></td><td><strong>@u.Username</strong> @if(u.IsOwner){<span class="chip green-chip">Chủ sở hữu · Toàn quyền</span>}<small class="permission-key">Mã #@u.Id</small></td>
+<div class="table-wrap"><table data-custom-dblclick="1"><thead><tr><th>STT</th><th>TÊN ĐĂNG NHẬP</th><th>HỌ TÊN NHÂN SỰ</th><th>VAI TRÒ MẪU</th><th>QUYỀN HIỆU LỰC</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead><tbody>
+@foreach(var (stt, u) in pagedUsers){<tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết tài khoản @u.Username" @ondblclick="() => viewingUser = u"><td><strong>@stt</strong></td><td><strong>@u.Username</strong> @if(u.IsOwner){<span class="chip green-chip">Chủ sở hữu · Toàn quyền</span>}<small class="permission-key">Mã #@u.Id</small></td>
 <td>@u.DisplayName</td><td>@(u.RoleIds.Count==0 ? "Cấp quyền trực tiếp" : string.Join(", ",roles.Where(r=>u.RoleIds.Contains(r.Id)).Select(x=>VnLabels.RoleName(x.Code))))</td>
 <td><span class="chip blue-chip">@(u.IsActive?Accounts.AllowedPermissions(u.Id).Count:0) / @Permissions.Definitions.Count(p=>p.Implemented)</span></td>
 <td><span class="chip @(u.IsActive?"green-chip":"orange-chip")">@(u.IsActive?"Hoạt động":"Đã khóa")</span></td>
-<td>
+<td @ondblclick:stopPropagation="true">
 <div style="display:flex;gap:6px;flex-wrap:wrap">
-@if(!u.IsOwner && u.Id!=myId && (canManageUsers || canUserPermissions)){<button class="btn secondary btn-sm" data-confirm="none" @onclick="()=>EditUser(u)">Phân quyền / Sửa</button>}
+<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingUser = u">👁 Xem</button>
+@if(!u.IsOwner && u.Id!=myId && (canManageUsers || canUserPermissions)){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>EditUser(u)">✏️ Phân quyền / Sửa</button>}
 @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>OpenUserRecordLog(u.Id)">Xem log</button>}
 </div>
 </td></tr>}
 </tbody></table></div>
 <TablePager Pager="userPager" TotalCount="totalUsers" OnChange="StateHasChanged" />
 </section>
-@if(canManageUsers || canUserPermissions){
-<section class="panel edit-panel" id="user-editor" hidden="@(!showUserEditor)"><div class="form-actions"><button type="button" class="btn secondary" data-confirm="none" @onclick="()=>showUserEditor=false">Đóng biểu mẫu</button></div>
-<div class="panel-head"><div><div class="eyebrow">BƯỚC 1 / THÔNG TIN TÀI KHOẢN</div><h2>@(editUserId.HasValue ? $"Thiết lập tài khoản: {username}" : "Tạo tài khoản mới")</h2>
-<p>Tài khoản mới có thể không thuộc vai trò mẫu nào nếu được cấp quyền trực tiếp.</p></div>
-@if(canManageUsers){<button class="btn secondary" data-confirm="none" @onclick="ResetForm">Làm mới</button>}</div>
-@if(canManageUsers){
-<div class="form-grid">
- @if(!editUserId.HasValue){<label>Tên đăng nhập<input @bind="username" autocomplete="off" placeholder="VD: nv_kho_sg" /></label>}
- <label>Họ tên người dùng<input @bind="displayName" placeholder="Tên nhân viên" /></label>
- <label>@(editUserId.HasValue?"Đổi mật khẩu (để trống nếu không đổi)":"Mật khẩu đăng nhập")<input @bind="password" type="password" autocomplete="new-password" placeholder="Từ 12 ký tự, gồm chữ và số" /></label>
- @if(editUserId.HasValue){<label>Trạng thái tài khoản<select @bind="activeMode"><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Khóa tài khoản</option></select></label>}
-</div>
-<div class="role-picker"><strong>BƯỚC 2 / VAI TRÒ MẪU (TÙY CHỌN)</strong>
-@foreach(var r in roles){<label class="inline-check"><input type="checkbox" checked="@assignedRoles.Contains(r.Id)" @onchange="e => ToggleAssignedRole(r.Id,e.Value is bool b && b)" /> @VnLabels.RoleName(r.Code)</label>}
-</div>
-} else if(editUserId.HasValue){<p>Chỉ được thay đổi quyền riêng; không được chỉnh thông tin hoặc vai trò.</p>}
-@if(canUserPermissions && (canManageUsers || editUserId.HasValue)){
-<div class="permission-heading"><div><div class="eyebrow">BƯỚC 3 / QUYỀN TRỰC TIẾP CHO TÀI KHOẢN</div><h2>Ma trận truy cập chức năng</h2>
-<p>Quyền theo từng hạng mục nghiệp vụ của hệ thống TNM. Cho phép riêng / Từ chối riêng ưu tiên hơn so với vai trò mẫu. Những dòng chưa có màn hình được đánh dấu Chưa triển khai và không thể cấp.</p></div>
-<div class="permission-summary"><span class="chip blue-chip">Cho phép: @EffectiveCount / @Permissions.Definitions.Count(p=>p.Implemented)</span>
-<span class="chip orange-chip">Từ chối riêng: @DirectDenyCount</span></div></div>
-<div class="form-grid"><label>Tìm chức năng nghiệp vụ<input @bind="permissionSearch" @bind:event="oninput" placeholder="VD: thu hồi ký gửi, D+30, công nợ..." /></label>
-<label>Phân hệ<select @bind="areaFilter"><option value="ALL">Tất cả phân hệ</option>@foreach(var areaName in Permissions.Definitions.Select(p=>p.Area).Distinct()){<option value="@areaName">@areaName</option>}</select></label></div>
-@if(IsEditingAdmin){<div class="panel-note">Tài khoản Quản trị viên có toàn quyền cố định; không chỉnh quyền riêng để bảo vệ quyền quản trị.</div>}
-<div class="panel-note" style="margin-bottom:10px">🔒 <strong>Tính năng cố định hệ thống:</strong> Quyền xem <strong>Lịch sử / Lưu vết / Nhật ký / Log</strong> chỉ áp dụng cố định cho các vai trò <strong>Main</strong>, <strong>Chủ sở hữu (Owner)</strong> và <strong>Quản trị viên (Admin)</strong> — không thể tùy chỉnh cho các vai trò hay cá nhân khác.</div>
-var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserPerms);
-<div class="table-wrap"><table class="permissions-table"><thead><tr><th>STT</th><th>PHÂN HỆ</th><th>NHÁNH / CHỨC NĂNG</th><th>QUYỀN VAI TRÒ</th><th>QUYỀN CÁ NHÂN</th><th>HIỆU LỰC</th></tr></thead><tbody>
-@foreach(var (stt, perm) in pagedUserPerms){<tr><td><strong>@stt</strong></td><td><strong>@perm.Area</strong></td><td><strong>@perm.Feature</strong> / @perm.Label <small class="permission-key">Hạng mục #@perm.ExcelRow</small>
- @if(!perm.Implemented){<span class="chip orange-chip">Chưa triển khai</span>}</td>
- <td>@(Permissions.IsFixedSystemLogPermission(perm.Key) ? (IsEditingAdmin ? "Có (Admin)" : "Khóa cố định") : (inheritedPermissions.Contains(perm.Key) ? "Có" : "Không"))</td>
- <td>
- @if(Permissions.IsFixedSystemLogPermission(perm.Key))
- {
-   <span class="chip blue-chip" title="Tính năng cố định chỉ dành cho Main, Owner và Admin — không thể tùy chỉnh">🔒 Cố định: Main / Owner / Admin</span>
- }
- else
- {
-   <select class="search-input" value="@OverrideMode(perm.Key)" disabled="@(IsEditingAdmin || !perm.Implemented)" @onchange="e => ChangeOverride(perm.Key,e)">
-     <option value="INHERIT">Theo vai trò</option><option value="ALLOW">Cho phép riêng</option><option value="DENY">Từ chối riêng</option>
-   </select>
- }
- </td>
- <td><span class="chip @(HasEffective(perm.Key)?"green-chip":"orange-chip")">@(HasEffective(perm.Key)?"Được truy cập":perm.Implemented?"Không truy cập":"Chưa có chức năng")</span></td></tr>}
-</tbody></table></div>
-<TablePager Pager="userPermPager" TotalCount="totalUserPerms" OnChange="StateHasChanged" />
-} else if(!canUserPermissions){<div class="panel-note">Tài khoản này không có quyền chỉnh quyền trực tiếp cho người dùng.</div>}
-<div class="form-actions">
-@if(canManageUsers){<button class="btn" @onclick="SaveUser">@(editUserId.HasValue ? "Lưu tài khoản và phân quyền" : "Tạo tài khoản và cấp quyền")</button>}
-@if(editUserId.HasValue && canUserPermissions && !canManageUsers){<button class="btn" @onclick="SaveDirectPermissions">Lưu quyền riêng</button>}
-<span class="feedback">@userMessage</span></div>
-<div class="panel-note">Sau khi lưu: phiên đăng nhập cũ của người bị đổi quyền hết hiệu lực; đăng nhập lại để cập nhật giao diện và quyền truy cập. Mọi thao tác ghi dữ liệu tiếp tục xác minh quyền trực tiếp với cơ sở dữ liệu phía máy chủ.</div>
-</section>}
-@if(canManageRoles){<button type="button" class="btn secondary" data-confirm="none" @onclick="()=>showRoleEditor=!showRoleEditor">@(showRoleEditor?"Đóng quyền vai trò":"Chỉnh sửa quyền vai trò")</button><section class="panel edit-panel" hidden="@(!showRoleEditor)">
-<div class="panel-head"><div><h2>Ma trận quyền theo vai trò (mẫu chung)</h2><p>Chỉnh sửa vai trò sẽ áp dụng cho toàn bộ tài khoản kế thừa vai trò này, trừ những quyền đã cho phép/từ chối riêng.</p></div>
-<select class="search-input" @bind="selectedRoleId" @bind:after="RefreshRoleMatrix">@foreach(var r in roles){<option value="@r.Id">@VnLabels.RoleName(r.Code)</option>}</select></div>
-@{ var pagedRolePerms = rolePermPager.Slice(Permissions.Definitions, out var totalRolePerms); }
-<div class="panel-note" style="margin-bottom:10px">🔒 Các hạng mục <strong>Lịch sử / Lưu vết / Nhật ký / Log</strong> thuộc tính năng cố định cho <strong>Main / Owner / Admin</strong>, không tùy chỉnh trên các vai trò khác.</div>
-<div class="table-wrap"><table><thead><tr><th>STT</th><th>PHÂN HỆ</th><th>QUYỀN HẠN</th><th>CHO PHÉP</th></tr></thead><tbody>
-@foreach(var (stt, perm) in pagedRolePerms){<tr><td><strong>@stt</strong></td><td>@perm.Area / @perm.Feature</td><td>@perm.Label <small class="permission-key">Hạng mục #@perm.ExcelRow</small>@if(!perm.Implemented){<span class="chip orange-chip">Chưa triển khai</span>}</td><td>@if(Permissions.IsFixedSystemLogPermission(perm.Key)){<span class="chip blue-chip">🔒 Cố định: Main / Owner / Admin</span>}else{<input type="checkbox" checked="@rolePermissionKeys.Contains(perm.Key)" disabled="@(IsAdminRole || !perm.Implemented)" @onchange="e => ToggleRolePermission(perm.Key,e.Value is bool b && b)" />}</td></tr>}
-</tbody></table></div>
-<TablePager Pager="rolePermPager" TotalCount="totalRolePerms" OnChange="StateHasChanged" />
-<div class="form-actions"><button class="btn" disabled="@IsAdminRole" @onclick="SaveRoleMatrix">Lưu quyền vai trò</button><span class="feedback">@roleMessage</span></div>
-</section>}
+
+@if(viewingUser is not null)
+{
+    var effectiveSet = viewingUser.IsActive ? Accounts.AllowedPermissions(viewingUser.Id).ToHashSet(StringComparer.Ordinal) : new HashSet<string>(StringComparer.Ordinal);
+    var roleText = viewingUser.RoleIds.Count == 0
+        ? "Cấp quyền trực tiếp (Không gán vai trò mẫu)"
+        : string.Join(", ", roles.Where(r => viewingUser.RoleIds.Contains(r.Id)).Select(x => VnLabels.RoleName(x.Code)));
+    <div class="so-modal-overlay" @onclick="() => viewingUser = null">
+        <div class="so-modal-dialog" style="max-width:780px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT HỒ SƠ TÀI KHOẢN</div>
+                    <h2>👁 Tài khoản: @viewingUser.Username — @viewingUser.DisplayName</h2>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingUser = null">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                <div class="form-grid">
+                    <label>Tên đăng nhập<input readonly value="@viewingUser.Username" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Họ tên nhân sự<input readonly value="@viewingUser.DisplayName" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Vai trò được gán<input readonly value="@roleText" style="background:#f8fafc" /></label>
+                    <label>Trạng thái &amp; Quyền hiệu lực<input readonly value="@($"{(viewingUser.IsActive ? "Đang hoạt động" : "Đã khóa")} · {effectiveSet.Count} / {Permissions.Definitions.Count(p => p.Implemented)} quyền chức năng")" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+                </div>
+                <div style="margin-top:12px;font-weight:600;color:#334155">Danh sách quyền chức năng đang có hiệu lực (@effectiveSet.Count quyền):</div>
+                <div class="table-wrap" style="margin-top:6px;max-height:280px;overflow:auto">
+                    <table>
+                        <thead><tr><th>STT</th><th>PHÂN HỆ</th><th>CHỨC NĂNG</th></tr></thead>
+                        <tbody>
+                        @{ var pIdx = 0; }
+                        @foreach(var perm in Permissions.Definitions.Where(p => p.Implemented && effectiveSet.Contains(p.Key)))
+                        {
+                            pIdx++;
+                            <tr><td><strong>@pIdx</strong></td><td>@perm.Area</td><td><strong>@perm.Feature</strong> — @perm.Label</td></tr>
+                        }
+                        @if(pIdx == 0)
+                        {
+                            <tr><td colspan="3" style="text-align:center;color:#64748b;padding:14px">Tài khoản chưa có quyền hiệu lực hoặc đang bị khóa.</td></tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                @if(!viewingUser.IsOwner && viewingUser.Id != myId && (canManageUsers || canUserPermissions))
+                {
+                    var targetUsr = viewingUser;
+                    <button type="button" class="btn" data-confirm="none" @onclick="() => { viewingUser = null; EditUser(targetUsr); }">✏️ Phân quyền / Chỉnh sửa tài khoản</button>
+                }
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingUser = null">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if(showUserEditor && (canManageUsers || canUserPermissions))
+{
+    <div class="so-modal-overlay" @onclick="() => showUserEditor = false">
+        <div class="so-modal-dialog" style="max-width:1080px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">BƯỚC 1 → 3 / THIẾT LẬP TÀI KHOẢN &amp; MA TRẬN PHÂN QUYỀN</div>
+                    <h2>@(editUserId.HasValue ? $"✏️ Thiết lập tài khoản: {username}" : "+ Tạo tài khoản người dùng mới")</h2>
+                    <p>Tài khoản mới có thể không thuộc vai trò mẫu nào nếu được cấp quyền trực tiếp.</p>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    @if(canManageUsers && !editUserId.HasValue){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetForm">Làm mới</button>}
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showUserEditor = false">✕ Đóng</button>
+                </div>
+            </div>
+            <div class="so-modal-body">
+                @if(!string.IsNullOrWhiteSpace(userMessage) && userMessage.StartsWith("Lỗi"))
+                {
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@userMessage</div>
+                }
+                @if(canManageUsers)
+                {
+                    <div class="form-grid">
+                        @if(!editUserId.HasValue){<label>Tên đăng nhập *<input @bind="username" autocomplete="off" placeholder="VD: nv_kho_sg" /></label>}
+                        <label>Họ tên người dùng *<input @bind="displayName" placeholder="Tên nhân viên" /></label>
+                        <label>@(editUserId.HasValue?"Đổi mật khẩu (để trống nếu không đổi)":"Mật khẩu đăng nhập *")<input @bind="password" type="password" autocomplete="new-password" placeholder="Từ 12 ký tự, gồm chữ và số" /></label>
+                        @if(editUserId.HasValue){<label>Trạng thái tài khoản<select @bind="activeMode"><option value="ACTIVE">Hoạt động</option><option value="LOCKED">Khóa tài khoản</option></select></label>}
+                    </div>
+                    <div class="role-picker" style="margin-top:12px"><strong>BƯỚC 2 / VAI TRÒ MẪU (TÙY CHỌN)</strong>
+                        @foreach(var r in roles){<label class="inline-check"><input type="checkbox" checked="@assignedRoles.Contains(r.Id)" @onchange="e => ToggleAssignedRole(r.Id,e.Value is bool b && b)" /> @VnLabels.RoleName(r.Code)</label>}
+                    </div>
+                }
+                else if(editUserId.HasValue)
+                {
+                    <p>Chỉ được thay đổi quyền riêng; không được chỉnh thông tin hoặc vai trò.</p>
+                }
+
+                @if(canUserPermissions && (canManageUsers || editUserId.HasValue))
+                {
+                    <div class="permission-heading" style="margin-top:14px">
+                        <div>
+                            <div class="eyebrow">BƯỚC 3 / QUYỀN TRỰC TIẾP CHO TÀI KHOẢN</div>
+                            <h2>Ma trận truy cập chức năng</h2>
+                            <p>Cho phép riêng / Từ chối riêng ưu tiên hơn so với vai trò mẫu. Những dòng chưa có màn hình được đánh dấu Chưa triển khai và không thể cấp.</p>
+                        </div>
+                        <div class="permission-summary">
+                            <span class="chip blue-chip">Cho phép: @EffectiveCount / @Permissions.Definitions.Count(p=>p.Implemented)</span>
+                            <span class="chip orange-chip">Từ chối riêng: @DirectDenyCount</span>
+                        </div>
+                    </div>
+                    <div class="form-grid">
+                        <label>Tìm chức năng nghiệp vụ<input @bind="permissionSearch" @bind:event="oninput" placeholder="VD: thu hồi ký gửi, D+30, công nợ..." /></label>
+                        <label>Phân hệ<select @bind="areaFilter"><option value="ALL">Tất cả phân hệ</option>@foreach(var areaName in Permissions.Definitions.Select(p=>p.Area).Distinct()){<option value="@areaName">@areaName</option>}</select></label>
+                    </div>
+                    @if(IsEditingAdmin){<div class="panel-note">Tài khoản Quản trị viên có toàn quyền cố định; không chỉnh quyền riêng để bảo vệ quyền quản trị.</div>}
+                    <div class="panel-note" style="margin-bottom:10px">🔒 <strong>Tính năng cố định hệ thống:</strong> Quyền xem <strong>Lịch sử / Lưu vết / Nhật ký / Log</strong> chỉ áp dụng cố định cho các vai trò <strong>Main</strong>, <strong>Chủ sở hữu (Owner)</strong> và <strong>Quản trị viên (Admin)</strong> — không thể tùy chỉnh cho các vai trò hay cá nhân khác.</div>
+                    var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserPerms);
+                    <div class="table-wrap"><table class="permissions-table"><thead><tr><th>STT</th><th>PHÂN HỆ</th><th>NHÁNH / CHỨC NĂNG</th><th>QUYỀN VAI TRÒ</th><th>QUYỀN CÁ NHÂN</th><th>HIỆU LỰC</th></tr></thead><tbody>
+                    @foreach(var (stt, perm) in pagedUserPerms){<tr><td><strong>@stt</strong></td><td><strong>@perm.Area</strong></td><td><strong>@perm.Feature</strong> / @perm.Label <small class="permission-key">Hạng mục #@perm.ExcelRow</small>
+                        @if(!perm.Implemented){<span class="chip orange-chip">Chưa triển khai</span>}</td>
+                        <td>@(Permissions.IsFixedSystemLogPermission(perm.Key) ? (IsEditingAdmin ? "Có (Admin)" : "Khóa cố định") : (inheritedPermissions.Contains(perm.Key) ? "Có" : "Không"))</td>
+                        <td>
+                        @if(Permissions.IsFixedSystemLogPermission(perm.Key))
+                        {
+                            <span class="chip blue-chip" title="Tính năng cố định chỉ dành cho Main, Owner và Admin — không thể tùy chỉnh">🔒 Cố định: Main / Owner / Admin</span>
+                        }
+                        else
+                        {
+                            <select class="search-input" value="@OverrideMode(perm.Key)" disabled="@(IsEditingAdmin || !perm.Implemented)" @onchange="e => ChangeOverride(perm.Key,e)">
+                                <option value="INHERIT">Theo vai trò</option><option value="ALLOW">Cho phép riêng</option><option value="DENY">Từ chối riêng</option>
+                            </select>
+                        }
+                        </td>
+                        <td><span class="chip @(HasEffective(perm.Key)?"green-chip":"orange-chip")">@(HasEffective(perm.Key)?"Được truy cập":perm.Implemented?"Không truy cập":"Chưa có chức năng")</span></td></tr>}
+                    </tbody></table></div>
+                    <TablePager Pager="userPermPager" TotalCount="totalUserPerms" OnChange="StateHasChanged" />
+                }
+                else if(!canUserPermissions)
+                {
+                    <div class="panel-note">Tài khoản này không có quyền chỉnh quyền trực tiếp cho người dùng.</div>
+                }
+                <div class="panel-note" style="margin-top:10px">Sau khi lưu: phiên đăng nhập cũ của người bị đổi quyền hết hiệu lực; đăng nhập lại để cập nhật giao diện và quyền truy cập.</div>
+            </div>
+            <div class="so-modal-footer">
+                @if(canManageUsers){<button type="button" class="btn" @onclick="SaveUser">@(editUserId.HasValue ? "💾 Lưu tài khoản và phân quyền" : "+ Tạo tài khoản và cấp quyền")</button>}
+                @if(editUserId.HasValue && canUserPermissions && !canManageUsers){<button type="button" class="btn" @onclick="SaveDirectPermissions">💾 Lưu quyền riêng</button>}
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showUserEditor = false">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if(showRoleEditor && canManageRoles)
+{
+    <div class="so-modal-overlay" @onclick="() => showRoleEditor = false">
+        <div class="so-modal-dialog" style="max-width:960px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CẤU HÌNH NHÓM QUYỀN MẪU</div>
+                    <h2>🛡️ Ma trận quyền theo vai trò (Mẫu chung)</h2>
+                    <p>Chỉnh sửa vai trò sẽ áp dụng cho toàn bộ tài khoản kế thừa vai trò này, trừ những quyền đã cho phép/từ chối riêng.</p>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <select class="search-input" style="min-width:220px" @bind="selectedRoleId" @bind:after="RefreshRoleMatrix">@foreach(var r in roles){<option value="@r.Id">@VnLabels.RoleName(r.Code)</option>}</select>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showRoleEditor = false">✕ Đóng</button>
+                </div>
+            </div>
+            <div class="so-modal-body">
+                @if(!string.IsNullOrWhiteSpace(roleMessage))
+                {
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(roleMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(roleMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(roleMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">@roleMessage</div>
+                }
+                @{ var pagedRolePerms = rolePermPager.Slice(Permissions.Definitions, out var totalRolePerms); }
+                <div class="panel-note" style="margin-bottom:10px">🔒 Các hạng mục <strong>Lịch sử / Lưu vết / Nhật ký / Log</strong> thuộc tính năng cố định cho <strong>Main / Owner / Admin</strong>, không tùy chỉnh trên các vai trò khác.</div>
+                <div class="table-wrap"><table><thead><tr><th>STT</th><th>PHÂN HỆ</th><th>QUYỀN HẠN</th><th>CHO PHÉP</th></tr></thead><tbody>
+                @foreach(var (stt, perm) in pagedRolePerms){<tr><td><strong>@stt</strong></td><td>@perm.Area / @perm.Feature</td><td>@perm.Label <small class="permission-key">Hạng mục #@perm.ExcelRow</small>@if(!perm.Implemented){<span class="chip orange-chip">Chưa triển khai</span>}</td><td>@if(Permissions.IsFixedSystemLogPermission(perm.Key)){<span class="chip blue-chip">🔒 Cố định: Main / Owner / Admin</span>}else{<input type="checkbox" checked="@rolePermissionKeys.Contains(perm.Key)" disabled="@(IsAdminRole || !perm.Implemented)" @onchange="e => ToggleRolePermission(perm.Key,e.Value is bool b && b)" />}</td></tr>}
+                </tbody></table></div>
+                <TablePager Pager="rolePermPager" TotalCount="totalRolePerms" OnChange="StateHasChanged" />
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" disabled="@IsAdminRole" @onclick="SaveRoleMatrix">💾 Lưu quyền vai trò</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showRoleEditor = false">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
 @if(canViewLog)
 {
     <SystemLogModal IsOpen="showLogModal"
@@ -110,6 +229,7 @@ var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserP
 }
 @code {
     private bool showUserEditor,showRoleEditor;
+    private ManagedUser? viewingUser;
     private readonly PagerState userPager = new();
     private readonly PagerState userPermPager = new();
     private readonly PagerState rolePermPager = new();
@@ -192,12 +312,13 @@ var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserP
     private void ToggleRolePermission(string key,bool value){if(IsAdminRole || Permissions.IsFixedSystemLogPermission(key))return;if(value)rolePermissionKeys.Add(key);else rolePermissionKeys.Remove(key);}
     private void RefreshRoleMatrix(){rolePermissionKeys=Accounts.RolePermissions(selectedRoleId).Where(k => Permissions.IsImplemented(k) && (!Permissions.IsFixedSystemLogPermission(k) || IsAdminRole)).ToHashSet(StringComparer.Ordinal);roleMessage="";}
     private void EditUser(ManagedUser u)
-    {showUserEditor=true;
+    {
         if(u.Id==myId || u.IsOwner)return;
+        showUserEditor=true;
         editUserId=u.Id;username=u.Username;displayName=u.DisplayName;active=u.IsActive;password="";
         assignedRoles=u.RoleIds.ToHashSet();
         directOverrides=Accounts.UserOverrides(u.Id).Where(x => !Permissions.IsFixedSystemLogPermission(x.Key)).ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal);
-        RecalculateInherited();userMessage="Đang phân quyền tài khoản "+u.Username;
+        RecalculateInherited();userMessage="";
     }
     private void ResetForm(){showUserEditor=true;editUserId=null;username="";displayName="";password="";active=true;assignedRoles=[];directOverrides=new(StringComparer.Ordinal);RecalculateInherited();userMessage="";}
     private async Task SaveUser()
@@ -208,7 +329,7 @@ var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserP
             IReadOnlyDictionary<string,string>? rights=canUserPermissions?directOverrides:null;
             if(editUserId.HasValue) Accounts.UpdateUser(actor,editUserId.Value,displayName,active,password,assignedRoles,rights);
             else Accounts.CreateUser(actor,username,displayName,password,assignedRoles,rights);
-            ResetForm();Reload();showUserEditor=false;userMessage="Đã lưu tài khoản và phân quyền. Người dùng cần đăng nhập lại.";
+            ResetForm();Reload();showUserEditor=false;userMessage="Đã lưu tài khoản và phân quyền thành công. Người dùng cần đăng nhập lại.";
         }
         catch(Exception ex){userMessage="Lỗi: "+ex.Message;}
     }
@@ -229,7 +350,10 @@ var pagedUserPerms = userPermPager.Slice(FilteredPermissions, out var totalUserP
         {
             var actor=await Gate.RequireAsync(Permissions.RolesManage);
             Accounts.SaveRolePermissions(actor,selectedRoleId,rolePermissionKeys);
-            RecalculateInherited();roleMessage="Đã lưu vai trò; các phiên đăng nhập liên quan đã được cập nhật.";
+            RecalculateInherited();
+            roleMessage = "";
+            showRoleEditor = false;
+            userMessage = "Đã lưu ma trận quyền vai trò; các phiên đăng nhập liên quan đã được cập nhật.";
         }
         catch(Exception ex){roleMessage="Lỗi: "+ex.Message;}
     }

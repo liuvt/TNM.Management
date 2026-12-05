@@ -7,21 +7,83 @@
 <div class="page-head"><div><div class="eyebrow">KHO &amp; THIẾT BỊ / KIỂM KÊ TỒN KHO</div><h1>Kiểm kê, duyệt chênh lệch</h1><p>Chốt tồn tại thời điểm đếm, sau đó quản lý duyệt một lần để tạo giao dịch điều chỉnh.</p></div>
 @if(canViewLog){<div class="button-group"><button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button></div>}
 </div>
-<div class="crud-actionbar">@if(canCreate){<button type="button" class="btn secondary" @onclick="()=>ToggleForm(nameof(showCreate))">@(showCreate?"Đóng · + Mở kiểm kê":"+ Mở kiểm kê")</button>}@if(canCreate){<button type="button" class="btn secondary" @onclick="()=>ToggleForm(nameof(showLine))">@(showLine?"Đóng · + Ghi thực kiểm":"+ Ghi thực kiểm")</button>}</div>
-
-
-<div class="two-column">
-@if(canCreate){<section class="panel edit-panel" hidden="@(!showCreate)"><div class="panel-head"><h2>Mở kỳ kiểm kê</h2></div>
-<div class="form-grid one"><label>Kho<select @bind="warehouseId" @bind:after="()=>locationId=locations.FirstOrDefault(l=>l.WarehouseId==warehouseId)?.Id??0">@foreach(var w in warehouses){<option value="@w.Id">@w.Name</option>}</select></label>
-<label>Vị trí<select @key="warehouseId" @bind="locationId">@foreach(var l in locations.Where(l=>l.WarehouseId==warehouseId)){<option value="@l.Id">@l.Name</option>}</select></label>
-<label>Ghi chú<input @bind="note" /></label></div>
-<div class="form-actions"><button class="btn" @onclick="Create">+ Mở phiên kiểm</button><span class="feedback">@createMessage</span></div></section>}
-@if(canCreate){<section class="panel edit-panel" hidden="@(!showLine)"><div class="panel-head"><h2>Ghi thực tế kiểm đếm</h2></div>
-<div class="form-grid one"><label>Phiên đang kiểm đếm<select @bind="countId">@foreach(var x in counts.Where(x=>x.Status=="DRAFT")){<option value="@x.Id">@x.Code — @x.Warehouse / @x.Location</option>}</select></label>
-<label>Sản phẩm<select @bind="productId">@foreach(var p in products){<option value="@p.Id">@p.Name</option>}</select></label>
-<label>Số lượng kiểm thực tế<input type="number" min="0" @bind="counted" /></label></div>
-<div class="form-actions"><button class="btn" @onclick="SetLine">Lưu số kiểm</button><span class="feedback">@lineMessage</span></div></section>}
+<div class="crud-actionbar">
+    @if(canCreate)
+    {
+        <button type="button" class="btn" data-confirm="none" @onclick="OpenCreateModal">+ Mở kiểm kê mới</button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => OpenLineModal(0)">✏️ Ghi thực kiểm</button>
+    }
 </div>
+
+@if(!string.IsNullOrWhiteSpace(approveMessage))
+{
+    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(approveMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(approveMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(approveMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">
+        @approveMessage
+    </div>
+}
+
+@if(showCreate && canCreate)
+{
+    <div class="so-modal-overlay" @onclick="() => showCreate = false">
+        <div class="so-modal-dialog" style="max-width:620px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">KHỞI TẠO PHIÊN KIỂM KÊ</div>
+                    <h2>+ Mở kỳ kiểm kê kho</h2>
+                    <p>Hệ thống tự động chụp nhanh (snapshot) tồn sổ sách hiện tại của kho/vị trí để đối chiếu thực kiểm.</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showCreate = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                @if(!string.IsNullOrWhiteSpace(createMessage))
+                {
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@createMessage</div>
+                }
+                <div class="form-grid one">
+                    <label>Kho *<select @bind="warehouseId" @bind:after="()=>locationId=locations.FirstOrDefault(l=>l.WarehouseId==warehouseId)?.Id??0">@foreach(var w in warehouses){<option value="@w.Id">@w.Name</option>}</select></label>
+                    <label>Vị trí *<select @key="warehouseId" @bind="locationId">@foreach(var l in locations.Where(l=>l.WarehouseId==warehouseId)){<option value="@l.Id">@l.Name</option>}</select></label>
+                    <label>Ghi chú phiên kiểm kê<input @bind="note" placeholder="VD: Kiểm kê định kỳ cuối tháng..." /></label>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Mở phiên kiểm kê" data-confirm-msg="Bạn có chắc chắn muốn mở phiên kiểm kê mới cho kho & vị trí đã chọn không?" @onclick="Create">+ Mở phiên kiểm</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showCreate = false">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if(showLine && canCreate)
+{
+    <div class="so-modal-overlay" @onclick="() => showLine = false">
+        <div class="so-modal-dialog" style="max-width:620px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CẬP NHẬT SỐ LIỆU ĐẾM THỰC TẾ</div>
+                    <h2>✏️ Ghi thực tế kiểm đếm</h2>
+                    <p>Cập nhật số lượng đếm thực tế cho từng sản phẩm trong phiên kiểm kê đang mở (Nháp).</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showLine = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                @if(!string.IsNullOrWhiteSpace(lineMessage))
+                {
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@lineMessage</div>
+                }
+                <div class="form-grid one">
+                    <label>Phiên đang kiểm đếm *<select @bind="countId">@foreach(var x in counts.Where(x=>x.Status=="DRAFT")){<option value="@x.Id">@x.Code — @x.Warehouse / @x.Location</option>}</select></label>
+                    <label>Sản phẩm *<select @bind="productId">@foreach(var p in products){<option value="@p.Id">@p.Name</option>}</select></label>
+                    <label>Số lượng kiểm thực tế *<input type="number" min="0" @bind="counted" /></label>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu số kiểm thực tế" data-confirm-msg="Bạn có chắc chắn muốn lưu số lượng kiểm đếm thực tế này không?" @onclick="SetLine">💾 Lưu số kiểm</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLine = false">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
 <section class="panel">
 <div class="panel-head">
     <div><h2>Phiên kiểm kê</h2><p>Đang hiển thị @FilteredCounts.Count / @counts.Count phiên kiểm kê.</p></div>
@@ -31,21 +93,29 @@
     </div>
 </div>
 @{ var pagedCounts = countPager.Slice(FilteredCounts, out var totalCounts); }
-<div class="table-wrap"><table><thead><tr><th>STT</th><th>Mã phiên</th><th>Kho</th><th>Vị trí</th><th>Ngày tạo</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
-@foreach(var (stt, x) in pagedCounts){<tr><td><strong>@stt</strong></td><td>@x.Code</td><td>@x.Warehouse</td><td>@x.Location</td><td>@VnDateTimeHelper.FormatDisplay(x.Created)</td><td><span class="chip @(x.Status == "APPROVED" ? "green-chip" : "orange-chip")">@VnLabels.StockCountStatus(x.Status)</span></td><td><button class="btn btn-sm" @onclick="()=>SelectCount(x.Id)">Chi tiết</button>
-@if(x.Status=="DRAFT"&&canApprove){<button class="btn btn-sm" @onclick="()=>Approve(x.Id)">Duyệt điều chỉnh</button>}</td></tr>}
+<div class="table-wrap"><table data-custom-dblclick="1"><thead><tr><th>STT</th><th>Mã phiên</th><th>Kho</th><th>Vị trí</th><th>Ngày tạo</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
+@foreach(var (stt, x) in pagedCounts){<tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết phiên @x.Code" @ondblclick="()=>SelectCount(x.Id)"><td><strong>@stt</strong></td><td><strong>@x.Code</strong></td><td>@x.Warehouse</td><td>@x.Location</td><td>@VnDateTimeHelper.FormatDisplay(x.Created)</td><td><span class="chip @(x.Status == "APPROVED" ? "green-chip" : "orange-chip")">@VnLabels.StockCountStatus(x.Status)</span></td><td @ondblclick:stopPropagation="true"><div style="display:flex;gap:4px;flex-wrap:wrap">
+<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>SelectCount(x.Id)">👁 Xem</button>
+@if(x.Status=="DRAFT"&&canCreate){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>OpenLineModal(x.Id)">✏️ Ghi kiểm đếm</button>}
+@if(x.Status=="DRAFT"&&canApprove){<button type="button" class="btn btn-sm" data-confirm="edit" data-confirm-title="Xác nhận Duyệt kiểm kê" data-confirm-msg="@($"Bạn có chắc chắn muốn duyệt phiên kiểm kê {x.Code} và sinh giao dịch điều chỉnh tồn kho không?")" @onclick="()=>Approve(x.Id)">✅ Duyệt điều chỉnh</button>}
+</div></td></tr>}
 </tbody></table></div>
 <TablePager Pager="countPager" TotalCount="totalCounts" OnChange="StateHasChanged" />
-<p class="feedback">@approveMessage</p></section>
+</section>
 @if(selectedCount>0){
+var curCountObj = counts.FirstOrDefault(c => c.Id == selectedCount);
 <div class="so-modal-overlay" @onclick="() => selectedCount = 0">
   <div class="so-modal-dialog" style="max-width:860px" @onclick:stopPropagation="true">
     <div class="so-modal-header">
       <div>
         <div class="eyebrow">CHI TIẾT KIỂM KÊ KHO</div>
-        <h2>Chi tiết phiên #@selectedCount</h2>
+        <h2>👁 Chi tiết phiên @(curCountObj?.Code ?? $"#{selectedCount}") @(curCountObj is null ? "" : $"— {curCountObj.Warehouse} / {curCountObj.Location}")</h2>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        @if(curCountObj?.Status == "DRAFT" && canCreate)
+        {
+            <button type="button" class="btn btn-sm" data-confirm="none" @onclick="() => OpenLineModal(selectedCount)">✏️ Ghi kiểm đếm</button>
+        }
         <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportCountLinesExcel">📥 Xuất Excel (@countLines.Count)</button>
         <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => selectedCount = 0">✕ Đóng</button>
       </div>
@@ -53,9 +123,12 @@
     <div class="so-modal-body">
       @{ var pagedLines = linePager.Slice(countLines, out var totalLines); }
       <div class="table-wrap"><table><thead><tr><th>STT</th><th>Mã hàng</th><th>Sản phẩm</th><th>Tồn sổ lúc kiểm</th><th>Thực tế</th><th>Chênh lệch</th></tr></thead><tbody>
-      @foreach(var (stt, line) in pagedLines){<tr><td><strong>@stt</strong></td><td>@line.Sku</td><td class="wrap-cell">@line.Product</td><td>@line.Book</td><td>@line.Counted</td><td>@(line.Counted-line.Book)</td></tr>}
+      @foreach(var (stt, line) in pagedLines){<tr><td><strong>@stt</strong></td><td>@line.Sku</td><td class="wrap-cell">@line.Product</td><td>@line.Book</td><td>@line.Counted</td><td><strong>@(line.Counted-line.Book)</strong></td></tr>}
       </tbody></table></div>
       <TablePager Pager="linePager" TotalCount="totalLines" OnChange="StateHasChanged" />
+    </div>
+    <div class="so-modal-footer">
+      <button type="button" class="btn secondary" data-confirm="none" @onclick="() => selectedCount = 0">Đóng</button>
     </div>
   </div>
 </div>}
@@ -73,9 +146,19 @@
  private static readonly string[] countAuditEntities = ["QUANTITY_COUNT", "STOCK_COUNT"];
  private readonly PagerState countPager = new();
  private readonly PagerState linePager = new();
- private void ToggleForm(string form){
-  showCreate = form=="showCreate" && !showCreate;
-  showLine = form=="showLine" && !showLine;
+ private void OpenCreateModal()
+ {
+  createMessage = "";
+  showLine = false;
+  showCreate = true;
+ }
+ private void OpenLineModal(long targetCountId)
+ {
+  lineMessage = "";
+  if (targetCountId > 0) countId = targetCountId;
+  else if (countId <= 0) countId = counts.FirstOrDefault(x => x.Status == "DRAFT")?.Id ?? 0;
+  showCreate = false;
+  showLine = true;
  }
 
  private long actor,warehouseId,locationId,countId,selectedCount,productId,counted;
@@ -113,8 +196,8 @@
     if(selectedCount>0)countLines=Ops.CountLines(actor,selectedCount);}
  private async Task Create(){try{actor=await Gate.RequireAsync(Permissions.QuantityCountCreate);
     var loc=locations.FirstOrDefault(x=>x.WarehouseId==warehouseId&&x.Id==locationId)?.Id??locations.FirstOrDefault(x=>x.WarehouseId==warehouseId)?.Id??0;
-    selectedCount=Ops.StartCount(actor,warehouseId,loc,note);Reload();countId=selectedCount;createMessage="Đã mở phiên kiểm.";}catch(Exception ex){createMessage=ex.Message;}}
- private async Task SetLine(){try{actor=await Gate.RequireAsync(Permissions.QuantityCountCreate);Ops.SetCountLine(actor,countId,productId,counted);selectedCount=countId;Reload();lineMessage="Đã lưu số kiểm thực tế.";}catch(Exception ex){lineMessage=ex.Message;}}
+    selectedCount=Ops.StartCount(actor,warehouseId,loc,note);note="";createMessage="";showCreate=false;Reload();countId=selectedCount;approveMessage="Đã mở phiên kiểm kê mới thành công.";}catch(Exception ex){createMessage="Lỗi: "+ex.Message;}}
+ private async Task SetLine(){try{actor=await Gate.RequireAsync(Permissions.QuantityCountCreate);Ops.SetCountLine(actor,countId,productId,counted);selectedCount=countId;lineMessage="";showLine=false;Reload();approveMessage="Đã lưu số kiểm thực tế thành công.";}catch(Exception ex){lineMessage="Lỗi: "+ex.Message;}}
  private void SelectCount(long id){selectedCount=id;countLines=Ops.CountLines(actor,id);}
- private async Task Approve(long id){try{actor=await Gate.RequireAsync(Permissions.QuantityCountApprove);Ops.ApproveCount(actor,id);selectedCount=id;Reload();approveMessage="Đã duyệt và tạo giao dịch điều chỉnh.";}catch(Exception ex){approveMessage=ex.Message;}}
+ private async Task Approve(long id){try{actor=await Gate.RequireAsync(Permissions.QuantityCountApprove);Ops.ApproveCount(actor,id);selectedCount=id;Reload();approveMessage="Đã duyệt phiên kiểm kê và tạo giao dịch điều chỉnh.";}catch(Exception ex){approveMessage="Lỗi: "+ex.Message;}}
 }

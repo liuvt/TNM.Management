@@ -27,37 +27,98 @@
     </a>
 </div>
 
-@if(!string.IsNullOrWhiteSpace(message)) { <p class="feedback" role="status">@message</p> }
+@if(!string.IsNullOrWhiteSpace(message) && !showEditor) { <p class="feedback" role="status">@message</p> }
 @if(showEditor && (canCreate||canUpdate))
 {
-    <section class="panel edit-panel catalog-editor" id="catalog-editor">
-        <div class="panel-head">
-            <div><h2>@(editingId.HasValue?"Cập nhật sản phẩm":"Tạo sản phẩm mới")</h2><p>Nhập mã sản phẩm riêng hoặc để trống để hệ thống tự cấp mã DX.</p></div>
-            <button type="button" class="btn secondary" @onclick="()=>showEditor=false">Đóng</button>
+    <div class="so-modal-overlay" @onclick="()=>showEditor=false">
+        <div class="so-modal-dialog" style="max-width:840px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">DANH MỤC SẢN PHẨM &amp; DỊCH VỤ</div>
+                    <h2>@(editingId.HasValue?"Cập nhật sản phẩm":"Tạo sản phẩm mới")</h2>
+                    <p>Nhập mã sản phẩm riêng hoặc để trống để hệ thống tự cấp mã DX.</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>showEditor=false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                @if(!string.IsNullOrWhiteSpace(message))
+                {
+                    <div style="margin-bottom:0.85rem;padding:0.7rem 0.95rem;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-weight:600;font-size:12.5px">
+                        @message
+                    </div>
+                }
+                <div class="form-grid">
+                    <label>Mã sản phẩm
+                        <input @bind="editingSku" placeholder="Để trống = tự cấp DX00001 (hoặc nhập mã riêng: SP000012, CASTMA10W40...)" maxlength="40" />
+                    </label>
+                    <label>Nhóm sản phẩm *
+                        <select @bind="groupId"><option value="0">— Chọn nhóm —</option>@foreach(var x in groups){<option value="@x.Id">@x.Name</option>}</select>
+                    </label>
+                    <label>Tên sản phẩm * <input @bind="name" placeholder="Ví dụ: Camera AI 4G" maxlength="180" /></label>
+                    <label>Phân loại *
+                        <select @bind="kind"><option value="GOODS">Hàng hóa / Thiết bị</option><option value="SERVICE">Dịch vụ / Gia hạn</option><option value="BUNDLE">Bộ sản phẩm trọn gói</option></select>
+                    </label>
+                    <label>Đơn vị tính * <input @bind="unit" placeholder="Cái / Bộ / Lần" maxlength="30" /></label>
+                    <label>Giá bán khai báo mặc định (VND) <input type="number" min="0" step="10000" @bind="standardPriceVnd" placeholder="Áp dụng khi Nhóm KH & Nhóm cha chưa có giá" /></label>
+                    <label>Giá gia hạn khai báo mặc định (VND) <input type="number" min="0" step="10000" @bind="renewalPriceVnd" placeholder="Áp dụng khi Nhóm KH & Nhóm cha chưa có giá GH" /></label>
+                    <label>Thời hạn bảo hành (tháng) <input type="number" min="0" max="240" @bind="warrantyMonths" /></label>
+                    <label class="checkbox-row"><input type="checkbox" @bind="imei" disabled="@(kind!="GOODS")" /> Quản lý theo IMEI / số sê-ri</label>
+                </div>
+                <p class="panel-note" style="margin-top:0.85rem">Quy tắc tra giá tự động: <strong>Nhóm con HTX → Nhóm cha → Giá sản phẩm khai báo mặc định tại đây</strong>. Tồn kho được cập nhật tự động từ nhập kho, đơn lắp đặt hoặc phiếu kiểm kê tồn kho.</p>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="@(editingId.HasValue ? "edit" : "add")" data-confirm-msg="@(editingId.HasValue ? "Bạn có chắc chắn muốn lưu thay đổi thông tin sản phẩm này không?" : "Bạn có chắc chắn muốn tạo sản phẩm mới này không?")" @onclick="Save">@(editingId.HasValue?"💾 Lưu thay đổi":"✓ Tạo sản phẩm")</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="()=>showEditor=false">Hủy</button>
+            </div>
         </div>
-        <div class="form-grid">
-            <label>Mã sản phẩm
-                <input @bind="editingSku" placeholder="Để trống = tự cấp DX00001 (hoặc nhập mã riêng: SP000012, CASTMA10W40...)" maxlength="40" />
-            </label>
-            <label>Nhóm sản phẩm *
-                <select @bind="groupId"><option value="0">— Chọn nhóm —</option>@foreach(var x in groups){<option value="@x.Id">@x.Name</option>}</select>
-            </label>
-            <label>Tên sản phẩm * <input @bind="name" placeholder="Ví dụ: Camera AI 4G" maxlength="180" /></label>
-            <label>Phân loại *
-                <select @bind="kind"><option value="GOODS">Hàng hóa / Thiết bị</option><option value="SERVICE">Dịch vụ / Gia hạn</option><option value="BUNDLE">Bộ sản phẩm trọn gói</option></select>
-            </label>
-            <label>Đơn vị tính * <input @bind="unit" placeholder="Cái / Bộ / Lần" maxlength="30" /></label>
-            <label>Giá bán khai báo mặc định (VND) <input type="number" min="0" step="10000" @bind="standardPriceVnd" placeholder="Áp dụng khi Nhóm KH & Nhóm cha chưa có giá" /></label>
-            <label>Giá gia hạn khai báo mặc định (VND) <input type="number" min="0" step="10000" @bind="renewalPriceVnd" placeholder="Áp dụng khi Nhóm KH & Nhóm cha chưa có giá GH" /></label>
-            <label>Thời hạn bảo hành (tháng) <input type="number" min="0" max="240" @bind="warrantyMonths" /></label>
-            <label class="checkbox-row"><input type="checkbox" @bind="imei" disabled="@(kind!="GOODS")" /> Quản lý theo IMEI / số sê-ri</label>
+    </div>
+}
+@if(viewingProduct is not null)
+{
+    var vp = viewingProduct;
+    <div class="so-modal-overlay" @onclick="() => viewingProduct = null">
+        <div class="so-modal-dialog" style="max-width:720px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT SẢN PHẨM · @vp.GroupName.ToUpperInvariant()</div>
+                    <h2>[@vp.Sku] @vp.Name</h2>
+                    <p>Phân loại: <strong>@KindName(vp.Kind)</strong> · Đơn vị tính: <strong>@vp.Unit</strong> · Trạng thái: <strong>@(vp.IsActive ? "Đang kinh doanh" : "Ngừng kinh doanh")</strong></p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingProduct = null">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
+                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                        <small style="color:#64748b;font-weight:600">GIÁ BÁN KHAI BÁO</small>
+                        <div style="font-weight:800;color:#0284c7;margin-top:2px">@(vp.StandardPriceVnd > 0 ? $"{vp.StandardPriceVnd:N0} ₫" : "Theo bảng giá Nhóm KH")</div>
+                    </div>
+                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                        <small style="color:#64748b;font-weight:600">GIÁ GIA HẠN KHAI BÁO</small>
+                        <div style="font-weight:800;color:#15803d;margin-top:2px">@(vp.RenewalPriceVnd > 0 ? $"{vp.RenewalPriceVnd:N0} ₫" : "Theo bảng giá Nhóm KH")</div>
+                    </div>
+                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                        <small style="color:#64748b;font-weight:600">PHƯƠNG THỨC QUẢN LÝ KHO</small>
+                        <div style="font-weight:800;margin-top:2px">@(vp.UsesImei ? "Theo số IMEI / Sê-ri" : "Theo số lượng")</div>
+                    </div>
+                    <div style="padding:10px 14px;background:#f0fdf4;border:1px solid #86efac;border-radius:8px">
+                        <small style="color:#166534;font-weight:600">TỒN KHO HIỆN TẠI</small>
+                        <div style="font-weight:900;color:#15803d;margin-top:2px">@(vp.Kind == "GOODS" ? $"{vp.StockInHand:N0} {vp.Unit}" : "Dịch vụ (Không tính tồn)")</div>
+                    </div>
+                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                        <small style="color:#64748b;font-weight:600">THỜI HẠN BẢO HÀNH</small>
+                        <div style="font-weight:800;margin-top:2px">@vp.WarrantyMonths tháng</div>
+                    </div>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                @if(canUpdate && vp.IsActive)
+                {
+                    <button type="button" class="btn" data-confirm="none" @onclick="() => { var target = vp; viewingProduct = null; Edit(target); }">✏️ Chỉnh sửa sản phẩm</button>
+                }
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingProduct = null">Đóng</button>
+            </div>
         </div>
-        <p class="panel-note">Quy tắc tra giá tự động: <strong>Nhóm con HTX → Nhóm cha → Giá sản phẩm khai báo mặc định tại đây</strong>. Tồn kho được cập nhật tự động từ nhập kho, đơn lắp đặt hoặc phiếu kiểm kê tồn kho.</p>
-        <div class="form-actions">
-            <button type="button" class="btn" data-confirm="@(editingId.HasValue ? "edit" : "add")" data-confirm-msg="@(editingId.HasValue ? "Bạn có chắc chắn muốn lưu thay đổi thông tin sản phẩm này không?" : "Bạn có chắc chắn muốn tạo sản phẩm mới này không?")" @onclick="Save">@(editingId.HasValue?"Lưu thay đổi":"Tạo sản phẩm")</button>
-            <button type="button" class="btn secondary" @onclick="()=>showEditor=false">Hủy</button>
-        </div>
-    </section>
+    </div>
 }
 
 <section class="panel">
@@ -75,14 +136,14 @@
     </div>
     <p class="catalog-table-summary">@(selected.Count>0?$"Đã chọn {selected.Count} sản phẩm để xuất":"Chưa chọn dòng: xuất toàn bộ sản phẩm theo bộ lọc")</p>
     @{ var pagedProducts = prodPager.Slice(Filtered, out var totalFiltered); }
-    <div class="table-wrap"><table>
+    <div class="table-wrap"><table data-custom-dblclick="1">
         <thead><tr><th>STT</th><th><input type="checkbox" aria-label="Chọn tất cả sản phẩm trang này" checked="@PageAllSelected" @onchange="TogglePage" /></th><th>MÃ SP</th><th>TÊN SẢN PHẨM</th><th>NHÓM</th><th>PHÂN LOẠI</th><th>ĐVT</th><th>GIÁ BÁN KHAI BÁO</th><th>GIÁ GH KHAI BÁO</th><th>IMEI</th><th>TỒN KHO</th><th>BẢO HÀNH</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead>
         <tbody>
             @foreach(var (stt, p) in pagedProducts)
             {
-                <tr @key="p.Id">
+                <tr @key="p.Id" class="inv-summary-row" title="Nhấp đúp hoặc bấm Xem để xem chi tiết sản phẩm" @ondblclick="()=>viewingProduct=p">
                     <td><strong>@stt</strong></td>
-                    <td><input type="checkbox" aria-label="@($"Chọn {p.Sku}")" checked="@selected.Contains(p.Id)" @onchange="e => ToggleRow(p.Id,e.Value is bool b && b)" /></td>
+                    <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {p.Sku}")" checked="@selected.Contains(p.Id)" @onchange="e => ToggleRow(p.Id,e.Value is bool b && b)" /></td>
                     <td><strong>@p.Sku</strong></td><td class="name-cell">@p.Name</td><td>@p.GroupName</td>
                     <td>@KindName(p.Kind)</td><td>@p.Unit</td>
                     <td>@(p.StandardPriceVnd > 0 ? $"{p.StandardPriceVnd:N0} ₫" : "—")</td>
@@ -99,9 +160,10 @@
                         }
                     </td>
                     <td>@p.WarrantyMonths tháng</td><td>@(p.IsActive?"Đang bán":"Ngừng bán")</td>
-                    <td>
+                    <td @ondblclick:stopPropagation="true">
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>viewingProduct=p">👁 Xem</button>
                         @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>OpenRecordLog(p.Id)">Xem log</button>}
-                        @if(canUpdate&&p.IsActive){<button type="button" class="btn secondary btn-sm" @onclick="()=>Edit(p)">Sửa</button>}
+                        @if(canUpdate&&p.IsActive){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>Edit(p)">Sửa</button>}
                         @if(canUpdate&&p.IsActive)
                         {
                             <button type="button" class="btn secondary btn-sm" data-confirm="delete" data-confirm-title="Xác nhận ngừng bán sản phẩm" data-confirm-msg="@($"Bạn có chắc chắn muốn ngừng bán sản phẩm \"{p.Name}\" ({p.Sku}) không?")" @onclick="()=>Disable(p)">Ngừng bán</button>
@@ -147,6 +209,7 @@
     private int warrantyMonths=12;
     private bool imei;
     private long? editingId,pendingDisableId,pendingDeleteId;
+    private ProductMaster.ProductRow? viewingProduct;
     private IEnumerable<ProductMaster.ProductRow> Filtered=>products.Where(p=>
         (statusFilter=="ALL"||(statusFilter=="ACTIVE"?p.IsActive:!p.IsActive)) &&
         (groupFilter==0||p.GroupId==groupFilter) &&
@@ -184,10 +247,7 @@
         await ExcelExporter.DownloadAsync(JS, "danh-muc-san-pham", "Sản phẩm", headers, dataRows);
         message=$"Đã xuất file Excel (.xlsx) gồm {rows.Count} sản phẩm.";
     }
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if(scrollEditorPending && showEditor){scrollEditorPending=false;await JS.InvokeVoidAsync("tnmScrollCatalogEditor");}
-    }
+    protected override Task OnAfterRenderAsync(bool firstRender) => Task.CompletedTask;
     protected override async Task OnInitializedAsync()
     {
         await Gate.RequireAsync(Permissions.ProductsView);

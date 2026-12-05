@@ -20,11 +20,11 @@
 </div>
 
 <div class="crud-actionbar">
-    <button type="button" class="btn @(showCreate ? "" : "secondary")" @onclick="() => ToggleForm(nameof(showCreate))">
-        @(showCreate ? "Đóng · + Tiếp nhận bảo hành" : "+ Tiếp nhận bảo hành mới")
+    <button type="button" class="btn" data-confirm="none" @onclick="OpenCreateModal">
+        + Tiếp nhận bảo hành mới
     </button>
-    <button type="button" class="btn @(showStatus ? "" : "secondary")" @onclick="() => ToggleForm(nameof(showStatus))">
-        @(showStatus ? "Đóng · Cập nhật tiến độ BH" : "Cập nhật tiến độ / Trả bảo hành")
+    <button type="button" class="btn secondary" data-confirm="none" @onclick="OpenStatusModal">
+        Cập nhật tiến độ / Trả bảo hành
     </button>
 </div>
 
@@ -47,181 +47,265 @@
 
 @if (!string.IsNullOrWhiteSpace(message))
 {
-    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #86efac;color:#166534;font-weight:600">
+    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(message.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(message.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(message.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">
         @message
     </div>
 }
 
-<div class="two-column">
-    <section class="panel edit-panel" hidden="@(!showCreate)">
-        <div class="panel-head">
-            <div>
-                <h2>1. Tiếp nhận thiết bị bảo hành</h2>
-                <p>Tìm nhanh theo Biển số xe, Số IMEI, Tên Đại lý/HTX hoặc Tên/SĐT khách hàng trong toàn bộ 3.021+ thiết bị.</p>
+@if (showCreate)
+{
+    <div class="so-modal-overlay" @onclick="() => showCreate = false">
+        <div class="so-modal-dialog" style="max-width:740px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">TIẾP NHẬN SỰ CỐ THIẾT BỊ</div>
+                    <h2>+ Tiếp nhận thiết bị bảo hành mới</h2>
+                    <p>Tìm nhanh theo Biển số xe, Số IMEI, Tên Đại lý/HTX hoặc Tên/SĐT khách hàng trong toàn bộ thiết bị.</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showCreate = false">✕ Đóng</button>
             </div>
-        </div>
-        <div class="form-grid one">
-            <label>Tìm nhanh thiết bị (Biển số xe / IMEI / Đại lý / Khách hàng / SĐT)
-                <input @bind="candidateSearch" @bind:event="oninput" @bind:after="OnCandidateSearchChanged" placeholder="Nhập biển số (VD: 51H, 47H05184), IMEI hoặc tên khách hàng..." />
-            </label>
-            <label>Chọn thiết bị cần tiếp nhận bảo hành (@candidates.Count kết quả phù hợp) *
-                <select @bind="unit">
-                    @foreach (var x in candidates)
-                    {
-                        <option value="@x.StockUnitId">@x.DisplayLabel</option>
-                    }
-                </select>
-            </label>
-            <label>Mô tả lỗi / sự cố khách báo *
-                <input @bind="problem" placeholder="VD: Mất tín hiệu GPS, không truyền dữ liệu, lỗi nguồn, hỏng anten..." />
-            </label>
-            <label>Ghi chú tiếp nhận (SĐT liên hệ, người nhận, tình trạng vỏ/sim...)
-                <input @bind="note" placeholder="VD: Khách gửi về qua nhà xe / Kỹ thuật tháo kiểm tra..." />
-            </label>
-        </div>
-        <div class="form-actions">
-            <button class="btn" data-confirm="add" data-confirm-title="Xác nhận Tiếp nhận bảo hành" data-confirm-msg="Bạn có chắc chắn muốn tạo phiếu tiếp nhận bảo hành mới cho thiết bị đã chọn không?" @onclick="Open">+ Tạo phiếu tiếp nhận bảo hành</button>
-        </div>
-    </section>
-
-    <section class="panel edit-panel" id="warranty-status-panel" hidden="@(!showStatus)">
-        <div class="panel-head">
-            <div>
-                <h2>2. Cập nhật tiến độ &amp; Kết quả bảo hành</h2>
-                <p>Chuyển phiếu sang Gửi Nhà cung cấp (Hãng), hoặc Hoàn tất trả lại xe khách hàng / nhập lại kho.</p>
-            </div>
-        </div>
-        <div class="form-grid one">
-            <label>Chọn phiếu bảo hành đang mở *
-                <select @bind="warrantyId" @bind:after="OnWarrantySelected">
-                    @foreach (var x in warranties.Where(x => x.Status is "RECEIVED" or "SENT_SUPPLIER"))
-                    {
-                        <option value="@x.Id">#@x.Id — @(string.IsNullOrWhiteSpace(x.PlateNo) ? x.Imei : $"{x.PlateNo} ({x.Imei})") · @x.CustomerName [@StatusLabel(x.Status)]</option>
-                    }
-                </select>
-            </label>
-            <label>Bước xử lý tiếp theo *
-                <select @bind="next">
-                    <option value="SENT_SUPPLIER">Bước 2: Gửi Nhà cung cấp / Hãng bảo hành</option>
-                    <option value="COMPLETED">Bước 3: Hoàn tất bảo hành</option>
-                    <option value="CANCELLED">Hủy phiếu bảo hành / Không phát sinh lỗi</option>
-                </select>
-            </label>
-            @if (next == "SENT_SUPPLIER")
-            {
-                <label>Nhà cung cấp / Hãng tiếp nhận bảo hành *
-                    <select @bind="supplier">
-                        @foreach (var x in suppliers)
-                        {
-                            <option value="@x.Id">@x.Name</option>
-                        }
-                    </select>
-                </label>
-            }
-            else
-            {
-                <label>Đích trả thiết bị sau bảo hành *
-                    <select @bind="returnTarget">
-                        <option value="CUSTOMER">Trả lại lắp trên xe Khách hàng / Đại lý (Giữ trạng thái Đang hoạt động)</option>
-                        <option value="WAREHOUSE">Nhập lại vào Kho TNM (Chuyển về trạng thái Trong kho khả dụng)</option>
-                    </select>
-                </label>
-                @if (returnTarget == "WAREHOUSE")
+            <div class="so-modal-body">
+                @if (!string.IsNullOrWhiteSpace(createCaseError))
                 {
-                    <label>Chọn Kho nhận lại thiết bị *
-                        <select @bind="warehouse">
-                            @foreach (var w in warehouses)
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+                        @createCaseError
+                    </div>
+                }
+                <div class="form-grid one">
+                    <label>Tìm nhanh thiết bị (Biển số xe / IMEI / Đại lý / Khách hàng / SĐT)
+                        <input @bind="candidateSearch" @bind:event="oninput" @bind:after="OnCandidateSearchChanged" placeholder="Nhập biển số (VD: 51H, 47H05184), IMEI hoặc tên khách hàng..." />
+                    </label>
+                    <label>Chọn thiết bị cần tiếp nhận bảo hành (@candidates.Count kết quả phù hợp) *
+                        <select @bind="unit">
+                            @foreach (var x in candidates)
                             {
-                                <option value="@w.Id">@w.Name</option>
+                                <option value="@x.StockUnitId">@x.DisplayLabel</option>
                             }
                         </select>
                     </label>
+                    <label>Mô tả lỗi / sự cố khách báo *
+                        <input @bind="problem" placeholder="VD: Mất tín hiệu GPS, không truyền dữ liệu, lỗi nguồn, hỏng anten..." />
+                    </label>
+                    <label>Ghi chú tiếp nhận (SĐT liên hệ, người nhận, tình trạng vỏ/sim...)
+                        <input @bind="note" placeholder="VD: Khách gửi về qua nhà xe / Kỹ thuật tháo kiểm tra..." />
+                    </label>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Tiếp nhận bảo hành" data-confirm-msg="Bạn có chắc chắn muốn tạo phiếu tiếp nhận bảo hành mới cho thiết bị đã chọn không?" @onclick="Open">+ Tạo phiếu tiếp nhận bảo hành</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showCreate = false">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showStatus)
+{
+    <div class="so-modal-overlay" @onclick="() => showStatus = false">
+        <div class="so-modal-dialog" style="max-width:740px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CẬP NHẬT TIẾN ĐỘ BẢO HÀNH</div>
+                    <h2>🔄 Cập nhật tiến độ &amp; Kết quả bảo hành</h2>
+                    <p>Chuyển phiếu sang Gửi Nhà cung cấp (Hãng), hoặc Hoàn tất trả lại xe khách hàng / nhập lại kho.</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showStatus = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                @if (!string.IsNullOrWhiteSpace(statusMessage))
+                {
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+                        @statusMessage
+                    </div>
                 }
-            }
-            <label>Ghi chú xử lý / Kết quả bảo hành
-                <input @bind="statusNote" placeholder="VD: Đã gửi hãng Nasa / Đã sửa xong bo mạch, trả lại xe khách..." />
-            </label>
+                <div class="form-grid one">
+                    <label>Chọn phiếu bảo hành đang mở *
+                        <select @bind="warrantyId" @bind:after="OnWarrantySelected">
+                            @foreach (var x in warranties.Where(x => x.Status is "RECEIVED" or "SENT_SUPPLIER"))
+                            {
+                                <option value="@x.Id">#@x.Id — @(string.IsNullOrWhiteSpace(x.PlateNo) ? x.Imei : $"{x.PlateNo} ({x.Imei})") · @x.CustomerName [@StatusLabel(x.Status)]</option>
+                            }
+                        </select>
+                    </label>
+                    <label>Bước xử lý tiếp theo *
+                        <select @bind="next">
+                            <option value="SENT_SUPPLIER">Bước 2: Gửi Nhà cung cấp / Hãng bảo hành</option>
+                            <option value="COMPLETED">Bước 3: Hoàn tất bảo hành</option>
+                            <option value="CANCELLED">Hủy phiếu bảo hành / Không phát sinh lỗi</option>
+                        </select>
+                    </label>
+                    @if (next == "SENT_SUPPLIER")
+                    {
+                        <label>Nhà cung cấp / Hãng tiếp nhận bảo hành *
+                            <select @bind="supplier">
+                                @foreach (var x in suppliers)
+                                {
+                                    <option value="@x.Id">@x.Name</option>
+                                }
+                            </select>
+                        </label>
+                    }
+                    else
+                    {
+                        <label>Đích trả thiết bị sau bảo hành *
+                            <select @bind="returnTarget">
+                                <option value="CUSTOMER">Trả lại lắp trên xe Khách hàng / Đại lý (Giữ trạng thái Đang hoạt động)</option>
+                                <option value="WAREHOUSE">Nhập lại vào Kho TNM (Chuyển về trạng thái Trong kho khả dụng)</option>
+                            </select>
+                        </label>
+                        @if (returnTarget == "WAREHOUSE")
+                        {
+                            <label>Chọn Kho nhận lại thiết bị *
+                                <select @bind="warehouse">
+                                    @foreach (var w in warehouses)
+                                    {
+                                        <option value="@w.Id">@w.Name</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                    }
+                    <label>Ghi chú xử lý / Kết quả bảo hành
+                        <input @bind="statusNote" placeholder="VD: Đã gửi hãng Nasa / Đã sửa xong bo mạch, trả lại xe khách..." />
+                    </label>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật trạng thái bảo hành" data-confirm-msg="@($"Bạn có chắc chắn muốn cập nhật tiến độ phiếu bảo hành #BH-{warrantyId:D4} sang trạng thái [{StatusLabel(next)}] không?")" @onclick="UpdateStatus">💾 Lưu cập nhật trạng thái</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showStatus = false">Hủy</button>
+            </div>
         </div>
-        <div class="form-actions">
-            <button class="btn" data-confirm="edit" data-confirm-title="Xác nhận Cập nhật trạng thái bảo hành" data-confirm-msg="@($"Bạn có chắc chắn muốn cập nhật tiến độ phiếu bảo hành #BH-{warrantyId:D4} sang trạng thái [{StatusLabel(next)}] không?")" @onclick="UpdateStatus">Lưu cập nhật trạng thái</button>
-            <span class="feedback">@statusMessage</span>
-        </div>
-    </section>
-</div>
+    </div>
+}
 
 @if (editingCaseId > 0)
 {
-    <section class="panel edit-panel" id="warranty-edit-panel" style="margin-bottom:14px;background:#f8fafc;border:1px solid #93c5fd">
-        <div class="panel-head">
-            <div>
-                <h2>✏️ Chỉnh sửa phiếu bảo hành #BH-@editingCaseId.ToString("D4") (@editingCaseLabel)</h2>
-                <p>Cập nhật nội dung lỗi, ghi chú xử lý, nhà cung cấp, mốc thời gian và trạng thái phiếu bảo hành (đồng bộ tự động trạng thái thiết bị trong kho/khách hàng).</p>
+    <div class="so-modal-overlay" @onclick="CancelEditCase">
+        <div class="so-modal-dialog" style="max-width:820px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHỈNH SỬA PHIẾU BẢO HÀNH</div>
+                    <h2>✏️ Chỉnh sửa phiếu #BH-@editingCaseId.ToString("D4") (@editingCaseLabel)</h2>
+                    <p>Cập nhật nội dung lỗi, ghi chú xử lý, nhà cung cấp, mốc thời gian và trạng thái phiếu bảo hành (đồng bộ tự động trạng thái thiết bị trong kho/khách hàng).</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CancelEditCase">✕ Đóng</button>
             </div>
-            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CancelEditCase">Đóng</button>
-        </div>
-        <div class="form-grid">
-            <label>Mô tả lỗi / sự cố khách báo *
-                <input @bind="editProblem" placeholder="VD: Mất tín hiệu GPS, không truyền dữ liệu, lỗi nguồn..." />
-            </label>
-            <label>Ghi chú tiếp nhận / Kết quả xử lý
-                <input @bind="editNote" placeholder="VD: Đã gửi hãng / Đã sửa xong bo mạch, trả lại xe khách..." />
-            </label>
-            <label>Trạng thái phiếu bảo hành *
-                <select @bind="editStatus">
-                    <option value="RECEIVED">1. Đã tiếp nhận (Chờ xử lý)</option>
-                    <option value="SENT_SUPPLIER">2. Đang gửi Nhà cung cấp / Hãng</option>
-                    <option value="COMPLETED">3. Đã hoàn tất bảo hành</option>
-                    <option value="CANCELLED">Đã hủy phiếu bảo hành</option>
-                </select>
-            </label>
-            <label>Nhà cung cấp / Hãng bảo hành
-                <select @bind="editSupplierId">
-                    <option value="0">— Chưa chọn / Không gửi NCC —</option>
-                    @foreach (var s in suppliers)
-                    {
-                        <option value="@s.Id">@s.Name</option>
-                    }
-                </select>
-            </label>
-            <label>Ngày tiếp nhận *
-                <input type="date" @bind="editReceivedDate" />
-            </label>
-            <label>Ngày gửi NCC (nếu có)
-                <input type="date" @bind="editSentDate" />
-            </label>
-            <label>Ngày hoàn tất / Đóng phiếu (nếu có)
-                <input type="date" @bind="editCompletedDate" />
-            </label>
-            @if (editStatus is "COMPLETED" or "CANCELLED")
-            {
-                <label>Đích trả thiết bị khi hoàn tất / hủy *
-                    <select @bind="editReturnTarget">
-                        <option value="CUSTOMER">Trả lại lắp trên xe Khách hàng / Đại lý (Đã lắp đặt trên xe)</option>
-                        <option value="WAREHOUSE">Nhập lại vào Kho TNM (Trong kho khả dụng)</option>
-                    </select>
-                </label>
-                @if (editReturnTarget == "WAREHOUSE")
+            <div class="so-modal-body">
+                @if (!string.IsNullOrWhiteSpace(editCaseMessage))
                 {
-                    <label>Kho nhận thiết bị *
-                        <select @bind="editWarehouseId">
-                            @foreach (var w in warehouses)
+                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+                        @editCaseMessage
+                    </div>
+                }
+                <div class="form-grid">
+                    <label>Mô tả lỗi / sự cố khách báo *
+                        <input @bind="editProblem" placeholder="VD: Mất tín hiệu GPS, không truyền dữ liệu, lỗi nguồn..." />
+                    </label>
+                    <label>Ghi chú tiếp nhận / Kết quả xử lý
+                        <input @bind="editNote" placeholder="VD: Đã gửi hãng / Đã sửa xong bo mạch, trả lại xe khách..." />
+                    </label>
+                    <label>Trạng thái phiếu bảo hành *
+                        <select @bind="editStatus">
+                            <option value="RECEIVED">1. Đã tiếp nhận (Chờ xử lý)</option>
+                            <option value="SENT_SUPPLIER">2. Đang gửi Nhà cung cấp / Hãng</option>
+                            <option value="COMPLETED">3. Đã hoàn tất bảo hành</option>
+                            <option value="CANCELLED">Đã hủy phiếu bảo hành</option>
+                        </select>
+                    </label>
+                    <label>Nhà cung cấp / Hãng bảo hành
+                        <select @bind="editSupplierId">
+                            <option value="0">— Chưa chọn / Không gửi NCC —</option>
+                            @foreach (var s in suppliers)
                             {
-                                <option value="@w.Id">@w.Name</option>
+                                <option value="@s.Id">@s.Name</option>
                             }
                         </select>
                     </label>
+                    <label>Ngày tiếp nhận *
+                        <input type="date" @bind="editReceivedDate" />
+                    </label>
+                    <label>Ngày gửi NCC (nếu có)
+                        <input type="date" @bind="editSentDate" />
+                    </label>
+                    <label>Ngày hoàn tất / Đóng phiếu (nếu có)
+                        <input type="date" @bind="editCompletedDate" />
+                    </label>
+                    @if (editStatus is "COMPLETED" or "CANCELLED")
+                    {
+                        <label>Đích trả thiết bị khi hoàn tất / hủy *
+                            <select @bind="editReturnTarget">
+                                <option value="CUSTOMER">Trả lại lắp trên xe Khách hàng / Đại lý (Đã lắp đặt trên xe)</option>
+                                <option value="WAREHOUSE">Nhập lại vào Kho TNM (Trong kho khả dụng)</option>
+                            </select>
+                        </label>
+                        @if (editReturnTarget == "WAREHOUSE")
+                        {
+                            <label>Kho nhận thiết bị *
+                                <select @bind="editWarehouseId">
+                                    @foreach (var w in warehouses)
+                                    {
+                                        <option value="@w.Id">@w.Name</option>
+                                    }
+                                </select>
+                            </label>
+                        }
+                    }
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu chỉnh sửa phiếu bảo hành" data-confirm-msg="@($"Bạn có chắc chắn muốn lưu chỉnh sửa phiếu bảo hành #BH-{editingCaseId:D4} ({editingCaseLabel}) với trạng thái [{StatusLabel(editStatus)}] không?")" @onclick="SaveEditCase">💾 Lưu chỉnh sửa phiếu #BH-@editingCaseId.ToString("D4")</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="CancelEditCase">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (viewingCase is not null)
+{
+    <div class="so-modal-overlay" @onclick="() => viewingCase = null">
+        <div class="so-modal-dialog" style="max-width:740px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT PHIẾU BẢO HÀNH</div>
+                    <h2>👁 Phiếu #BH-@viewingCase.Id.ToString("D4") — @(string.IsNullOrWhiteSpace(viewingCase.PlateNo) ? viewingCase.Imei : $"{viewingCase.PlateNo} ({viewingCase.Imei})")</h2>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingCase = null">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                <div class="form-grid">
+                    <label>Mã phiếu bảo hành<input readonly value="@($"#BH-{viewingCase.Id:D4}")" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Trạng thái hiện tại<input readonly value="@StatusLabel(viewingCase.Status)" style="background:#f8fafc;font-weight:700;color:#0284c7" /></label>
+                    <label>Biển số xe<input readonly value="@(string.IsNullOrWhiteSpace(viewingCase.PlateNo) ? "—" : viewingCase.PlateNo)" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Số IMEI<input readonly value="@viewingCase.Imei" style="background:#f8fafc;font-weight:700" /></label>
+                    <label>Thiết bị<input readonly value="@viewingCase.Product" style="background:#f8fafc" /></label>
+                    <label>Đại lý / Khách hàng<input readonly value="@(string.IsNullOrWhiteSpace(viewingCase.CustomerName) ? "Kho nội bộ TNM" : viewingCase.CustomerName)" style="background:#f8fafc" /></label>
+                    <label>Chủ xe / SĐT liên hệ<input readonly value="@($"{(string.IsNullOrWhiteSpace(viewingCase.OwnerName) ? "—" : viewingCase.OwnerName)}{(string.IsNullOrWhiteSpace(viewingCase.OwnerPhone) ? "" : $" · {viewingCase.OwnerPhone}")}")" style="background:#f8fafc" /></label>
+                    <label>Nhà cung cấp / Hãng BH<input readonly value="@(string.IsNullOrWhiteSpace(viewingCase.SupplierName) ? "—" : viewingCase.SupplierName)" style="background:#f8fafc" /></label>
+                    <label>Ngày tiếp nhận<input readonly value="@viewingCase.Received" style="background:#f8fafc" /></label>
+                    <label>Ngày gửi NCC → Hoàn tất<input readonly value="@($"{(string.IsNullOrWhiteSpace(viewingCase.SentSupplierAt) ? "—" : viewingCase.SentSupplierAt)} → {(string.IsNullOrWhiteSpace(viewingCase.CompletedAt) ? "—" : viewingCase.CompletedAt)}")" style="background:#f8fafc" /></label>
+                </div>
+                <div class="form-grid one" style="margin-top:10px">
+                    <label>Lỗi / Sự cố khách báo<input readonly value="@viewingCase.Problem" style="background:#f8fafc;font-weight:600" /></label>
+                    <label>Ghi chú xử lý<input readonly value="@(string.IsNullOrWhiteSpace(viewingCase.Notes) ? "—" : viewingCase.Notes)" style="background:#f8fafc" /></label>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                @{
+                    var targetCase = viewingCase;
                 }
-            }
+                @if (targetCase.Status == "RECEIVED")
+                {
+                    <button type="button" class="btn secondary" data-confirm="none" @onclick='() => { viewingCase = null; OpenQuickUpdate(targetCase, "SENT_SUPPLIER"); }'>📤 Gửi NCC</button>
+                }
+                @if (targetCase.Status is "RECEIVED" or "SENT_SUPPLIER")
+                {
+                    <button type="button" class="btn" data-confirm="none" @onclick='() => { viewingCase = null; OpenQuickUpdate(targetCase, "COMPLETED"); }'>✅ Hoàn tất / Trả</button>
+                }
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => { viewingCase = null; StartEditCase(targetCase); }">✏️ Chỉnh sửa phiếu</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingCase = null">Đóng</button>
+            </div>
         </div>
-        <div class="form-actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu chỉnh sửa phiếu bảo hành" data-confirm-msg="@($"Bạn có chắc chắn muốn lưu chỉnh sửa phiếu bảo hành #BH-{editingCaseId:D4} ({editingCaseLabel}) với trạng thái [{StatusLabel(editStatus)}] không?")" @onclick="SaveEditCase">💾 Lưu chỉnh sửa phiếu #BH-@editingCaseId.ToString("D4")</button>
-            <button type="button" class="btn secondary" data-confirm="none" @onclick="CancelEditCase">Hủy</button>
-            @if (!string.IsNullOrWhiteSpace(editCaseMessage))
-            {
-                <span class="feedback">@editCaseMessage</span>
-            }
-        </div>
-    </section>
+    </div>
 }
 
 @{
@@ -278,7 +362,7 @@
     </div>
 
     <div class="table-wrap">
-        <table>
+        <table data-custom-dblclick="1">
             <thead>
                 <tr>
                     <th>STT</th>
@@ -304,7 +388,7 @@
                 }
                 @foreach (var (stt, x) in pagedWarranties)
                 {
-                    <tr>
+                    <tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết phiếu #BH-@x.Id.ToString("D4")" @ondblclick="() => viewingCase = x">
                         <td><strong>@stt</strong></td>
                         <td><strong>#BH-@x.Id.ToString("D4")</strong></td>
                         <td class="wrap-cell">
@@ -356,17 +440,18 @@
                                 <span class="chip orange-chip">Đã hủy</span>
                             }
                         </td>
-                        <td>
+                        <td @ondblclick:stopPropagation="true">
                             <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingCase = x">👁 Xem</button>
                                 @if (x.Status == "RECEIVED")
                                 {
-                                    <button type="button" class="btn secondary btn-sm" @onclick='() => OpenQuickUpdate(x, "SENT_SUPPLIER")'>Gửi NCC</button>
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => OpenQuickUpdate(x, "SENT_SUPPLIER")'>Gửi NCC</button>
                                 }
                                 @if (x.Status is "RECEIVED" or "SENT_SUPPLIER")
                                 {
-                                    <button type="button" class="btn btn-sm" @onclick='() => OpenQuickUpdate(x, "COMPLETED")'>Hoàn tất / Trả</button>
+                                    <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => OpenQuickUpdate(x, "COMPLETED")'>Hoàn tất / Trả</button>
                                 }
-                                <button type="button" class="btn secondary btn-sm" title="Chỉnh sửa thông tin phiếu bảo hành #BH-@x.Id.ToString("D4")" @onclick="() => StartEditCase(x)">✏️ Sửa</button>
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" title="Chỉnh sửa thông tin phiếu bảo hành #BH-@x.Id.ToString("D4")" @onclick="() => StartEditCase(x)">✏️ Sửa</button>
                                 <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" title="Xóa phiếu bảo hành #BH-@x.Id.ToString("D4")" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa phiếu bảo hành #BH-{x.Id:D4} (IMEI: {x.Imei}{(string.IsNullOrWhiteSpace(x.PlateNo) ? "" : $", Biển số: {x.PlateNo}")}) không? Nếu thiết bị đang ở trạng thái Bảo hành, hệ thống sẽ tự động trả lại trạng thái ban đầu.")" @onclick="() => DeleteCase(x)">🗑 Xóa</button>
                             </div>
                         </td>
@@ -389,14 +474,28 @@
 
 @code {
     private bool showCreate, showStatus, canViewLog, showLogModal;
+    private WarrantyRow? viewingCase;
+    private string createCaseError = "";
     private static readonly string[] warrantyLogTables = ["warranty_cases", "warranty_events", "stock_units"];
     private static readonly string[] warrantyAuditEntities = ["WARRANTY", "WARRANTY_CASE"];
     private readonly PagerState warrantyPager = new();
 
-    private void ToggleForm(string form)
+    private void OpenCreateModal()
     {
-        showCreate = form == "showCreate" && !showCreate;
-        showStatus = form == "showStatus" && !showStatus;
+        createCaseError = "";
+        showStatus = false;
+        editingCaseId = 0;
+        viewingCase = null;
+        showCreate = true;
+    }
+
+    private void OpenStatusModal()
+    {
+        statusMessage = "";
+        showCreate = false;
+        editingCaseId = 0;
+        viewingCase = null;
+        showStatus = true;
     }
 
     private long actor, unit, warrantyId, supplier, warehouse;
@@ -600,13 +699,14 @@
             var newId = Ops.OpenWarranty(actor, unit, problem, note);
             problem = "";
             note = "";
+            createCaseError = "";
             showCreate = false;
             Reload();
             message = $"Đã tạo phiếu tiếp nhận bảo hành #BH-{newId:D4} thành công.";
         }
         catch (Exception e)
         {
-            message = "Lỗi: " + e.Message;
+            createCaseError = "Lỗi: " + e.Message;
         }
     }
 

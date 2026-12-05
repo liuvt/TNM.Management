@@ -179,15 +179,24 @@ else
     }
     @if(showEditor && (editingId.HasValue?canUpdate:canCreate))
     {
-        <section class="panel edit-panel catalog-editor" id="catalog-editor">
-            <div class="panel-head">
-                <div>
-                    <h2>@(editingId.HasValue ? "Cập nhật" : "Khai báo mới") — @Title</h2>
-                    <p>@(CurrentSection=="installers" ? "Khai báo hồ sơ người lắp đặt và thiết lập bảng định mức tiền công đi lắp theo từng sản phẩm." : CurrentSection=="sellers" ? "Khai báo nhân viên bán hàng của công ty để đồng bộ Khách hàng, Đơn hàng lắp đặt, Gia hạn thiết bị và thống kê hoa hồng cuối kỳ." : "Thông tin được dùng chung ở các luồng quản lý kho, đơn lắp đặt, gia hạn và thanh toán.")</p>
+        <div class="so-modal-overlay" @onclick="CloseEditor">
+            <div class="so-modal-dialog" style="max-width:@(CurrentSection == "installers" ? "980px" : "820px")" @onclick:stopPropagation="true">
+                <div class="so-modal-header">
+                    <div>
+                        <div class="eyebrow">@(editingId.HasValue ? "CẬP NHẬT DỮ LIỆU DANH MỤC" : "KHAI BÁO MỚI DANH MỤC") · @Title.ToUpperInvariant()</div>
+                        <h2>@(editingId.HasValue ? "Cập nhật" : "Khai báo mới") — @Title</h2>
+                        <p>@(CurrentSection=="installers" ? "Khai báo hồ sơ người lắp đặt và thiết lập bảng định mức tiền công đi lắp theo từng sản phẩm." : CurrentSection=="sellers" ? "Khai báo nhân viên bán hàng của công ty để đồng bộ Khách hàng, Đơn hàng lắp đặt, Gia hạn thiết bị và thống kê hoa hồng cuối kỳ." : "Thông tin được dùng chung ở các luồng quản lý kho, đơn lắp đặt, gia hạn và thanh toán.")</p>
+                    </div>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseEditor">✕ Đóng</button>
                 </div>
-                <button type="button" class="btn secondary" @onclick="CloseEditor">Đóng</button>
-            </div>
-            <div class="form-grid">
+                <div class="so-modal-body">
+                    @if(!string.IsNullOrWhiteSpace(message))
+                    {
+                        <div style="margin-bottom:0.85rem;padding:0.7rem 0.95rem;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-weight:600;font-size:12.5px">
+                            @message
+                        </div>
+                    }
+                    <div class="form-grid">
                 @if(IsGroup)
                 {
                     @if(CurrentSection=="customer-groups")
@@ -514,8 +523,13 @@ else
                     <TablePager Pager="instProdPager" TotalCount="totalInstProds" OnChange="StateHasChanged" />
                 </div>
             }
-            <div class="form-actions"><button type="button" class="btn" data-confirm="@(editingId.HasValue ? "edit" : "add")" data-confirm-msg="@(editingId.HasValue ? $"Bạn có chắc chắn muốn lưu cập nhật thông tin ({Title}) không?" : $"Bạn có chắc chắn muốn thêm mới dữ liệu vào ({Title}) không?")" @onclick="Save">@(CurrentSection=="installers" ? "Lưu người lắp đặt & đơn giá" : "Lưu dữ liệu")</button><button type="button" class="btn secondary" @onclick="CloseEditor">Hủy</button></div>
-        </section>
+                </div>
+                <div class="so-modal-footer">
+                    <button type="button" class="btn" data-confirm="@(editingId.HasValue ? "edit" : "add")" data-confirm-msg="@(editingId.HasValue ? $"Bạn có chắc chắn muốn lưu cập nhật thông tin ({Title}) không?" : $"Bạn có chắc chắn muốn thêm mới dữ liệu vào ({Title}) không?")" @onclick="Save">@(CurrentSection=="installers" ? "💾 Lưu người lắp đặt & đơn giá" : "💾 Lưu dữ liệu")</button>
+                    <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseEditor">Hủy</button>
+                </div>
+            </div>
+        </div>
     }
     <section class="panel">
         <div class="catalog-toolbar">
@@ -677,7 +691,7 @@ else
             }
             else if(CurrentSection=="buy-prices")
             {
-                <table>
+                <table data-custom-dblclick="1">
                     <thead><tr>
                         <th>STT</th>
                         <th><input type="checkbox" aria-label="Chọn tất cả dòng đang hiển thị" checked="@PageAllSelected" @onchange="TogglePage" /></th>
@@ -686,16 +700,16 @@ else
                         <th>Đơn giá nhập thiết bị</th>
                         <th>Giá gia hạn trả NCC (12T)</th>
                         <th>Ngày hiệu lực</th>
-                        @if(canUpdate || canViewRowLog){<th>Thao tác</th>}
+                        <th>Thao tác</th>
                     </tr></thead>
                     <tbody>
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
                             var pp = purchasePrices.FirstOrDefault(x => x.Id == row.Id);
                             var isDeviceRow = pp is not null && (pp.Product.Contains("Định vị", StringComparison.OrdinalIgnoreCase) || pp.Product.Contains("GPS", StringComparison.OrdinalIgnoreCase) || pp.Product.Contains("Cam", StringComparison.OrdinalIgnoreCase)) && !pp.Product.Contains("Gia hạn", StringComparison.OrdinalIgnoreCase) && !pp.Product.Contains("Thẻ lái xe", StringComparison.OrdinalIgnoreCase);
-                            <tr @key="row.Id">
+                            <tr @key="row.Id" class="inv-summary-row" title="Nhấp đúp hoặc bấm Xem để xem chi tiết" @ondblclick="() => ViewRow(row)">
                                 <td><strong>@stt</strong></td>
-                                <td><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
+                                <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td class="name-cell"><strong>@row.Name</strong></td>
                                 <td><span class="chip blue-chip">@row.Group</span></td>
                                 <td><strong style="color:#0284c7">@Money(pp?.UnitCost ?? 0)</strong></td>
@@ -714,62 +728,58 @@ else
                                     }
                                 </td>
                                 <td>@(pp?.EffectiveFrom ?? "—")</td>
-                                @if(canUpdate || canViewRowLog)
-                                {
-                                    <td class="catalog-row-actions">
-                                        @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
-                                        @if(canUpdate)
-                                        {
-                                            <button type="button" class="btn secondary btn-sm" @onclick="() => EditRow(row)">@(isDeviceRow && (pp?.RenewalCost ?? 0) == 0 ? "✏️ Nhập giá GH" : "Sửa")</button>
-                                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Group}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
-                                        }
-                                    </td>
-                                }
+                                <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">👁 Xem</button>
+                                    @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
+                                    @if(canUpdate)
+                                    {
+                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => EditRow(row)">@(isDeviceRow && (pp?.RenewalCost ?? 0) == 0 ? "✏️ Nhập giá GH" : "Sửa")</button>
+                                        <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Group}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
+                                    }
+                                </td>
                             </tr>
                         }
                         @if(PageRows.Count==0)
                         {
-                            <tr><td colspan="@(canUpdate||canViewRowLog?8:7)">Không có dữ liệu phù hợp. Bấm “Thêm mới” để khai báo.</td></tr>
+                            <tr><td colspan="8">Không có dữ liệu phù hợp. Bấm “Thêm mới” để khai báo.</td></tr>
                         }
                     </tbody>
                 </table>
             }
             else
             {
-                <table>
+                <table data-custom-dblclick="1">
                     <thead><tr>
                         <th>STT</th>
                         <th><input type="checkbox" aria-label="Chọn tất cả dòng đang hiển thị" checked="@PageAllSelected" @onchange="TogglePage" /></th>
                         <th>Mã định danh</th><th>Tên / Đối tượng</th><th>Nhóm / Khu vực</th><th>Thông tin chi tiết</th>
-                        @if(canUpdate || canViewRowLog){<th>Thao tác</th>}
+                        <th>Thao tác</th>
                     </tr></thead>
                     <tbody>
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
-                            <tr @key="row.Id">
+                            <tr @key="row.Id" class="inv-summary-row" title="Nhấp đúp hoặc bấm Xem để xem chi tiết" @ondblclick="() => ViewRow(row)">
                                 <td><strong>@stt</strong></td>
-                                <td><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
+                                <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td><strong>@row.Code</strong></td><td class="name-cell">@row.Name</td><td>@row.Group</td><td class="wrap-cell">@row.Details</td>
-                                @if(canUpdate || canViewRowLog)
-                                {
-                                    <td class="catalog-row-actions">
-                                        @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
-                                        @if(canCreate && CurrentSection=="customer-groups" && customerGroups.FirstOrDefault(g => g.Id == row.Id)?.ParentId is null)
-                                        {
-                                            <button type="button" class="btn secondary btn-sm" style="color:#0f766e;border-color:#5eead4" @onclick="() => AddChildGroup(row.Id)">+ Thêm nhóm con</button>
-                                        }
-                                        @if(canUpdate)
-                                        {
-                                        <button type="button" class="btn secondary btn-sm" @onclick="() => EditRow(row)">Sửa</button>
+                                <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ViewRow(row)">👁 Xem</button>
+                                    @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
+                                    @if(canCreate && CurrentSection=="customer-groups" && customerGroups.FirstOrDefault(g => g.Id == row.Id)?.ParentId is null)
+                                    {
+                                        <button type="button" class="btn secondary btn-sm" style="color:#0f766e;border-color:#5eead4" data-confirm="none" @onclick="() => AddChildGroup(row.Id)">+ Thêm nhóm con</button>
+                                    }
+                                    @if(canUpdate)
+                                    {
+                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => EditRow(row)">Sửa</button>
                                         <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa \"{row.Name}\" ({row.Code}) không?")" @onclick="() => DeleteRow(row)">Xóa</button>
-                                        }
-                                    </td>
-                                }
+                                    }
+                                </td>
                             </tr>
                         }
                         @if(PageRows.Count==0)
                         {
-                            <tr><td colspan="@(canUpdate||canViewRowLog?7:6)">Không có dữ liệu phù hợp. Bấm “Thêm mới” để khai báo.</td></tr>
+                            <tr><td colspan="7">Không có dữ liệu phù hợp. Bấm “Thêm mới” để khai báo.</td></tr>
                         }
                     </tbody>
                 </table>
@@ -1154,6 +1164,49 @@ else
         </div>
     </div>
 }
+@if(viewingCatalogRow is not null)
+{
+    var vr = viewingCatalogRow;
+    <div class="so-modal-overlay" @onclick="() => viewingCatalogRow = null">
+        <div class="so-modal-dialog" style="max-width:680px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">CHI TIẾT BẢN GHI · @Title.ToUpperInvariant()</div>
+                    <h2>@vr.Name</h2>
+                    <p>Mã định danh: <strong>@vr.Code</strong> · Phân nhóm: <strong>@vr.Group</strong></p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => viewingCatalogRow = null">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">
+                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                        <small style="color:#64748b;font-weight:600">MÃ ĐỊNH DANH</small>
+                        <div style="font-weight:800;margin-top:2px">@vr.Code</div>
+                    </div>
+                    <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+                        <small style="color:#64748b;font-weight:600">NHÓM / KHU VỰC</small>
+                        <div style="font-weight:800;margin-top:2px;color:#0284c7">@vr.Group</div>
+                    </div>
+                    <div style="grid-column:1 / -1;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px">
+                        <small style="color:#166534;font-weight:700">TÊN / ĐỐI TƯỢNG</small>
+                        <div style="font-weight:800;font-size:1.02rem;color:#14532d;margin-top:3px">@vr.Name</div>
+                    </div>
+                    <div style="grid-column:1 / -1;padding:12px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:8px">
+                        <small style="color:#475569;font-weight:700">THÔNG TIN CHI TIẾT</small>
+                        <div style="margin-top:4px;line-height:1.55;color:#0f172a">@vr.Details</div>
+                    </div>
+                </div>
+            </div>
+            <div class="so-modal-footer">
+                @if(canUpdate)
+                {
+                    <button type="button" class="btn" data-confirm="none" @onclick="() => { var target = vr; viewingCatalogRow = null; EditRow(target); }">✏️ Chỉnh sửa thông tin</button>
+                }
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => viewingCatalogRow = null">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
 @if(canAudit && IsValidSection)
 {
     <SystemLogModal IsOpen="showLogModal"
@@ -1187,6 +1240,8 @@ else
     private string installerLogStatusFilter = "ALL";
     private string installerLogSearch = "";
     private long? editingId,pendingDelete;
+    private CatalogRow? viewingCatalogRow;
+    private void ViewRow(CatalogRow row) { viewingCatalogRow = row; }
     private bool showEditor,canView,canCreate,canUpdate,canExport,canAudit,canViewRowLog,scrollEditorPending,showQuickSubGroup,showLogModal;
     private string? logInitialTable;
     private long? logInitialRecordId;
