@@ -30,38 +30,7 @@ public static class SupplierDebtNasaOct2026Seeder
 
         const string invoiceNo = "NK-NCC00003-T10";
         if (Scalar(c, tx, "SELECT COUNT(*) FROM invoices WHERE invoice_no=$no AND deleted_at IS NULL", ("$no", invoiceNo)) > 0)
-        {
-            // Hủy khoản cấn trừ thu hộ 1,780,000 ₫ cũ trên đơn NK-NCC00003-T10 (do NCC Nasa đã hoàn lại tiền riêng cho công ty),
-            // đưa Đã thu/chi từ khoản cấn trừ cũ về 0 ₫ (Còn nợ khôi phục đủ 64,460,000 ₫ nếu chưa phát sinh phiếu chi mới).
-            // Điều kiện offset_vnd = 1780000 đảm bảo chỉ chạy đúng 1 lần trên dữ liệu cũ, giữ nguyên mọi phiếu thu/chi kế toán thao tác về sau.
-            if (Scalar(c, tx, "SELECT COUNT(*) FROM invoices WHERE invoice_no=$no AND deleted_at IS NULL AND COALESCE(offset_vnd,0)=1780000", ("$no", invoiceNo)) > 0)
-            {
-                var prevActFix = getActor();
-                var devFixId = Scalar(c, tx, "SELECT COALESCE((SELECT id FROM app_users WHERE LOWER(username)='vanlt_it' LIMIT 1), 0)");
-                try
-                {
-                    if (devFixId > 0) setActor(devFixId);
-                    Exec(c, tx, @"
-                        UPDATE invoices
-                        SET offset_vnd = 0,
-                            status = CASE
-                                WHEN COALESCE((SELECT SUM(allocated_vnd) FROM payment_allocations pa WHERE pa.invoice_id=invoices.id AND pa.deleted_at IS NULL), 0) <= 0 THEN 'OPEN'
-                                WHEN COALESCE((SELECT SUM(allocated_vnd) FROM payment_allocations pa WHERE pa.invoice_id=invoices.id AND pa.deleted_at IS NULL), 0) >= invoices.amount_vnd THEN 'PAID'
-                                ELSE 'PARTIAL'
-                            END,
-                            notes = REPLACE(
-                                REPLACE(COALESCE(notes,''), '− Trừ thu hộ 1,780,000 ₫ = Còn nợ 62,680,000 ₫', '· Đã hủy cấn trừ thu hộ 1,780,000 ₫ (NCC Nasa đã hoàn lại tiền) = Còn nợ 64,460,000 ₫'),
-                                '− Trừ thu hộ 1.780.000 ₫ = Còn nợ 62.680.000 ₫', '· Đã hủy cấn trừ thu hộ 1.780.000 ₫ (NCC Nasa đã hoàn lại tiền) = Còn nợ 64.460.000 ₫')
-                        WHERE invoice_no = $no AND deleted_at IS NULL AND COALESCE(offset_vnd,0) = 1780000",
-                        ("$no", invoiceNo));
-                }
-                finally
-                {
-                    setActor(prevActFix);
-                }
-            }
             return;
-        }
 
         var prevActor = getActor();
         var devId = Scalar(c, tx, "SELECT COALESCE((SELECT id FROM app_users WHERE LOWER(username)='vanlt_it' LIMIT 1), 0)");
@@ -81,15 +50,18 @@ public static class SupplierDebtNasaOct2026Seeder
 
             var rows = BuildOct2026Rows();
             var totalIncurred = rows.Sum(r => r.SoTienVnd);   // 64,460,000 ₫
+            var totalThuHo = rows.Sum(r => r.ThuHoVnd);       // 1,780,000 ₫
+            var netRemaining = totalIncurred - totalThuHo;    // 62,680,000 ₫
 
-            var note = $"Chi tiết Công nợ NCC Nasa T10/2026 (01/10/2026 - 31/10/2026 · 61 mục: Tổng phát sinh {totalIncurred:N0} ₫ · Đã hủy cấn trừ thu hộ 1,780,000 ₫ (NCC Nasa đã hoàn lại tiền) = Còn nợ {totalIncurred:N0} ₫) · TT Thanh toán: STK 0911887932 — Ngân hàng HD BANK — Chủ TK: Ha Phuc Vinh";
+            var note = $"Chi tiết Công nợ NCC Nasa T10/2026 (01/10/2026 - 31/10/2026 · 61 mục: Tổng phát sinh {totalIncurred:N0} ₫ − Trừ thu hộ {totalThuHo:N0} ₫ = Còn nợ {netRemaining:N0} ₫) · TT Thanh toán: STK 0911887932 — Ngân hàng HD BANK — Chủ TK: Ha Phuc Vinh";
 
             Exec(c, tx, @"
                 INSERT INTO invoices(invoice_no,invoice_type,supplier_id,issued_at,due_at,amount_vnd,offset_vnd,status,notes)
-                VALUES($no,'PURCHASE',$sup,'2026-10-31 23:59:59','2026-11-15',$amt,0,'OPEN',$note)",
+                VALUES($no,'PURCHASE',$sup,'2026-10-31 23:59:59','2026-11-15',$amt,$off,'PARTIAL',$note)",
                 ("$no", invoiceNo),
                 ("$sup", supId),
                 ("$amt", totalIncurred),
+                ("$off", totalThuHo),
                 ("$note", note));
             var invId = Scalar(c, tx, "SELECT last_insert_rowid()");
 
