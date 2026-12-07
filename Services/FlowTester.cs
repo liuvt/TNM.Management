@@ -1514,6 +1514,72 @@ public static class FlowTester
                 v7Orders.SoftDeleteOrder(ownerId, f15RenOrdId);
                 v7Orders.SoftDeleteOrder(ownerId, f15OrdId);
 
+                // 6) Kiểm thử Phân quyền & Nghiệp vụ Hủy / Thu hồi Đã thu-chi công nợ (finance.payment.cancel):
+                //    - Chặn CSKH / Kho tự ý hủy đã thu-chi; cho phép Kế toán (ACCOUNTANT) & Role được chỉ định thực hiện
+                //    - Hỗ trợ cả 3 trường hợp: (a) Hủy cấn trừ trực tiếp offset_vnd (như đơn NK-NCC00003-T10 1.780.000 ₫),
+                //      (b) Hủy phiếu thu/chi lập nhầm (VOID_VOUCHER), (c) Đối tác hoàn lại tiền thực tế (PARTNER_REFUND -> giữ phiếu cũ & sinh phiếu đối ứng PT-)
+                Assert(db.CanCancelFinancePaymentUser(keToanUserId) && !db.CanCancelFinancePaymentUser(cskhUserId) && !db.CanCancelFinancePaymentUser(staffUserId),
+                    "Quyền Hủy / Thu hồi đã thu-chi (finance.payment.cancel) phải mặc định cấp cho ACCOUNTANT và chặn CSKH / WAREHOUSE.");
+
+                db.ActorId = keToanUserId;
+                var testSupInvId = db.CreateCustomInvoice("PURCHASE", null, supplierId, "NCC Test Hoàn Tiền", "Đơn nhập thử nghiệm hoàn tiền NCC", null, 1, 64_460_000, "2026-12-20", "2026-10-31 23:59:59");
+                using (var offConn = new SqliteConnection($"Data Source={dbPath};Foreign Keys=True"))
+                {
+                    offConn.Open();
+                    AuditRuntime.Attach(offConn);
+                    using var offScope = AuditRuntime.As(ownerId);
+                    using var offCmd = offConn.CreateCommand();
+                    offCmd.CommandText = "UPDATE invoices SET offset_vnd=1780000, status='PARTIAL' WHERE id=$id";
+                    offCmd.Parameters.AddWithValue("$id", testSupInvId);
+                    offCmd.ExecuteNonQuery();
+                }
+
+                var invBeforeCancel = db.Invoices().First(i => i.Id == testSupInvId);
+                Assert(invBeforeCancel.Paid == 1_780_000 && invBeforeCancel.OffsetVnd == 1_780_000 && invBeforeCancel.Balance == 62_680_000,
+                    $"Trạng thái ban đầu đơn cấn trừ 1.780.000 ₫ không khớp: Paid={invBeforeCancel.Paid}, Bal={invBeforeCancel.Balance}");
+
+                AssertThrows(() => db.CancelInvoiceDirectOffsetOrSettle(testSupInvId, "CSKH cố hủy cấn trừ", cskhUserId),
+                    "Chặn CSKH chưa được cấp quyền finance.payment.cancel hủy khoản cấn trừ 1.780.000 ₫");
+
+                db.CancelInvoiceDirectOffsetOrSettle(testSupInvId, "NCC hoàn lại tiền thu hộ 1.780.000 ₫", keToanUserId);
+                var invAfterOffsetCancel = db.Invoices().First(i => i.Id == testSupInvId);
+                Assert(invAfterOffsetCancel.Paid == 0 && invAfterOffsetCancel.OffsetVnd == 0 && invAfterOffsetCancel.Balance == 64_460_000 && invAfterOffsetCancel.Status == "OPEN",
+                    $"Sau khi Kế toán hủy cấn trừ 1.780.000 ₫, Đã thu/chi phải về 0 ₫ và Còn nợ khôi phục 64.460.000 ₫ (thực tế: Paid={invAfterOffsetCancel.Paid}, Bal={invAfterOffsetCancel.Balance}, St={invAfterOffsetCancel.Status}).");
+
+                // (b) Hủy phiếu chi lập nhầm (VOID_VOUCHER)
+                db.PayInvoice(testSupInvId, 2_000_000, "BANK");
+                var itemVoid = db.GetInvoiceSettlementItems(testSupInvId).First(x => x.ItemKind == "ALLOCATION");
+                AssertThrows(() => db.CancelOrRecallInvoicePayment(testSupInvId, itemVoid.PaymentId, "VOID_VOUCHER", "BANK", 2_000_000, "CSKH cố xóa phiếu", cskhUserId),
+                    "Chặn CSKH hủy phiếu chi trên chứng từ NCC");
+                db.CancelOrRecallInvoicePayment(testSupInvId, itemVoid.PaymentId, "VOID_VOUCHER", "BANK", 2_000_000, "Kế toán hủy phiếu chi lập nhầm", keToanUserId);
+                Assert(db.Invoices().First(i => i.Id == testSupInvId).Paid == 0 && !db.Payments().Any(p => p.Id == itemVoid.PaymentId),
+                    "VOID_VOUCHER phải xóa mềm phiếu khỏi Sổ quỹ và đưa Đã thu/chi chứng từ về 0 ₫.");
+
+                // (c) Đối tác hoàn lại tiền thực tế 1.780.000 ₫ trên khoản đã chi 3.000.000 ₫ (PARTNER_REFUND)
+                db.PayInvoice(testSupInvId, 3_000_000, "BANK");
+                var itemRefund = db.GetInvoiceSettlementItems(testSupInvId).First(x => x.ItemKind == "ALLOCATION");
+                db.CancelOrRecallInvoicePayment(testSupInvId, itemRefund.PaymentId, "PARTNER_REFUND", "BANK", 1_780_000, "NCC chuyển hoàn lại 1.780.000 ₫ vào TK công ty", keToanUserId);
+
+                var invAfterRefund = db.Invoices().First(i => i.Id == testSupInvId);
+                var origOutVoucher = db.Payments().First(p => p.Id == itemRefund.PaymentId);
+                var counterInVoucher = db.Payments().FirstOrDefault(p => p.Direction == "IN" && p.Amount == 1_780_000 && p.InvoiceNo == invAfterRefund.Code);
+                Assert(invAfterRefund.Paid == 1_220_000 && invAfterRefund.Balance == 63_240_000
+                       && origOutVoucher.Amount == 3_000_000 && counterInVoucher is not null,
+                    $"PARTNER_REFUND phải giữ nguyên phiếu chi 3tr, sinh phiếu thu hoàn tiền 1.78tr và giảm Đã chi trên chứng từ xuống 1.22tr (Paid={invAfterRefund.Paid}).");
+
+                // Chặn hủy khi chứng từ đang Chốt số / Khóa sổ Kế toán
+                db.SetInvoiceLock(testSupInvId, true);
+                AssertThrows(() => db.ResetAllInvoiceSettlementsToZero(testSupInvId, false, "BANK", "Cố hủy khi khóa sổ", keToanUserId),
+                    "Chặn hủy Đã thu/chi khi chứng từ đã Chốt số Kế toán");
+                db.SetInvoiceLock(testSupInvId, false);
+                db.ResetAllInvoiceSettlementsToZero(testSupInvId, false, "BANK", "Đưa toàn bộ Đã chi về 0 ₫", keToanUserId);
+                Assert(db.Invoices().First(i => i.Id == testSupInvId).Paid == 0, "ResetAllInvoiceSettlementsToZero phải đưa Đã thu/chi về 0 ₫.");
+
+                // Dọn sạch chứng từ & phiếu đối ứng test
+                db.ActorId = ownerId;
+                if (counterInVoucher is not null) db.DeleteCashBookPayment(counterInVoucher.Id);
+                db.DeleteInvoice(testSupInvId);
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

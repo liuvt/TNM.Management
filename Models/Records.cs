@@ -251,11 +251,26 @@ public record PartnerDebtSummaryVm(
     public int PeriodYear => !string.IsNullOrWhiteSpace(PeriodKey) && PeriodKey.Length >= 4 && int.TryParse(PeriodKey[..4], out var y) ? y : 0;
     public int PeriodMonth => !string.IsNullOrWhiteSpace(PeriodKey) && PeriodKey.Length >= 7 && int.TryParse(PeriodKey[5..7], out var m) ? m : 0;
 }
+public record InvoiceSettlementItemVm(
+    string ItemKind,
+    long PaymentId,
+    long AllocationId,
+    string PaymentNo,
+    string Direction,
+    string Method,
+    long AmountVnd,
+    string PaidAt,
+    string CategoryName,
+    string Notes,
+    bool IsPaymentLocked);
+
 public record InvoiceVm(long Id, string Code, string Type, string Customer, long Total, long Paid,
     string Status, string CreatedAt, string DueAt, string Notes = "", string RefCode = "", List<InvoiceLineVm>? Lines = null,
-    bool IsLocked = false, string LockedAt = "", long? RenewalId = null, string CombinedImeiAndPlate = "")
+    bool IsLocked = false, string LockedAt = "", long? RenewalId = null, string CombinedImeiAndPlate = "",
+    long OffsetVnd = 0, long AllocatedPaidVnd = 0)
 {
     public long Balance => Total - Paid;
+    public long ManualZeroSettledVnd => Math.Max(0, Paid - AllocatedPaidVnd - OffsetVnd);
     public bool IsReceivable => Type is "SALE" or "RENEWAL";
     public DateTime? TimestampDt => VnDateTimeHelper.ParseDbTimestamp(CreatedAt, false);
     public string DisplayTimestamp => VnDateTimeHelper.FormatDisplay(CreatedAt, false);

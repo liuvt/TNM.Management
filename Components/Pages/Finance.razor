@@ -674,6 +674,16 @@
               @(selectedInvoice.IsReceivable ? "Thu khách / Thu công nợ này" : "Chi thanh toán chứng từ này")
             </button>
           }
+          @if (canCancelPayment && selectedInvoice.Paid > 0 && selectedInvoice.Status != "VOID" && (!selectedInvoice.IsLocked || isMainDev))
+          {
+            <button type="button"
+                    class="btn secondary btn-sm"
+                    style="color:#c2410c;border-color:#fdba74;background:#fff7ed;font-weight:700"
+                    data-confirm="none"
+                    @onclick="() => { var inv = selectedInvoice; selectedInvoice = null; OpenCancelSettlementModal(inv); }">
+              ↩ Hủy / Thu hồi thu-chi
+            </button>
+          }
           <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => selectedInvoice = null">✕ Đóng</button>
         </div>
       </div>
@@ -1112,6 +1122,9 @@ else if (activeTab == "PAYMENTS")
                   @if (canPay && (!p.IsLocked || isMainDev))
                   {
                     <button type="button" class="btn secondary" data-confirm="none" style="padding:4px 8px;font-size:12px" @onclick="() => OpenEditPaymentModal(p)">Sửa</button>
+                  }
+                  @if (canCancelPayment && (!p.IsLocked || isMainDev))
+                  {
                     <button type="button"
                             class="btn secondary"
                             style="padding:4px 8px;font-size:12px;color:#b91c1c;border-color:#fecaca"
@@ -1763,6 +1776,17 @@ else
                       ✓ Chốt = 0
                     </button>
                   }
+                  @if (canCancelPayment && x.Paid > 0 && x.Status != "VOID" && (!x.IsLocked || isMainDev))
+                  {
+                    <button type="button"
+                            class="btn secondary"
+                            style="padding:4px 8px;font-size:12px;color:#c2410c;border-color:#fdba74;background:#fff7ed;font-weight:700"
+                            data-confirm="none"
+                            title="Hủy hoặc thu hồi khoản Đã thu/chi, hủy cấn trừ hoặc ghi nhận đối tác hoàn lại tiền"
+                            @onclick="() => OpenCancelSettlementModal(x)">
+                      ↩ Hủy thu/chi
+                    </button>
+                  }
                   @if (canPay && x.Status != "VOID")
                   {
                     @if (!x.IsLocked || isMainDev)
@@ -1869,6 +1893,201 @@ else
   </div>
 }
 
+@if (cancelTargetInvoice is not null)
+{
+  <div class="so-modal-overlay" @onclick="CloseCancelSettlementModal">
+    <div class="so-modal-dialog" style="max-width:860px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow" style="color:#c2410c">↩ NGHIỆP VỤ KẾ TOÁN · HỦY / THU HỒI ĐÃ THU-CHI &amp; CẤN TRỪ CÔNG NỢ</div>
+          <h2 style="margin:2px 0 0">Hủy / Thu hồi thanh toán — @cancelTargetInvoice.Code (@cancelTargetInvoice.Customer)</h2>
+          <p>Dành cho Kế toán / Owner / Role được chỉ định để hủy khoản thu/chi nhập nhầm, hủy cấn trừ hoặc ghi nhận đối tác hoàn lại tiền.</p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseCancelSettlementModal">✕ Đóng</button>
+      </div>
+
+      <div class="so-modal-body" style="display:flex;flex-direction:column;gap:14px">
+        @if (!string.IsNullOrWhiteSpace(cancelModalError))
+        {
+          <div style="padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-weight:700;font-size:12.5px">
+            @cancelModalError
+          </div>
+        }
+
+        <div class="stats-grid three">
+          <div class="stat">
+            <small>Tổng phát sinh chứng từ</small>
+            <strong>@Money(cancelTargetInvoice.Total)</strong>
+          </div>
+          <div class="stat">
+            <small>Đã thu / Đã chi hiện tại</small>
+            <strong style="color:#15803d">@Money(cancelTargetInvoice.Paid)</strong>
+          </div>
+          <div class="stat">
+            <small>Số dư còn nợ hiện tại</small>
+            <strong class="orange">@Money(cancelTargetInvoice.Balance)</strong>
+          </div>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:10px;background:#fff7ed;border:1px solid #fed7aa">
+          <label style="font-weight:800;color:#9a3412;display:block;margin-bottom:6px">
+            1. Lý do Hủy / Thu hồi thanh toán (Bắt buộc để lưu vết kiểm toán) *
+          </label>
+          <input @bind="cancelReason"
+                 @bind:event="oninput"
+                 placeholder="VD: NCC hoàn lại tiền thu hộ 1.780.000 ₫ về tài khoản công ty / Hủy phiếu nhập nhầm..." />
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => cancelReason = "Đối tác / Nhà cung cấp hoàn lại tiền về công ty"'>+ Đối tác / NCC hoàn lại tiền</button>
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => cancelReason = "Hủy khoản cấn trừ thu hộ / bù trừ trên chứng từ"'>+ Hủy cấn trừ thu hộ</button>
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => cancelReason = "Hủy phiếu thu/chi do hạch toán nhầm số tiền hoặc nhầm chứng từ"'>+ Nhập nhầm phiếu thu/chi</button>
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => cancelReason = "Hoàn tác thao tác bấm nhầm nút Chốt = 0"'>+ Hoàn tác bấm nhầm Chốt = 0</button>
+          </div>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1">
+          <div style="font-weight:800;color:#0f172a;margin-bottom:8px">
+            2. Chế độ xử lý Sổ quỹ khi hủy / thu hồi
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">
+            <label style="display:flex;gap:8px;align-items:flex-start;padding:10px;border-radius:8px;border:2px solid @(cancelMode == "VOID_VOUCHER" ? "#0f766e" : "#cbd5e1");background:@(cancelMode == "VOID_VOUCHER" ? "#f0fdfa" : "#ffffff");cursor:pointer">
+              <input type="radio" name="cancelModeGrp" style="width:auto;margin-top:3px" checked="@(cancelMode == "VOID_VOUCHER")" @onchange='() => cancelMode = "VOID_VOUCHER"' />
+              <div>
+                <strong style="color:#0f172a;font-size:12.8px">🅰 Hủy trực tiếp (Không sinh phiếu hoàn mới)</strong>
+                <div style="font-size:11.8px;color:#475569;margin-top:2px">Hủy khoản cấn trừ / chốt = 0 hoặc xóa phiếu thu-chi lập nhầm khỏi Sổ quỹ và khôi phục lại số dư Còn nợ.</div>
+              </div>
+            </label>
+            <label style="display:flex;gap:8px;align-items:flex-start;padding:10px;border-radius:8px;border:2px solid @(cancelMode == "PARTNER_REFUND" ? "#0369a1" : "#cbd5e1");background:@(cancelMode == "PARTNER_REFUND" ? "#f0f9ff" : "#ffffff");cursor:pointer">
+              <input type="radio" name="cancelModeGrp" style="width:auto;margin-top:3px" checked="@(cancelMode == "PARTNER_REFUND")" @onchange='() => cancelMode = "PARTNER_REFUND"' />
+              <div>
+                <strong style="color:#0f172a;font-size:12.8px">🅱 Đối tác hoàn lại tiền thực tế (Ghi Sổ quỹ)</strong>
+                <div style="font-size:11.8px;color:#475569;margin-top:2px">Giữ nguyên lịch sử phiếu cũ, khôi phục Còn nợ trên chứng từ và tự động lập phiếu @(cancelTargetInvoice.IsReceivable ? "Chi hoàn tiền KH (PC-)" : "Thu nhận tiền hoàn NCC (PT-)") vào Sổ quỹ.</div>
+              </div>
+            </label>
+          </div>
+
+          @if (cancelMode == "PARTNER_REFUND")
+          {
+            <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+              <span style="font-size:12.5px;font-weight:700;color:#0369a1">Nguồn quỹ @(cancelTargetInvoice.IsReceivable ? "chi hoàn tiền" : "nhận tiền đối tác hoàn"):</span>
+              <select style="max-width:240px" @bind="cancelRefundMethod">
+                <option value="BANK">🏦 Quỹ Ngân hàng (Chuyển khoản)</option>
+                <option value="CASH">💵 Quỹ Tiền mặt</option>
+              </select>
+            </div>
+          }
+        </div>
+
+        <div>
+          <div style="font-weight:800;color:#0f172a;margin-bottom:8px">
+            3. Chi tiết các khoản đang ghi nhận vào cột &ldquo;Đã thu / Đã chi&rdquo; (@cancelSettlementItems.Count khoản)
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã phiếu / Loại</th>
+                  <th>Khoản mục &amp; Ngày GD</th>
+                  <th style="text-align:right">Đang ghi nhận</th>
+                  <th style="width:170px">Số tiền hủy / thu hồi</th>
+                  <th style="text-align:center">Thao tác riêng</th>
+                </tr>
+              </thead>
+              <tbody>
+                @if (cancelSettlementItems.Count == 0)
+                {
+                  <tr><td colspan="5" style="text-align:center;padding:16px">Chứng từ hiện không còn khoản đã thu/chi nào.</td></tr>
+                }
+                else
+                {
+                  @foreach (var item in cancelSettlementItems)
+                  {
+                    <tr>
+                      <td>
+                        <code>@item.PaymentNo</code>
+                        <div>
+                          <span class="chip @(item.ItemKind == "ALLOCATION" ? "blue-chip" : "orange-chip")">
+                            @(item.ItemKind == "ALLOCATION" ? (item.Method == "CASH" ? "Sổ quỹ Tiền mặt" : "Sổ quỹ Ngân hàng") : "Trực tiếp trên CT")
+                          </span>
+                        </div>
+                      </td>
+                      <td class="wrap-cell">
+                        <strong>@item.CategoryName</strong>
+                        @if (item.PaidAt != "—")
+                        {
+                          <div style="font-size:11.5px;color:#64748b">Thời gian: @item.PaidAt</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(item.Notes))
+                        {
+                          <div style="font-size:11.5px;color:#64748b">@item.Notes</div>
+                        }
+                      </td>
+                      <td style="text-align:right;font-weight:800;color:#15803d">@Money(item.AmountVnd)</td>
+                      <td>
+                        @if (item.ItemKind == "ALLOCATION")
+                        {
+                          <input type="number"
+                                 min="1"
+                                 max="@item.AmountVnd"
+                                 step="1000"
+                                 value="@GetRecallDraftAmount(item)"
+                                 @onchange="e => SetRecallDraftAmount(item.PaymentId, e.Value?.ToString(), item.AmountVnd)" />
+                        }
+                        else
+                        {
+                          <span style="font-weight:700;color:#475569">@Money(item.AmountVnd) (Toàn bộ)</span>
+                        }
+                      </td>
+                      <td style="text-align:center">
+                        @if (item.ItemKind == "ALLOCATION")
+                        {
+                          <button type="button"
+                                  class="btn secondary btn-sm"
+                                  style="color:#c2410c;border-color:#fdba74;font-weight:700"
+                                  data-confirm="delete"
+                                  data-confirm-title="Xác nhận Hủy / Thu hồi phiếu thanh toán"
+                                  data-confirm-msg="@($"Xác nhận {(cancelMode == "PARTNER_REFUND" ? "thu hồi & ghi phiếu hoàn tiền" : "hủy")} số tiền {Money(GetRecallDraftAmount(item))} của phiếu {item.PaymentNo} trên chứng từ {cancelTargetInvoice.Code}?")"
+                                  @onclick="() => ExecuteCancelSinglePayment(item)">
+                            ↩ @(cancelMode == "PARTNER_REFUND" ? "Thu hồi & Hoàn quỹ" : "Hủy phiếu này")
+                          </button>
+                        }
+                        else
+                        {
+                          <button type="button"
+                                  class="btn secondary btn-sm"
+                                  style="color:#c2410c;border-color:#fdba74;font-weight:700"
+                                  data-confirm="delete"
+                                  data-confirm-title="Xác nhận Hủy khoản cấn trừ / tất toán"
+                                  data-confirm-msg="@($"Xác nhận hủy khoản {Money(item.AmountVnd)} ({item.PaymentNo}) trên chứng từ {cancelTargetInvoice.Code} để khôi phục lại số dư Còn nợ?")"
+                                  @onclick="ExecuteCancelDirectOffset">
+                            ↩ Hủy về 0 ₫
+                          </button>
+                        }
+                      </td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="so-modal-footer" style="justify-content:space-between">
+        <button type="button"
+                class="btn"
+                style="background:#c2410c;border-color:#c2410c;font-weight:700"
+                data-confirm="delete"
+                data-confirm-title="Xác nhận Đưa toàn bộ Đã thu/chi về 0 ₫"
+                data-confirm-msg="@($"Bạn có chắc chắn muốn hủy toàn bộ Đã thu/chi ({Money(cancelTargetInvoice.Paid)}) của chứng từ {cancelTargetInvoice.Code} để đưa Đã thu/chi về 0 ₫ và khôi phục Còn nợ = {Money(cancelTargetInvoice.Total)} không?")"
+                @onclick="ExecuteResetAllInvoicePaidToZero">
+          ↩ Đưa toàn bộ Đã thu/chi về 0 ₫ (Khôi phục nợ @Money(cancelTargetInvoice.Total))
+        </button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseCancelSettlementModal">Đóng</button>
+      </div>
+    </div>
+  </div>
+}
+
 @if (canViewLog)
 {
   <SystemLogModal IsOpen="showLogModal"
@@ -1941,7 +2160,14 @@ else
   private string newIssuedText = VnDateTimeHelper.FormatDisplay(VnDateTimeHelper.NowVn);
   private DateTime newDueDate = VnDateTimeHelper.TodayVn.AddDays(15);
 
-  private bool canPay, canExport, canCustomer, canRenewal, canSupplier, canOther;
+  private bool canPay, canCancelPayment, canExport, canCustomer, canRenewal, canSupplier, canOther;
+  private InvoiceVm? cancelTargetInvoice;
+  private List<InvoiceSettlementItemVm> cancelSettlementItems = [];
+  private readonly Dictionary<long, long> recallAmountDrafts = new();
+  private string cancelReason = "";
+  private string cancelMode = "VOID_VOUCHER";
+  private string cancelRefundMethod = "BANK";
+  private string cancelModalError = "";
 
   private static string CurrentPeriodKey => VnDateTimeHelper.TodayVn.ToString("yyyy-MM");
   private static string CurrentPeriodLabel => $"Tháng {VnDateTimeHelper.TodayVn.Month:D2}/{VnDateTimeHelper.TodayVn.Year}";
@@ -2336,6 +2562,7 @@ else
       canCustomer = canRenewal = canSupplier = canOther = true;
     }
     canPay = await Gate.CanAsync(Permissions.FinancePay);
+    canCancelPayment = isMainDev || await Gate.CanAsync(Permissions.FinancePaymentCancel);
     canExport = await Gate.CanAsync(Permissions.FinanceExport);
 
     customers = Db.Customers();
@@ -2444,7 +2671,7 @@ else
   {
     try
     {
-      Db.ActorId = await Gate.RequireAsync(Permissions.FinancePay);
+      Db.ActorId = await Gate.RequireAsync(Permissions.FinancePaymentCancel);
       var msg = Db.DeleteCashBookPayment(p.Id);
       Reload();
       message = msg;
@@ -2452,6 +2679,144 @@ else
     catch (Exception ex)
     {
       message = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private void OpenCancelSettlementModal(InvoiceVm inv)
+  {
+    cancelModalError = "";
+    cancelTargetInvoice = inv;
+    cancelSettlementItems = Db.GetInvoiceSettlementItems(inv.Id);
+    recallAmountDrafts.Clear();
+    foreach (var it in cancelSettlementItems.Where(x => x.ItemKind == "ALLOCATION" && x.PaymentId > 0))
+    {
+      recallAmountDrafts[it.PaymentId] = it.AmountVnd;
+    }
+    cancelMode = "VOID_VOUCHER";
+    cancelRefundMethod = "BANK";
+    cancelReason = inv.OffsetVnd > 0
+      ? "Đối tác / Nhà cung cấp hoàn lại tiền về công ty, hủy khoản cấn trừ trên chứng từ"
+      : "";
+    showPay = false;
+    showCreate = false;
+    showEditPaymentModal = false;
+  }
+
+  private void CloseCancelSettlementModal()
+  {
+    cancelTargetInvoice = null;
+    cancelSettlementItems = [];
+    recallAmountDrafts.Clear();
+    cancelModalError = "";
+  }
+
+  private long GetRecallDraftAmount(InvoiceSettlementItemVm item) =>
+    item.PaymentId > 0 && recallAmountDrafts.TryGetValue(item.PaymentId, out var v) && v > 0
+      ? Math.Min(v, item.AmountVnd)
+      : item.AmountVnd;
+
+  private void SetRecallDraftAmount(long paymentId, string? raw, long maxAmt)
+  {
+    if (long.TryParse(raw, out var val) && val > 0)
+      recallAmountDrafts[paymentId] = Math.Clamp(val, 1, maxAmt);
+    else
+      recallAmountDrafts[paymentId] = maxAmt;
+  }
+
+  private async Task ExecuteCancelDirectOffset()
+  {
+    if (cancelTargetInvoice is null) return;
+    try
+    {
+      cancelModalError = "";
+      var actor = await Gate.RequireAsync(Permissions.FinancePaymentCancel);
+      Db.ActorId = actor;
+      await Gate.RequireAsync(PermissionForType(cancelTargetInvoice.Type));
+
+      string msg;
+      if (cancelMode == "PARTNER_REFUND" && cancelTargetInvoice.OffsetVnd > 0 && cancelTargetInvoice.AllocatedPaidVnd == 0)
+      {
+        msg = Db.ResetAllInvoiceSettlementsToZero(cancelTargetInvoice.Id, true, cancelRefundMethod, cancelReason, actor);
+      }
+      else
+      {
+        msg = Db.CancelInvoiceDirectOffsetOrSettle(cancelTargetInvoice.Id, cancelReason, actor);
+      }
+
+      var targetId = cancelTargetInvoice.Id;
+      Reload();
+      var refreshed = invoices.FirstOrDefault(x => x.Id == targetId);
+      if (refreshed is null || refreshed.Paid <= 0)
+        CloseCancelSettlementModal();
+      else
+        OpenCancelSettlementModal(refreshed);
+      message = msg;
+    }
+    catch (Exception ex)
+    {
+      cancelModalError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ExecuteCancelSinglePayment(InvoiceSettlementItemVm item)
+  {
+    if (cancelTargetInvoice is null || item.PaymentId <= 0) return;
+    try
+    {
+      cancelModalError = "";
+      var actor = await Gate.RequireAsync(Permissions.FinancePaymentCancel);
+      Db.ActorId = actor;
+      await Gate.RequireAsync(PermissionForType(cancelTargetInvoice.Type));
+
+      var recallAmt = GetRecallDraftAmount(item);
+      var msg = Db.CancelOrRecallInvoicePayment(
+        cancelTargetInvoice.Id,
+        item.PaymentId,
+        cancelMode,
+        cancelRefundMethod,
+        recallAmt,
+        cancelReason,
+        actor);
+
+      var targetId = cancelTargetInvoice.Id;
+      Reload();
+      var refreshed = invoices.FirstOrDefault(x => x.Id == targetId);
+      if (refreshed is null || refreshed.Paid <= 0)
+        CloseCancelSettlementModal();
+      else
+        OpenCancelSettlementModal(refreshed);
+      message = msg;
+    }
+    catch (Exception ex)
+    {
+      cancelModalError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ExecuteResetAllInvoicePaidToZero()
+  {
+    if (cancelTargetInvoice is null) return;
+    try
+    {
+      cancelModalError = "";
+      var actor = await Gate.RequireAsync(Permissions.FinancePaymentCancel);
+      Db.ActorId = actor;
+      await Gate.RequireAsync(PermissionForType(cancelTargetInvoice.Type));
+
+      var msg = Db.ResetAllInvoiceSettlementsToZero(
+        cancelTargetInvoice.Id,
+        cancelMode == "PARTNER_REFUND",
+        cancelRefundMethod,
+        cancelReason,
+        actor);
+
+      CloseCancelSettlementModal();
+      Reload();
+      message = msg;
+    }
+    catch (Exception ex)
+    {
+      cancelModalError = "Lỗi: " + ex.Message;
     }
   }
 

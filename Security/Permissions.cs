@@ -62,6 +62,7 @@ public static class Permissions
     public const string FinanceRenewView = "finance.renewal.view";
     public const string FinanceOtherView = "finance.other.view";
     public const string FinancePay = "finance.pay";
+    public const string FinancePaymentCancel = "finance.payment.cancel";
     public const string FinanceExport = "finance.export";
     public const string ReportsView = "reports.view";
     public const string ReportsAuditView = "reports.audit.view";
@@ -143,6 +144,7 @@ public static class Permissions
         new(FinanceRenewView, "Công nợ & Thanh toán", "Công nợ gia hạn", "Xem công nợ gia hạn", 65, true),
         new(FinanceOtherView, "Công nợ & Thanh toán", "Công nợ chi phí khác", "Xem công nợ kỹ thuật/hoa hồng/khác", 66, true),
         new(FinancePay, "Công nợ & Thanh toán", "Hạch toán", "Ghi thu / chi và phân bổ thanh toán", 67, true),
+        new(FinancePaymentCancel, "Công nợ & Thanh toán", "Hủy / Thu hồi đã thu chi", "Hủy hoặc thu hồi khoản đã thu/chi, cấn trừ & hoàn tác tất toán công nợ (Kế toán / Owner / Role chỉ định)", 67, true),
         new(FinanceExport, "Công nợ & Thanh toán", "Báo cáo công nợ", "Xuất công nợ được phép xem Excel", 63, true),
         new(ReportsView, "Báo cáo & Nhật ký", "Báo cáo", "Truy cập trang báo cáo", 37, true),
         new(ReportsAuditView, "Báo cáo & Nhật ký", "Nhật ký hệ thống", "Xem nhật ký thay đổi dữ liệu", 37, true),
@@ -226,6 +228,7 @@ public static class Permissions
         [FinanceSupplierView] = FinanceView,
         [FinanceOtherView] = FinanceView,
         [FinancePay] = FinanceView,
+        [FinancePaymentCancel] = FinanceView,
         [FinanceExport] = FinanceView,
         [ReportsAuditView] = ReportsView,
         [UsersManage] = UsersView,
@@ -254,7 +257,7 @@ public static class Permissions
     {
         ["ADMIN"] = Definitions.Select(x => x.Key).ToArray(),
         ["MANAGER"] = [QuantityStockView, QuantityMove, WarehouseLocationManage, QuantityCountView, QuantityCountCreate, QuantityCountApprove, CustomersUpdate, OrdersUpdate, InventoryWarranty, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsCreate, ProductsUpdate, ProductsExport, StockCountView, StockCountReview, CustomersView, CustomersCreate, PricesView, PricesUpdate, InventoryView, InventoryReceive, InventoryMove, InventoryConsignOut, InventoryConsignReturn, InventoryTechOut, InventoryTechReturn, OrdersView, OrdersCreate, OrdersActivate, OrdersCancel, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinanceExport, ReportsView, ReportsExport, ArchitectureView],
-        ["ACCOUNTANT"] = [QuantityStockView, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsExport, StockCountView, CustomersView, PricesView, InventoryView, OrdersView, OrdersAdjustCompleted, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinanceExport, ReportsView, ReportsExport],
+        ["ACCOUNTANT"] = [QuantityStockView, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsExport, StockCountView, CustomersView, PricesView, InventoryView, OrdersView, OrdersAdjustCompleted, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinancePaymentCancel, FinanceExport, ReportsView, ReportsExport],
         ["WAREHOUSE"] = [QuantityStockView, QuantityMove, QuantityCountView, QuantityCountCreate, InventoryWarranty, DashboardView, ProductsView, StockCountView, StockCountReview, InventoryView, InventoryReceive, InventoryMove, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesUpdate, ReportsView, ReportsExport],
         ["CSKH"] = [CustomersUpdate, OrdersUpdate, InventoryWarranty, DashboardView, ProductsView, CustomersView, CustomersCreate, PricesView, PricesUpdate, OrdersView, OrdersCreate, OrdersCancel, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, ReportsView],
         ["TECH"] = [QuantityStockView, InventoryWarranty, DashboardView, ProductsView, StockCountView, InventoryView, OrdersView, OrdersActivate, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesUpdate]

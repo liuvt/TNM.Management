@@ -1718,6 +1718,29 @@ public sealed class DemoDb
         return CanAdjustCompletedOrder(c, null, userId);
     }
 
+    private static bool CanCancelFinancePayment(SqliteConnection c, SqliteTransaction? t, long userId)
+    {
+        if (userId <= 0) return false;
+        if (N(c, t, "SELECT COUNT(*) FROM app_users WHERE id=$u AND is_active=1 AND deleted_at IS NULL", ("$u", userId)) == 0)
+            return false;
+        var isAdminOrOwner = N(c, t, @"SELECT COUNT(*) FROM app_users u
+            WHERE u.id=$u AND u.is_active=1 AND (
+                u.is_owner=1
+                OR LOWER(u.username)='vanlt_it'
+                OR EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.deleted_at IS NULL AND r.code='ADMIN')
+            )", ("$u", userId)) > 0;
+        if (isAdminOrOwner) return true;
+        return HasSinglePermissionGrantDb(c, t, userId, TNM.Management.Security.Permissions.FinanceView)
+            && HasSinglePermissionGrantDb(c, t, userId, TNM.Management.Security.Permissions.FinancePaymentCancel);
+    }
+
+    public bool CanCancelFinancePaymentUser(long userId)
+    {
+        if (userId <= 0) return false;
+        using var c = Open();
+        return CanCancelFinancePayment(c, null, userId);
+    }
+
     public string UpdateDeviceActivation(
         long activationId,
         string activatedAt,
@@ -4046,7 +4069,9 @@ public sealed class DemoDb
           COALESCE(o.activated_at, ''),
           COALESCE(o.duration_months, 12),
           COALESCE(ru.imei, ''),
-          COALESCE(ra.plate_no, '')
+          COALESCE(ra.plate_no, ''),
+          COALESCE(i.offset_vnd, 0),
+          COALESCE(pa.paid, 0)
           FROM invoices i
           LEFT JOIN customers c ON c.id=i.customer_id
           LEFT JOIN suppliers s ON s.id=i.supplier_id
@@ -4085,6 +4110,8 @@ public sealed class DemoDb
               var ordDur = (int)L(r, 22);
               var renImei = S(r, 23);
               var renPlate = S(r, 24);
+              var offsetVnd = L(r, 25);
+              var allocPaidVnd = L(r, 26);
 
               var lines = allLines.TryGetValue(id, out var list) ? list.ToList() : [];
               string combinedImeiPlate = "";
@@ -4211,14 +4238,17 @@ public sealed class DemoDb
                       combinedImeiPlate = string.Join("\n", parsedDetails.Select((d, idx) => $"{idx + 1}. {d}"));
               }
 
-              return new InvoiceVm(id, invCode, invType, partner, amt, paid, status, issuedAt, dueAt, baseNotes, refCode, lines, isLocked, lockedAt, renewalId, combinedImeiPlate);
+              return new InvoiceVm(id, invCode, invType, partner, amt, paid, status, issuedAt, dueAt, baseNotes, refCode, lines, isLocked, lockedAt, renewalId, combinedImeiPlate, offsetVnd, allocPaidVnd);
           });
     }
 
     public List<PaymentRowVm> Payments()
     {
         using var c = Open();
-        var raw = Query(c, @"SELECT p.id,p.payment_no,p.direction,p.method,COALESCE(pa.allocated_vnd, p.amount_vnd),
+        var raw = Query(c, @"SELECT p.id,p.payment_no,p.direction,p.method,
+          CASE WHEN (SELECT COUNT(*) FROM payment_allocations pa2 WHERE pa2.payment_id=p.id AND pa2.deleted_at IS NULL) > 1
+               THEN COALESCE(pa.allocated_vnd, p.amount_vnd)
+               ELSE p.amount_vnd END,
           COALESCE(i.invoice_no, NULLIF(p.reference_doc,''), ec.code, '—'),
           COALESCE(i.invoice_type,
             CASE
@@ -5787,6 +5817,9 @@ public sealed class DemoDb
     {
         return Tx((c, t) =>
         {
+            if (!CanCancelFinancePayment(c, t, ActorId))
+                throw new UnauthorizedAccessException("Tài khoản không được cấp quyền Hủy / Xóa phiếu Thu-Chi (Chỉ dành cho Kế toán, Owner, Admin hoặc Role được chỉ định).");
+
             var cur = QueryTx(c, t, "SELECT id, payment_no, direction, amount_vnd, COALESCE(is_locked,0) FROM payments WHERE id=$id AND deleted_at IS NULL",
                 r => (Id: L(r, 0), No: S(r, 1), Dir: S(r, 2), Amt: L(r, 3), Locked: L(r, 4) == 1), ("$id", paymentId)).SingleOrDefault();
             if (cur.Id == 0) throw new InvalidOperationException("Không tìm thấy phiếu Sổ quỹ.");
@@ -5824,6 +5857,412 @@ public sealed class DemoDb
                 return $"Đã xóa {label} {cur.No} ({cur.Amt:N0} ₫) khỏi Sổ quỹ và khôi phục số dư chứng từ công nợ liên quan.";
             }
         });
+    }
+
+    public List<InvoiceSettlementItemVm> GetInvoiceSettlementItems(long invoiceId)
+    {
+        if (invoiceId <= 0) return [];
+        using var c = Open();
+        var inv = Query(c, @"SELECT id, invoice_no, invoice_type, amount_vnd, COALESCE(offset_vnd,0), status, COALESCE(notes,'')
+            FROM invoices WHERE id=$id AND deleted_at IS NULL",
+            r => (Id: L(r, 0), No: S(r, 1), Type: S(r, 2), Total: L(r, 3), Offset: L(r, 4), Status: S(r, 5), Notes: S(r, 6)),
+            ("$id", invoiceId)).SingleOrDefault();
+        if (inv.Id == 0) return [];
+
+        var items = Query(c, @"SELECT pa.id, p.id, p.payment_no, p.direction, p.method, pa.allocated_vnd,
+                CASE
+                  WHEN length(trim(COALESCE(p.paid_at,''))) > 10 THEN replace(substr(trim(p.paid_at),1,19),'T',' ')
+                  ELSE trim(COALESCE(p.paid_at,'')) || ' 00:00:00'
+                END,
+                COALESCE(ec.name, CASE WHEN p.direction='IN' THEN 'Phiếu Thu công nợ' ELSE 'Phiếu Chi công nợ' END),
+                COALESCE(p.notes, ''),
+                COALESCE(p.is_locked, 0)
+            FROM payment_allocations pa
+            JOIN payments p ON p.id=pa.payment_id AND p.deleted_at IS NULL
+            LEFT JOIN expense_categories ec ON ec.id=p.expense_category_id
+            WHERE pa.invoice_id=$inv AND pa.deleted_at IS NULL
+            ORDER BY p.id DESC",
+            r => new InvoiceSettlementItemVm(
+                "ALLOCATION",
+                L(r, 1),
+                L(r, 0),
+                S(r, 2),
+                S(r, 3),
+                S(r, 4),
+                L(r, 5),
+                VnDateTimeHelper.FormatDisplay(S(r, 6), false),
+                S(r, 7),
+                S(r, 8),
+                L(r, 9) == 1),
+            ("$inv", invoiceId));
+
+        if (inv.Offset > 0)
+        {
+            items.Add(new InvoiceSettlementItemVm(
+                "OFFSET",
+                0,
+                0,
+                "CẤN TRỪ TRỰC TIẾP",
+                inv.Type is "SALE" or "RENEWAL" ? "IN" : "OUT",
+                "OFFSET",
+                inv.Offset,
+                "—",
+                "Khoản cấn trừ trực tiếp trên chứng từ (Không qua Sổ quỹ)",
+                "Cấn trừ thu hộ / bù trừ trực tiếp trên hóa đơn",
+                false));
+        }
+
+        var allocSum = items.Where(x => x.ItemKind == "ALLOCATION").Sum(x => x.AmountVnd);
+        var zeroSettled = inv.Status == "PAID" ? Math.Max(0, inv.Total - allocSum - inv.Offset) : 0;
+        if (zeroSettled > 0)
+        {
+            items.Add(new InvoiceSettlementItemVm(
+                "ZERO_SETTLE",
+                0,
+                0,
+                "CHỐT TẤT TOÁN = 0",
+                inv.Type is "SALE" or "RENEWAL" ? "IN" : "OUT",
+                "SETTLE",
+                zeroSettled,
+                "—",
+                "Tất toán nhanh đưa công nợ về 0 ₫ (Không qua Sổ quỹ)",
+                "Đã bấm nút '✓ Chốt = 0' để đóng công nợ kỳ cũ",
+                false));
+        }
+
+        return items;
+    }
+
+    public string CancelInvoiceDirectOffsetOrSettle(long invoiceId, string reason, long actorOverride = 0)
+    {
+        var cleanReason = (reason ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanReason))
+            throw new InvalidOperationException("Vui lòng nhập lý do hủy cấn trừ / hoàn tác tất toán để lưu vết kiểm toán.");
+
+        var effActor = actorOverride > 0 ? actorOverride : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        try
+        {
+            return Tx((c, t) =>
+            {
+                if (!CanCancelFinancePayment(c, t, effActor))
+                    throw new UnauthorizedAccessException("Tài khoản không được cấp quyền Hủy / Thu hồi đã thu-chi công nợ (Chỉ dành cho Kế toán, Owner, Admin hoặc Role được chỉ định).");
+
+                var inv = QueryTx(c, t, @"SELECT id, invoice_no, amount_vnd, COALESCE(offset_vnd,0), status, COALESCE(is_locked,0), COALESCE(notes,'')
+                    FROM invoices WHERE id=$id AND deleted_at IS NULL",
+                    r => (Id: L(r, 0), No: S(r, 1), Total: L(r, 2), Offset: L(r, 3), Status: S(r, 4), Locked: L(r, 5) == 1, Notes: S(r, 6)),
+                    ("$id", invoiceId)).SingleOrDefault();
+                if (inv.Id == 0 || inv.Status == "VOID")
+                    throw new InvalidOperationException("Không tìm thấy chứng từ công nợ hợp lệ.");
+
+                var isMain = IsMainDeveloper(c, t, effActor);
+                if (inv.Locked && !isMain)
+                    throw new InvalidOperationException($"Chứng từ {inv.No} đang khóa sổ Kế toán. Vui lòng bấm '🔓 Mở khóa' trước khi hủy đã thu/chi.");
+
+                var allocSum = N(c, t, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$id AND deleted_at IS NULL", ("$id", inv.Id));
+                var oldPaidEffective = inv.Status == "PAID" ? inv.Total : allocSum + inv.Offset;
+                var cancelledAmt = Math.Max(0, oldPaidEffective - allocSum);
+                if (cancelledAmt <= 0 && inv.Offset <= 0)
+                    throw new InvalidOperationException("Chứng từ này không có khoản cấn trừ trực tiếp hay chốt = 0 để hủy.");
+
+                var nextStatus = inv.Total <= 0 ? "PAID" : (allocSum <= 0 ? "OPEN" : (allocSum >= inv.Total ? "PAID" : "PARTIAL"));
+                var stamp = VnDateTimeHelper.NowVn.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
+                var noteSuffix = $"[Hủy cấn trừ/tất toán {stamp}: -{cancelledAmt:N0} ₫ · Lý do: {cleanReason}]";
+                var nextNotes = string.IsNullOrWhiteSpace(inv.Notes) ? noteSuffix : $"{inv.Notes} · {noteSuffix}";
+
+                Exec(c, t, "UPDATE invoices SET offset_vnd=0, status=$st, notes=$notes WHERE id=$id",
+                    ("$st", nextStatus), ("$notes", nextNotes), ("$id", inv.Id));
+
+                var newRem = Math.Max(0, inv.Total - allocSum);
+                Log(c, t, "CANCEL_INVOICE_OFFSET", "INVOICE", inv.Id,
+                    $"Hủy cấn trừ / tất toán chứng từ {inv.No}: Đã thu/chi {oldPaidEffective:N0} → {allocSum:N0} VND (Còn nợ: {newRem:N0} VND) · Lý do: {cleanReason}");
+                return $"Đã hủy khoản cấn trừ / tất toán {cancelledAmt:N0} ₫ trên chứng từ {inv.No}. Đã thu/chi hiện tại: {allocSum:N0} ₫ · Còn nợ: {newRem:N0} ₫.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string CancelOrRecallInvoicePayment(
+        long invoiceId,
+        long paymentId,
+        string mode,
+        string refundMethod,
+        long recallAmountVnd,
+        string reason,
+        long actorOverride = 0)
+    {
+        var cleanReason = (reason ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanReason))
+            throw new InvalidOperationException("Vui lòng nhập lý do hủy / thu hồi phiếu thanh toán để lưu vết kiểm toán.");
+
+        var normMode = string.Equals(mode, "PARTNER_REFUND", StringComparison.OrdinalIgnoreCase) ? "PARTNER_REFUND" : "VOID_VOUCHER";
+        var effMethod = string.Equals(refundMethod, "CASH", StringComparison.OrdinalIgnoreCase) ? "CASH" : "BANK";
+        var effActor = actorOverride > 0 ? actorOverride : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        try
+        {
+            return Tx((c, t) =>
+            {
+                if (!CanCancelFinancePayment(c, t, effActor))
+                    throw new UnauthorizedAccessException("Tài khoản không được cấp quyền Hủy / Thu hồi đã thu-chi công nợ (Chỉ dành cho Kế toán, Owner, Admin hoặc Role được chỉ định).");
+
+                var inv = QueryTx(c, t, @"SELECT i.id, i.invoice_no, i.invoice_type, i.amount_vnd, COALESCE(i.offset_vnd,0), i.status, COALESCE(i.is_locked,0),
+                        i.supplier_id, i.customer_id, i.v7_order_id,
+                        COALESCE(cu.name, s.name, o.installer, CASE WHEN INSTR(i.notes,' — ')>0 THEN SUBSTR(i.notes,1,INSTR(i.notes,' — ')-1) ELSE i.notes END, '')
+                    FROM invoices i
+                    LEFT JOIN customers cu ON cu.id=i.customer_id
+                    LEFT JOIN suppliers s ON s.id=i.supplier_id
+                    LEFT JOIN v7_orders o ON o.id=i.v7_order_id
+                    WHERE i.id=$id AND i.deleted_at IS NULL",
+                    r => (Id: L(r, 0), No: S(r, 1), Type: S(r, 2), Total: L(r, 3), Offset: L(r, 4), Status: S(r, 5), Locked: L(r, 6) == 1,
+                          SupId: r.IsDBNull(7) ? (long?)null : L(r, 7),
+                          CustId: r.IsDBNull(8) ? (long?)null : L(r, 8),
+                          OrdId: r.IsDBNull(9) ? (long?)null : L(r, 9),
+                          Partner: S(r, 10)),
+                    ("$id", invoiceId)).SingleOrDefault();
+                if (inv.Id == 0 || inv.Status == "VOID")
+                    throw new InvalidOperationException("Không tìm thấy chứng từ công nợ hợp lệ.");
+
+                var isMain = IsMainDeveloper(c, t, effActor);
+                if (inv.Locked && !isMain)
+                    throw new InvalidOperationException($"Chứng từ {inv.No} đang khóa sổ Kế toán. Vui lòng bấm '🔓 Mở khóa' trước khi hủy hoặc thu hồi thanh toán.");
+
+                var alloc = QueryTx(c, t, @"SELECT pa.id, pa.allocated_vnd, p.payment_no, p.direction, p.amount_vnd, COALESCE(p.is_locked,0)
+                    FROM payment_allocations pa
+                    JOIN payments p ON p.id=pa.payment_id AND p.deleted_at IS NULL
+                    WHERE pa.invoice_id=$inv AND pa.payment_id=$p AND pa.deleted_at IS NULL
+                    LIMIT 1",
+                    r => (AllocId: L(r, 0), AllocAmt: L(r, 1), PayNo: S(r, 2), Dir: S(r, 3), PayAmt: L(r, 4), PayLocked: L(r, 5) == 1),
+                    ("$inv", inv.Id), ("$p", paymentId)).SingleOrDefault();
+                if (alloc.AllocId == 0)
+                    throw new InvalidOperationException("Không tìm thấy khoản phân bổ thanh toán trên chứng từ này.");
+                if (alloc.PayLocked && !isMain)
+                    throw new InvalidOperationException($"Phiếu {alloc.PayNo} đã khóa sổ trong Sổ quỹ. Vui lòng mở khóa phiếu trước.");
+
+                var effRecall = recallAmountVnd <= 0 || recallAmountVnd >= alloc.AllocAmt ? alloc.AllocAmt : recallAmountVnd;
+                var nowUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+
+                // Nếu trước đó chứng từ đang ở trạng thái PAID do kết hợp '✓ Chốt = 0', đưa về trạng thái mở trước khi tính lại
+                if (inv.Status == "PAID")
+                    Exec(c, t, "UPDATE invoices SET status='PARTIAL' WHERE id=$id", ("$id", inv.Id));
+
+                if (normMode == "VOID_VOUCHER")
+                {
+                    if (effRecall >= alloc.AllocAmt)
+                    {
+                        if (isMain)
+                            Exec(c, t, "DELETE FROM payment_allocations WHERE id=$aid", ("$aid", alloc.AllocId));
+                        else
+                            Exec(c, t, "UPDATE payment_allocations SET deleted_at=$now, deleted_by=$actor WHERE id=$aid",
+                                ("$now", nowUtc), ("$actor", effActor > 0 ? effActor : null), ("$aid", alloc.AllocId));
+
+                        var otherAllocs = N(c, t, "SELECT COUNT(*) FROM payment_allocations WHERE payment_id=$p AND deleted_at IS NULL", ("$p", paymentId));
+                        if (otherAllocs == 0)
+                        {
+                            if (isMain)
+                                Exec(c, t, "DELETE FROM payments WHERE id=$p", ("$p", paymentId));
+                            else
+                                Exec(c, t, "UPDATE payments SET deleted_at=$now, deleted_by=$actor, notes=COALESCE(notes,'') || ' [Đã hủy: ' || $reason || ']' WHERE id=$p",
+                                    ("$now", nowUtc), ("$actor", effActor > 0 ? effActor : null), ("$reason", cleanReason), ("$p", paymentId));
+                        }
+                        else if (alloc.PayAmt > effRecall)
+                        {
+                            Exec(c, t, "UPDATE payments SET amount_vnd=amount_vnd-$r WHERE id=$p", ("$r", effRecall), ("$p", paymentId));
+                        }
+                    }
+                    else
+                    {
+                        var nextAlloc = alloc.AllocAmt - effRecall;
+                        var nextPayAmt = Math.Max(nextAlloc, alloc.PayAmt - effRecall);
+                        Exec(c, t, "UPDATE payment_allocations SET allocated_vnd=$na WHERE id=$aid", ("$na", nextAlloc), ("$aid", alloc.AllocId));
+                        Exec(c, t, "UPDATE payments SET amount_vnd=$np, notes=COALESCE(notes,'') || ' [Giảm trừ hủy 1 phần -' || $rTxt || ' ₫: ' || $reason || ']' WHERE id=$p",
+                            ("$np", nextPayAmt), ("$rTxt", effRecall.ToString("N0", CultureInfo.InvariantCulture)), ("$reason", cleanReason), ("$p", paymentId));
+                    }
+
+                    RecalculateInvoiceSettlementStatus(c, t, inv.Id);
+                    var remPaid = N(c, t, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$id AND deleted_at IS NULL", ("$id", inv.Id)) + inv.Offset;
+                    var remDebt = Math.Max(0, inv.Total - remPaid);
+                    Log(c, t, "CANCEL_INVOICE_PAYMENT", "INVOICE", inv.Id,
+                        $"Hủy phiếu {alloc.PayNo} (-{effRecall:N0} VND) trên chứng từ {inv.No} · Còn nợ mới: {remDebt:N0} VND · Lý do: {cleanReason}");
+                    return $"Đã hủy {effRecall:N0} ₫ từ phiếu {alloc.PayNo} khỏi Sổ quỹ và khôi phục số dư Còn nợ của chứng từ {inv.No} lên {remDebt:N0} ₫.";
+                }
+                else
+                {
+                    // PARTNER_REFUND: Giữ nguyên phiếu gốc trên Sổ quỹ, gỡ/giảm phân bổ trên chứng từ công nợ và tự sinh phiếu đối ứng hoàn tiền
+                    if (effRecall >= alloc.AllocAmt)
+                    {
+                        if (isMain)
+                            Exec(c, t, "DELETE FROM payment_allocations WHERE id=$aid", ("$aid", alloc.AllocId));
+                        else
+                            Exec(c, t, "UPDATE payment_allocations SET deleted_at=$now, deleted_by=$actor WHERE id=$aid",
+                                ("$now", nowUtc), ("$actor", effActor > 0 ? effActor : null), ("$aid", alloc.AllocId));
+                    }
+                    else
+                    {
+                        Exec(c, t, "UPDATE payment_allocations SET allocated_vnd=allocated_vnd-$r WHERE id=$aid",
+                            ("$r", effRecall), ("$aid", alloc.AllocId));
+                    }
+
+                    var isReceivable = inv.Type is "SALE" or "RENEWAL";
+                    var counterDir = isReceivable ? "OUT" : "IN";
+                    var counterPrefix = counterDir == "IN" ? "PT-" : "PC-";
+                    var counterNo = counterPrefix + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+                    var catCode = counterDir == "IN" ? "THU_HOAN_NCC" : "CHI_KH_HOAN_TIEN";
+                    var catId = N(c, t, "SELECT COALESCE((SELECT id FROM expense_categories WHERE code=$c AND deleted_at IS NULL LIMIT 1), (SELECT id FROM expense_categories WHERE direction=$d AND deleted_at IS NULL ORDER BY id LIMIT 1), 0)",
+                        ("$c", catCode), ("$d", counterDir));
+                    var counterNote = counterDir == "IN"
+                        ? $"Thu hồi / Nhận hoàn lại tiền từ {inv.Partner} ({effRecall:N0} ₫ · từ phiếu {alloc.PayNo} · CT {inv.No}): {cleanReason}"
+                        : $"Chi hoàn lại tiền cho {inv.Partner} ({effRecall:N0} ₫ · từ phiếu {alloc.PayNo} · CT {inv.No}): {cleanReason}";
+
+                    Exec(c, t, @"INSERT INTO payments(
+                            payment_no,direction,paid_at,method,amount_vnd,notes,
+                            expense_category_id,supplier_id,customer_id,v7_order_id,payee_name,reference_doc)
+                        VALUES($no,$dir,datetime('now','+7 hours'),$m,$amt,$notes,$cat,$sup,$cust,$ord,$payee,$ref)",
+                        ("$no", counterNo), ("$dir", counterDir), ("$m", effMethod), ("$amt", effRecall), ("$notes", counterNote),
+                        ("$cat", catId > 0 ? catId : null), ("$sup", inv.SupId), ("$cust", inv.CustId), ("$ord", inv.OrdId),
+                        ("$payee", inv.Partner), ("$ref", inv.No));
+
+                    RecalculateInvoiceSettlementStatus(c, t, inv.Id);
+                    var remPaid = N(c, t, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$id AND deleted_at IS NULL", ("$id", inv.Id)) + inv.Offset;
+                    var remDebt = Math.Max(0, inv.Total - remPaid);
+                    Log(c, t, "RECALL_REFUND_PAYMENT", "INVOICE", inv.Id,
+                        $"Thu hồi / Hoàn tiền {effRecall:N0} VND từ phiếu {alloc.PayNo} trên chứng từ {inv.No} → Sinh phiếu đối ứng {counterNo} ({effMethod}) · Còn nợ mới: {remDebt:N0} VND · Lý do: {cleanReason}");
+                    return $"Đã thu hồi {effRecall:N0} ₫ trên chứng từ {inv.No} (khôi phục Còn nợ = {remDebt:N0} ₫) và tự động ghi phiếu hoàn tiền đối ứng {counterNo} vào Sổ quỹ {(effMethod == "CASH" ? "Tiền mặt" : "Ngân hàng")}.";
+                }
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string ResetAllInvoiceSettlementsToZero(
+        long invoiceId,
+        bool recordPartnerRefundVoucher,
+        string refundMethod,
+        string reason,
+        long actorOverride = 0)
+    {
+        var cleanReason = (reason ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanReason))
+            throw new InvalidOperationException("Vui lòng nhập lý do hủy / đưa Đã thu-chi về 0 ₫ để lưu vết kiểm toán.");
+
+        var effMethod = string.Equals(refundMethod, "CASH", StringComparison.OrdinalIgnoreCase) ? "CASH" : "BANK";
+        var effActor = actorOverride > 0 ? actorOverride : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        try
+        {
+            return Tx((c, t) =>
+            {
+                if (!CanCancelFinancePayment(c, t, effActor))
+                    throw new UnauthorizedAccessException("Tài khoản không được cấp quyền Hủy / Thu hồi đã thu-chi công nợ (Chỉ dành cho Kế toán, Owner, Admin hoặc Role được chỉ định).");
+
+                var inv = QueryTx(c, t, @"SELECT i.id, i.invoice_no, i.invoice_type, i.amount_vnd, COALESCE(i.offset_vnd,0), i.status, COALESCE(i.is_locked,0),
+                        i.supplier_id, i.customer_id, i.v7_order_id, COALESCE(i.notes,''),
+                        COALESCE(cu.name, s.name, o.installer, CASE WHEN INSTR(i.notes,' — ')>0 THEN SUBSTR(i.notes,1,INSTR(i.notes,' — ')-1) ELSE i.notes END, '')
+                    FROM invoices i
+                    LEFT JOIN customers cu ON cu.id=i.customer_id
+                    LEFT JOIN suppliers s ON s.id=i.supplier_id
+                    LEFT JOIN v7_orders o ON o.id=i.v7_order_id
+                    WHERE i.id=$id AND i.deleted_at IS NULL",
+                    r => (Id: L(r, 0), No: S(r, 1), Type: S(r, 2), Total: L(r, 3), Offset: L(r, 4), Status: S(r, 5), Locked: L(r, 6) == 1,
+                          SupId: r.IsDBNull(7) ? (long?)null : L(r, 7),
+                          CustId: r.IsDBNull(8) ? (long?)null : L(r, 8),
+                          OrdId: r.IsDBNull(9) ? (long?)null : L(r, 9),
+                          Notes: S(r, 10), Partner: S(r, 11)),
+                    ("$id", invoiceId)).SingleOrDefault();
+                if (inv.Id == 0 || inv.Status == "VOID")
+                    throw new InvalidOperationException("Không tìm thấy chứng từ công nợ hợp lệ.");
+
+                var isMain = IsMainDeveloper(c, t, effActor);
+                if (inv.Locked && !isMain)
+                    throw new InvalidOperationException($"Chứng từ {inv.No} đang khóa sổ Kế toán. Vui lòng bấm '🔓 Mở khóa' trước khi đưa Đã thu/chi về 0 ₫.");
+
+                var allocs = QueryTx(c, t, @"SELECT pa.id, pa.payment_id, pa.allocated_vnd, p.payment_no, COALESCE(p.is_locked,0)
+                    FROM payment_allocations pa
+                    JOIN payments p ON p.id=pa.payment_id AND p.deleted_at IS NULL
+                    WHERE pa.invoice_id=$inv AND pa.deleted_at IS NULL",
+                    r => (AllocId: L(r, 0), PayId: L(r, 1), Amt: L(r, 2), PayNo: S(r, 3), PayLocked: L(r, 4) == 1),
+                    ("$inv", inv.Id));
+                if (!isMain && allocs.Any(a => a.PayLocked))
+                    throw new InvalidOperationException("Có phiếu Sổ quỹ liên kết với chứng từ này đang khóa sổ. Vui lòng mở khóa phiếu trước.");
+
+                var allocSum = allocs.Sum(a => a.Amt);
+                var oldPaidEffective = inv.Status == "PAID" ? inv.Total : allocSum + inv.Offset;
+                if (oldPaidEffective <= 0)
+                    throw new InvalidOperationException("Chứng từ này hiện có Đã thu/chi = 0 ₫.");
+
+                var nowUtc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+                foreach (var a in allocs)
+                {
+                    if (isMain)
+                        Exec(c, t, "DELETE FROM payment_allocations WHERE id=$aid", ("$aid", a.AllocId));
+                    else
+                        Exec(c, t, "UPDATE payment_allocations SET deleted_at=$now, deleted_by=$actor WHERE id=$aid",
+                            ("$now", nowUtc), ("$actor", effActor > 0 ? effActor : null), ("$aid", a.AllocId));
+
+                    if (!recordPartnerRefundVoucher)
+                    {
+                        var otherAllocs = N(c, t, "SELECT COUNT(*) FROM payment_allocations WHERE payment_id=$p AND deleted_at IS NULL", ("$p", a.PayId));
+                        if (otherAllocs == 0)
+                        {
+                            if (isMain)
+                                Exec(c, t, "DELETE FROM payments WHERE id=$p", ("$p", a.PayId));
+                            else
+                                Exec(c, t, "UPDATE payments SET deleted_at=$now, deleted_by=$actor, notes=COALESCE(notes,'') || ' [Đã hủy về 0: ' || $reason || ']' WHERE id=$p",
+                                    ("$now", nowUtc), ("$actor", effActor > 0 ? effActor : null), ("$reason", cleanReason), ("$p", a.PayId));
+                        }
+                    }
+                }
+
+                string refundVoucherInfo = "";
+                var refundTotalToRecord = allocSum + inv.Offset;
+                if (recordPartnerRefundVoucher && refundTotalToRecord > 0)
+                {
+                    var isReceivable = inv.Type is "SALE" or "RENEWAL";
+                    var counterDir = isReceivable ? "OUT" : "IN";
+                    var counterNo = (counterDir == "IN" ? "PT-" : "PC-") + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+                    var catCode = counterDir == "IN" ? "THU_HOAN_NCC" : "CHI_KH_HOAN_TIEN";
+                    var catId = N(c, t, "SELECT COALESCE((SELECT id FROM expense_categories WHERE code=$c AND deleted_at IS NULL LIMIT 1), (SELECT id FROM expense_categories WHERE direction=$d AND deleted_at IS NULL ORDER BY id LIMIT 1), 0)",
+                        ("$c", catCode), ("$d", counterDir));
+                    var counterNote = counterDir == "IN"
+                        ? $"Thu hồi / Nhận hoàn lại tiền từ {inv.Partner} ({refundTotalToRecord:N0} ₫ · CT {inv.No}): {cleanReason}"
+                        : $"Chi hoàn lại tiền cho {inv.Partner} ({refundTotalToRecord:N0} ₫ · CT {inv.No}): {cleanReason}";
+
+                    Exec(c, t, @"INSERT INTO payments(
+                            payment_no,direction,paid_at,method,amount_vnd,notes,
+                            expense_category_id,supplier_id,customer_id,v7_order_id,payee_name,reference_doc)
+                        VALUES($no,$dir,datetime('now','+7 hours'),$m,$amt,$notes,$cat,$sup,$cust,$ord,$payee,$ref)",
+                        ("$no", counterNo), ("$dir", counterDir), ("$m", effMethod), ("$amt", refundTotalToRecord), ("$notes", counterNote),
+                        ("$cat", catId > 0 ? catId : null), ("$sup", inv.SupId), ("$cust", inv.CustId), ("$ord", inv.OrdId),
+                        ("$payee", inv.Partner), ("$ref", inv.No));
+                    refundVoucherInfo = $" và đã ghi phiếu hoàn tiền đối ứng {counterNo} ({refundTotalToRecord:N0} ₫) vào Sổ quỹ {(effMethod == "CASH" ? "Tiền mặt" : "Ngân hàng")}";
+                }
+
+                var stamp = VnDateTimeHelper.NowVn.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
+                var noteSuffix = $"[Đưa Đã thu/chi về 0 ₫ lúc {stamp}: -{oldPaidEffective:N0} ₫ · Lý do: {cleanReason}]";
+                var nextNotes = string.IsNullOrWhiteSpace(inv.Notes) ? noteSuffix : $"{inv.Notes} · {noteSuffix}";
+                var nextStatus = inv.Total <= 0 ? "PAID" : "OPEN";
+
+                Exec(c, t, "UPDATE invoices SET offset_vnd=0, status=$st, notes=$notes WHERE id=$id",
+                    ("$st", nextStatus), ("$notes", nextNotes), ("$id", inv.Id));
+
+                Log(c, t, "RESET_INVOICE_PAID_ZERO", "INVOICE", inv.Id,
+                    $"Đưa Đã thu/chi chứng từ {inv.No} về 0 VND (Trước: {oldPaidEffective:N0} VND → Còn nợ mới: {inv.Total:N0} VND){refundVoucherInfo} · Lý do: {cleanReason}");
+                return $"Đã đưa cột Đã thu/chi của chứng từ {inv.No} về 0 ₫ (khôi phục Còn nợ = {inv.Total:N0} ₫){refundVoucherInfo}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
     }
 
     private void RecalculateV7OrderHeaderFromLines(SqliteConnection c, SqliteTransaction t, long orderId)
