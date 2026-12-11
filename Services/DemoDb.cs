@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Data.Sqlite;
 using TNM.Management.Models;
+using TNM.Management.Security;
 
 namespace TNM.Management.Services;
 
@@ -138,6 +140,8 @@ public sealed class DemoDb
             Exec(c, null, "ALTER TABLE activations ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
 
         var suCols = Query(c, "PRAGMA table_info(stock_units)", r => S(r, 1));
+        if (!suCols.Any(x => string.Equals(x, "notes", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE stock_units ADD COLUMN notes TEXT NOT NULL DEFAULT ''");
         if (!suCols.Any(x => string.Equals(x, "consigned_order_id", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE stock_units ADD COLUMN consigned_order_id INTEGER REFERENCES v7_orders(id)");
         if (!suCols.Any(x => string.Equals(x, "consigned_holder_type", StringComparison.OrdinalIgnoreCase)))
@@ -992,12 +996,14 @@ public sealed class DemoDb
             (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='INSTALLED' AND u.deleted_at IS NULL)
               + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND COALESCE(qm.ref_type,'')<>'V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
                      + COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0)
-                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)) AS installed_qty
+                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)) AS installed_qty,
+            (SELECT COUNT(DISTINCT o.id) FROM v7_orders o LEFT JOIN v7_order_lines l ON l.order_id=o.id AND l.deleted_at IS NULL
+             WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (o.product_id=p.id OR l.product_id=p.id)) AS completed_order_count
             FROM products p
             LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
             WHERE p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS'
             ORDER BY p.sku",
-            r => new ProductStockSummaryVm(L(r,0),S(r,1),S(r,2),L(r,3)==1,S(r,4),L(r,5),L(r,6),L(r,7)),
+            r => new ProductStockSummaryVm(L(r,0),S(r,1),S(r,2),L(r,3)==1,S(r,4),L(r,5),L(r,6),L(r,7),L(r,8)),
             ("$w", w));
     }
 
@@ -1041,13 +1047,20 @@ public sealed class DemoDb
                                          WHERE l3.stock_unit_id=u.id AND (l3.imei IS NULL OR TRIM(l3.imei)='')
                                            AND l3.deleted_at IS NULL AND o3.deleted_at IS NULL AND o3.status='COMPLETED')
                         THEN 1 ELSE 0 END AS is_pending_slot,
-                   COALESCE(NULLIF(a.notes,''),
+                   COALESCE(NULLIF(u.notes,''),
+                            NULLIF(a.notes,''),
                             (SELECT COALESCE(o4.notes,'') FROM v7_order_lines l4 JOIN v7_orders o4 ON o4.id=l4.order_id
                              WHERE l4.stock_unit_id=u.id AND l4.deleted_at IS NULL AND o4.deleted_at IS NULL AND o4.status<>'CANCELLED'
                              ORDER BY l4.id DESC LIMIT 1),
                             (SELECT tx2.notes FROM inventory_transaction_lines tl2 JOIN inventory_transactions tx2 ON tx2.id=tl2.transaction_id
                              WHERE tl2.stock_unit_id=u.id AND tl2.deleted_at IS NULL AND tx2.deleted_at IS NULL
-                             ORDER BY tl2.id DESC LIMIT 1), '') AS notes
+                             ORDER BY tl2.id DESC LIMIT 1), '') AS notes,
+                   u.warehouse_id,
+                   CASE WHEN u.status='INSTALLED'
+                             OR a.id IS NOT NULL
+                             OR EXISTS (SELECT 1 FROM v7_order_lines l5 JOIN v7_orders o5 ON o5.id=l5.order_id
+                                        WHERE l5.stock_unit_id=u.id AND l5.deleted_at IS NULL AND o5.deleted_at IS NULL AND o5.status='COMPLETED')
+                        THEN 1 ELSE 0 END AS has_completed_order
             FROM stock_units u
             LEFT JOIN warehouses w ON w.id=u.warehouse_id
             LEFT JOIN customers c ON c.id=u.customer_id
@@ -1059,7 +1072,8 @@ public sealed class DemoDb
                      u.id DESC",
             r => new ProductImeiDetailVm(
                 L(r, 0), S(r, 1), S(r, 2), S(r, 3), S(r, 4), S(r, 5),
-                S(r, 6), S(r, 7), S(r, 8), S(r, 9), L(r, 10) == 1, S(r, 11)),
+                S(r, 6), S(r, 7), S(r, 8), S(r, 9), L(r, 10) == 1, S(r, 11),
+                r.IsDBNull(12) ? null : L(r, 12), L(r, 13) == 1),
             ("$p", productId));
     }
 
@@ -1069,14 +1083,14 @@ public sealed class DemoDb
         using var c = Open();
         var locs = Query(c, @"
             SELECT COALESCE(w.code,''), COALESCE(w.name,'Kho'), COALESCE(l.code,''), COALESCE(l.name,'Vị trí'),
-                   COALESCE(SUM(q.delta_qty), 0) AS qty
+                   COALESCE(SUM(q.delta_qty), 0) AS qty, w.id, l.id
             FROM quantity_movements q
             JOIN warehouses w ON w.id=q.warehouse_id
             JOIN warehouse_locations l ON l.id=q.location_id
             WHERE q.product_id=$p AND q.deleted_at IS NULL AND w.deleted_at IS NULL
             GROUP BY w.id, l.id
             ORDER BY qty DESC, w.name, l.code",
-            r => new ProductQtyLocationVm(S(r, 0), S(r, 1), S(r, 2), S(r, 3), L(r, 4)),
+            r => new ProductQtyLocationVm(S(r, 0), S(r, 1), S(r, 2), S(r, 3), L(r, 4), L(r, 5), L(r, 6)),
             ("$p", productId));
 
         var moves = Query(c, @"
@@ -1087,19 +1101,41 @@ public sealed class DemoDb
                    COALESCE(l.name,'Vị trí'),
                    q.delta_qty,
                    COALESCE(q.movement_type,''),
-                   CASE WHEN q.ref_type IN ('V7_ORDER','V7_ORDER_CANCEL') AND q.ref_id IS NOT NULL
+                   CASE WHEN q.ref_type IN ('V7_ORDER','V7_ORDER_CANCEL','V7_CONSIGN_OUT','V7_CONSIGN_RETURN') AND q.ref_id IS NOT NULL
                         THEN COALESCE((SELECT o.code FROM v7_orders o WHERE o.id=q.ref_id LIMIT 1), '')
                         ELSE '' END AS order_code,
-                   COALESCE(q.note,'')
+                   COALESCE(q.note,''),
+                   q.warehouse_id,
+                   q.location_id,
+                   CASE WHEN q.ref_type IN ('V7_ORDER','V7_ORDER_CANCEL','V7_CONSIGN_OUT','V7_CONSIGN_RETURN') AND q.ref_id IS NOT NULL
+                        THEN COALESCE((SELECT o.status FROM v7_orders o WHERE o.id=q.ref_id AND o.deleted_at IS NULL LIMIT 1), '')
+                        ELSE '' END AS order_status
             FROM quantity_movements q
             LEFT JOIN warehouses w ON w.id=q.warehouse_id
             LEFT JOIN warehouse_locations l ON l.id=q.location_id
             WHERE q.product_id=$p AND q.deleted_at IS NULL
             ORDER BY q.id DESC",
-            r => new ProductQtyMovementVm(L(r, 0), S(r, 1), S(r, 2), S(r, 3), S(r, 4), L(r, 5), S(r, 6), S(r, 7), S(r, 8)),
+            r => {
+                var ordStatus = S(r, 11);
+                return new ProductQtyMovementVm(
+                    L(r, 0), S(r, 1), S(r, 2), S(r, 3), S(r, 4), L(r, 5),
+                    S(r, 6), S(r, 7), S(r, 8), L(r, 9), L(r, 10), ordStatus,
+                    string.Equals(ordStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase));
+            },
             ("$p", productId));
 
         return (locs, moves);
+    }
+
+    public List<(long Id, long WarehouseId, string WarehouseName, string Code, string Name)> AllWarehouseLocations()
+    {
+        using var c = Open();
+        return Query(c, @"SELECT l.id, l.warehouse_id, w.name, l.code, l.name
+            FROM warehouse_locations l
+            JOIN warehouses w ON w.id=l.warehouse_id
+            WHERE l.is_active=1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL
+            ORDER BY w.id, CASE WHEN l.code='MAIN' THEN 0 ELSE 1 END, l.code",
+            r => (L(r, 0), L(r, 1), S(r, 2), S(r, 3), S(r, 4)));
     }
 
     public List<(long Id, string Name)> Warehouses()
@@ -1160,6 +1196,7 @@ public sealed class DemoDb
               ELSE 'NCC' END,
          u.updated_at,u.product_id,u.warehouse_id,
          COALESCE(
+           NULLIF(u.notes,''),
            CASE WHEN u.status IN ('CONSIGNED','TECHNICIAN') AND u.consigned_order_id IS NOT NULL
                 THEN (SELECT 'Đơn ký gửi ' || ok.code || CASE WHEN COALESCE(ok.notes,'')<>'' THEN ' · ' || ok.notes ELSE '' END FROM v7_orders ok WHERE ok.id=u.consigned_order_id AND ok.deleted_at IS NULL LIMIT 1)
                 ELSE NULL END,
@@ -6425,5 +6462,1660 @@ public sealed class DemoDb
                 return $"Đã xóa chứng từ công nợ {cur.No} ({cur.Amt:N0} ₫).";
             }
         });
+    }
+
+    // =========================================================================
+    // QUẢN LÝ TỒN KHO NÂNG CAO: SỬA / XÓA MỀM (CÁC ROLE QUẢN LÝ) & XÓA CỨNG CASCADE / XEM LOG SP (CHỈ ROLE MAIN)
+    // =========================================================================
+
+    public bool CanManageInventoryStockUser(long userId)
+    {
+        if (userId <= 0) return false;
+        using var c = Open();
+        return CanManageInventoryStock(c, null, userId);
+    }
+
+    private bool CanManageInventoryStock(SqliteConnection c, SqliteTransaction? t, long userId)
+    {
+        if (userId <= 0) return false;
+        if (N(c, t, "SELECT COUNT(*) FROM app_users WHERE id=$u AND is_active=1 AND deleted_at IS NULL", ("$u", userId)) == 0)
+            return false;
+        if (IsMainDeveloper(c, t, userId))
+            return true;
+        if (N(c, t, "SELECT COUNT(*) FROM app_users WHERE id=$u AND is_owner=1", ("$u", userId)) > 0)
+            return true;
+
+        var ovr = QueryAny(c, t, "SELECT COALESCE((SELECT effect FROM user_permission_overrides WHERE user_id=$u AND permission_key=$k AND deleted_at IS NULL LIMIT 1), '')",
+            r => S(r, 0), ("$u", userId), ("$k", Permissions.InventoryManageStock)).FirstOrDefault() ?? "";
+        if (ovr == "DENY") return false;
+        if (ovr == "ALLOW") return true;
+
+        var hasManagerOrAdminRole = N(c, t, @"SELECT COUNT(*)
+            FROM user_roles ur
+            JOIN roles r ON r.id=ur.role_id
+            WHERE ur.user_id=$u AND ur.deleted_at IS NULL AND r.deleted_at IS NULL
+              AND UPPER(r.code) IN ('ADMIN','MANAGER')", ("$u", userId)) > 0;
+        if (hasManagerOrAdminRole) return true;
+
+        return HasSinglePermissionGrantDb(c, t, userId, Permissions.InventoryManageStock);
+    }
+
+    private void RequireManageInventoryStock(SqliteConnection c, SqliteTransaction? t, long actorId)
+    {
+        if (!CanManageInventoryStock(c, t, actorId))
+            throw new InvalidOperationException("Bạn không có quyền quản lý điều chỉnh / xóa mềm tồn kho (yêu cầu các Role Quản lý: Owner, Admin, Quản lý hoặc được cấp quyền).");
+    }
+
+    private static void RequireWarehouseAccessForManager(SqliteConnection c, SqliteTransaction? t, long userId, long warehouseId, bool isMainOrOwnerOrAdmin)
+    {
+        if (warehouseId <= 0 || isMainOrOwnerOrAdmin) return;
+        var restricted = N(c, t, "SELECT COUNT(*) FROM user_scope_settings WHERE user_id=$u AND warehouse_mode='SELECTED'", ("$u", userId)) > 0;
+        if (!restricted) return;
+        var allowed = N(c, t, "SELECT COUNT(*) FROM user_warehouse_scopes WHERE user_id=$u AND warehouse_id=$w", ("$u", userId), ("$w", warehouseId)) > 0;
+        if (!allowed)
+            throw new InvalidOperationException("Tài khoản của bạn không được phân quyền thao tác trên kho đã chọn.");
+    }
+
+    private bool IsMainOrOwnerOrAdmin(SqliteConnection c, SqliteTransaction? t, long userId)
+    {
+        if (IsMainDeveloper(c, t, userId)) return true;
+        return N(c, t, @"SELECT COUNT(*) FROM app_users u
+            WHERE u.id=$u AND u.is_active=1 AND (
+                u.is_owner=1
+                OR EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=u.id AND ur.deleted_at IS NULL AND UPPER(r.code)='ADMIN')
+            )", ("$u", userId)) > 0;
+    }
+
+    private static long FindLinkedQuantityPurchaseInvoiceId(SqliteConnection c, SqliteTransaction t, string refType, long refId, long productId, long absQty, string occurredAt)
+    {
+        if (string.Equals(refType, "PURCHASE_INVOICE", StringComparison.OrdinalIgnoreCase) && refId > 0)
+        {
+            var exact = N(c, t, "SELECT COALESCE((SELECT id FROM invoices WHERE id=$id AND deleted_at IS NULL AND invoice_type='PURCHASE' LIMIT 1), 0)", ("$id", refId));
+            if (exact > 0) return exact;
+        }
+
+        if (productId <= 0 || absQty <= 0) return 0;
+        return N(c, t, @"SELECT COALESCE((
+            SELECT i.id
+            FROM invoices i
+            JOIN invoice_lines il ON il.invoice_id=i.id AND il.deleted_at IS NULL
+            WHERE i.deleted_at IS NULL
+              AND i.invoice_type='PURCHASE'
+              AND COALESCE(i.v7_order_id,0)=0
+              AND COALESCE(i.renewal_id,0)=0
+              AND i.invoice_no LIKE 'NK-%'
+              AND i.invoice_no NOT LIKE 'NK-NCC%'
+              AND il.product_id=$p
+              AND il.quantity=$q
+              AND ($occ='' OR COALESCE(i.issued_at,'')='' OR ABS(julianday(substr(i.issued_at,1,19)) - julianday(substr($occ,1,19))) <= 2.0)
+            ORDER BY CASE WHEN $occ<>'' AND COALESCE(i.issued_at,'')<>'' THEN ABS(julianday(substr(i.issued_at,1,19)) - julianday(substr($occ,1,19))) ELSE 999 END ASC,
+                     i.id DESC
+            LIMIT 1), 0)",
+            ("$p", productId), ("$q", absQty), ("$occ", occurredAt ?? ""));
+    }
+
+    public string UpdateQuantityMovement(long movementId, long newWarehouseId, long newLocationId, long newAbsQuantity, string? newNote, long actorId = 0)
+    {
+        if (movementId <= 0) throw new InvalidOperationException("Không tìm thấy giao dịch số lượng.");
+        if (newAbsQuantity <= 0) throw new InvalidOperationException("Số lượng phải lớn hơn 0.");
+        if (newWarehouseId <= 0 || newLocationId <= 0) throw new InvalidOperationException("Vui lòng chọn Kho và Vị trí lưu trữ hợp lệ.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+        try
+        {
+            return Tx((c, t) =>
+            {
+                RequireManageInventoryStock(c, t, effActor);
+                var highPriv = IsMainOrOwnerOrAdmin(c, t, effActor);
+
+                var cur = QueryTx(c, t, @"SELECT q.id, COALESCE(q.document_no,''), q.product_id, q.warehouse_id, q.location_id, q.delta_qty,
+                        COALESCE(q.movement_type,''), COALESCE(q.ref_type,''), COALESCE(q.ref_id,0), COALESCE(q.note,''), COALESCE(q.occurred_at,''),
+                        COALESCE(p.sku,''), COALESCE(p.name,''), COALESCE(w.name,''), COALESCE(l.name,'')
+                    FROM quantity_movements q
+                    JOIN products p ON p.id=q.product_id
+                    LEFT JOIN warehouses w ON w.id=q.warehouse_id
+                    LEFT JOIN warehouse_locations l ON l.id=q.location_id
+                    WHERE q.id=$id AND q.deleted_at IS NULL",
+                    r => (Id: L(r, 0), Doc: S(r, 1), ProdId: L(r, 2), WhId: L(r, 3), LocId: L(r, 4), Delta: L(r, 5),
+                          Type: S(r, 6), RefType: S(r, 7), RefId: L(r, 8), Note: S(r, 9), Occ: S(r, 10),
+                          Sku: S(r, 11), ProdName: S(r, 12), OldWhName: S(r, 13), OldLocName: S(r, 14)),
+                    ("$id", movementId)).SingleOrDefault();
+
+                if (cur.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy phiếu giao dịch số lượng hoặc phiếu đã bị xóa.");
+
+                RequireWarehouseAccessForManager(c, t, effActor, cur.WhId, highPriv);
+                RequireWarehouseAccessForManager(c, t, effActor, newWarehouseId, highPriv);
+
+                var targetLoc = QueryTx(c, t, @"SELECT l.id, w.name, l.name
+                    FROM warehouse_locations l
+                    JOIN warehouses w ON w.id=l.warehouse_id
+                    WHERE l.id=$l AND l.warehouse_id=$w AND l.is_active=1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
+                    r => (Id: L(r, 0), WhName: S(r, 1), LocName: S(r, 2)),
+                    ("$l", newLocationId), ("$w", newWarehouseId)).SingleOrDefault();
+                if (targetLoc.Id == 0)
+                    throw new InvalidOperationException("Vị trí kho đã chọn không thuộc Kho đích hoặc đã ngừng hoạt động.");
+
+                var oldAbs = Math.Abs(cur.Delta);
+                if (cur.RefType is "V7_ORDER" or "V7_ORDER_CANCEL" or "V7_CONSIGN_OUT" or "V7_CONSIGN_RETURN" && cur.RefId > 0)
+                {
+                    var ord = QueryTx(c, t, "SELECT code, status FROM v7_orders WHERE id=$o AND deleted_at IS NULL",
+                        r => (Code: S(r, 0), Status: S(r, 1)), ("$o", cur.RefId)).FirstOrDefault();
+                    if (string.Equals(ord.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase) && newAbsQuantity != oldAbs)
+                        throw new InvalidOperationException($"Giao dịch này gắn với đơn hàng đã hoàn thành ({ord.Code}), không được thay đổi số lượng xuất/nhập ({oldAbs:N0}). Bạn chỉ được đổi Kho / Vị trí hoặc Ghi chú.");
+                }
+
+                var nextDelta = cur.Delta < 0 ? -newAbsQuantity : newAbsQuantity;
+                var sameLoc = cur.WhId == newWarehouseId && cur.LocId == newLocationId;
+                if (sameLoc)
+                {
+                    var curBal = N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", cur.ProdId), ("$w", cur.WhId), ("$l", cur.LocId));
+                    var postBal = curBal - cur.Delta + nextDelta;
+                    if (postBal < 0)
+                        throw new InvalidOperationException($"Không thể chỉnh sửa: Tồn kho tại {cur.OldWhName} / {cur.OldLocName} sẽ bị âm ({postBal:N0}) do hàng đã được xuất cho đơn hàng khác.");
+                }
+                else
+                {
+                    var oldBal = N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", cur.ProdId), ("$w", cur.WhId), ("$l", cur.LocId));
+                    var postOldBal = oldBal - cur.Delta;
+                    if (postOldBal < 0)
+                        throw new InvalidOperationException($"Không thể chuyển phiếu sang kho/vị trí khác: Vị trí cũ ({cur.OldWhName} / {cur.OldLocName}) sẽ bị âm tồn ({postOldBal:N0}) do hàng tại đây đã xuất.");
+
+                    var newBal = N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", cur.ProdId), ("$w", newWarehouseId), ("$l", newLocationId));
+                    var postNewBal = newBal + nextDelta;
+                    if (postNewBal < 0)
+                        throw new InvalidOperationException($"Kho / Vị trí đích ({targetLoc.WhName} / {targetLoc.LocName}) không đủ tồn khả dụng (hiện có {newBal:N0}, cần xuất {Math.Abs(nextDelta):N0}).");
+                }
+
+                var cleanNote = (newNote ?? "").Trim();
+
+                // Đồng bộ công nợ NCC (chứng từ PURCHASE NK-...) nếu đây là phiếu nhập kho RECEIVE và số lượng thay đổi
+                string invSyncNote = "";
+                if (string.Equals(cur.Type, "RECEIVE", StringComparison.OrdinalIgnoreCase) && newAbsQuantity != oldAbs)
+                {
+                    var invId = FindLinkedQuantityPurchaseInvoiceId(c, t, cur.RefType, cur.RefId, cur.ProdId, oldAbs, cur.Occ);
+                    if (invId > 0)
+                    {
+                        var inv = QueryTx(c, t, "SELECT invoice_no, COALESCE(is_locked,0) FROM invoices WHERE id=$i AND deleted_at IS NULL",
+                            r => (No: S(r, 0), Locked: L(r, 1) == 1), ("$i", invId)).FirstOrDefault();
+                        if (inv.Locked && !IsMainDeveloper(c, t, effActor))
+                            throw new InvalidOperationException($"Chứng từ công nợ NCC ({inv.No}) gắn với phiếu nhập này đã chốt số. Vui lòng mở chốt số bên Kế toán trước khi sửa số lượng nhập.");
+
+                        var line = QueryTx(c, t, "SELECT id, unit_price_vnd FROM invoice_lines WHERE invoice_id=$i AND product_id=$p AND deleted_at IS NULL ORDER BY CASE WHEN quantity=$q THEN 0 ELSE 1 END, id DESC LIMIT 1",
+                            r => (Id: L(r, 0), UnitCost: L(r, 1)), ("$i", invId), ("$p", cur.ProdId), ("$q", oldAbs)).FirstOrDefault();
+                        if (line.Id > 0)
+                        {
+                            Exec(c, t, "UPDATE invoice_lines SET quantity=$nq WHERE id=$lid", ("$nq", newAbsQuantity), ("$lid", line.Id));
+                            var nextInvAmt = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                            var paidAmt = N(c, t, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId))
+                                + N(c, t, "SELECT COALESCE(offset_vnd,0) FROM invoices WHERE id=$i", ("$i", invId));
+                            if (paidAmt > nextInvAmt && !IsMainDeveloper(c, t, effActor))
+                                throw new InvalidOperationException($"Chứng từ công nợ NCC ({inv.No}) đã chi {paidAmt:N0} ₫ lớn hơn giá trị mới ({nextInvAmt:N0} ₫). Vui lòng hủy/điều chỉnh phiếu chi trước.");
+                            Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextInvAmt), ("$i", invId));
+                            RecalculateInvoiceSettlementStatus(c, t, invId);
+                            Exec(c, t, "UPDATE quantity_movements SET ref_type=COALESCE(NULLIF(ref_type,''),'PURCHASE_INVOICE'), ref_id=COALESCE(ref_id,$inv) WHERE id=$mid",
+                                ("$inv", invId), ("$mid", cur.Id));
+                            invSyncNote = $" · Đồng bộ công nợ NCC {inv.No} → {nextInvAmt:N0} ₫";
+                        }
+                    }
+                }
+
+                Exec(c, t, @"UPDATE quantity_movements
+                    SET warehouse_id=$w, location_id=$l, delta_qty=$d, note=$n
+                    WHERE id=$id",
+                    ("$w", newWarehouseId), ("$l", newLocationId), ("$d", nextDelta), ("$n", cleanNote), ("$id", cur.Id));
+
+                Log(c, t, "UPDATE_QTY_MOVEMENT", "PRODUCT", cur.ProdId,
+                    $"Sửa phiếu {cur.Doc} [{cur.Sku}]: SL {(cur.Delta > 0 ? "+" : "")}{cur.Delta:N0} → {(nextDelta > 0 ? "+" : "")}{nextDelta:N0}, Vị trí {cur.OldWhName}/{cur.OldLocName} → {targetLoc.WhName}/{targetLoc.LocName}{invSyncNote}");
+
+                return $"Đã cập nhật giao dịch {cur.Doc}: {(nextDelta > 0 ? "+" : "")}{nextDelta:N0} tại {targetLoc.WhName} / {targetLoc.LocName}{invSyncNote}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string AdjustQuantityLocationBalance(long productId, long currentWarehouseId, long currentLocationId, long targetWarehouseId, long targetLocationId, long newQuantity, string? reasonNote, long actorId = 0)
+    {
+        if (productId <= 0) throw new InvalidOperationException("Không tìm thấy sản phẩm.");
+        if (newQuantity < 0) throw new InvalidOperationException("Số lượng tồn kho thực tế không được âm.");
+        if (targetWarehouseId <= 0 || targetLocationId <= 0) throw new InvalidOperationException("Vui lòng chọn Kho và Vị trí đích hợp lệ.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        try
+        {
+            return Tx((c, t) =>
+            {
+                RequireManageInventoryStock(c, t, effActor);
+                var highPriv = IsMainOrOwnerOrAdmin(c, t, effActor);
+                if (currentWarehouseId > 0) RequireWarehouseAccessForManager(c, t, effActor, currentWarehouseId, highPriv);
+                RequireWarehouseAccessForManager(c, t, effActor, targetWarehouseId, highPriv);
+
+                var prod = QueryTx(c, t, "SELECT id, sku, name, is_serialized FROM products WHERE id=$id AND deleted_at IS NULL",
+                    r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2), IsImei: L(r, 3) == 1), ("$id", productId)).SingleOrDefault();
+                if (prod.Id == 0 || prod.IsImei)
+                    throw new InvalidOperationException("Chỉ áp dụng điều chỉnh vị trí/số lượng cho sản phẩm quản lý theo số lượng.");
+
+                var targetLoc = QueryTx(c, t, @"SELECT l.id, w.name, l.name
+                    FROM warehouse_locations l
+                    JOIN warehouses w ON w.id=l.warehouse_id
+                    WHERE l.id=$l AND l.warehouse_id=$w AND l.is_active=1 AND l.deleted_at IS NULL AND w.deleted_at IS NULL",
+                    r => (Id: L(r, 0), WhName: S(r, 1), LocName: S(r, 2)),
+                    ("$l", targetLocationId), ("$w", targetWarehouseId)).SingleOrDefault();
+                if (targetLoc.Id == 0)
+                    throw new InvalidOperationException("Vị trí lưu trữ đích không hợp lệ.");
+
+                var cleanReason = string.IsNullOrWhiteSpace(reasonNote) ? "Điều chỉnh quản lý kho" : reasonNote.Trim();
+                var curBal = (currentWarehouseId > 0 && currentLocationId > 0)
+                    ? N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", productId), ("$w", currentWarehouseId), ("$l", currentLocationId))
+                    : 0;
+
+                var movedLoc = currentWarehouseId > 0 && currentLocationId > 0 && (currentWarehouseId != targetWarehouseId || currentLocationId != targetLocationId);
+                if (movedLoc && curBal > 0)
+                {
+                    Exec(c, t, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,note,actor_user_id)
+                        VALUES('Q-'||lower(hex(randomblob(8))),$p,$w,$l,$d,'TRANSFER_OUT',$n,$u)",
+                        ("$p", productId), ("$w", currentWarehouseId), ("$l", currentLocationId), ("$d", -curBal),
+                        ("$n", $"Chuyển vị trí sang {targetLoc.WhName}/{targetLoc.LocName}: {cleanReason}"), ("$u", effActor));
+                    Exec(c, t, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,note,actor_user_id)
+                        VALUES('Q-'||lower(hex(randomblob(8))),$p,$w,$l,$d,'TRANSFER_IN',$n,$u)",
+                        ("$p", productId), ("$w", targetWarehouseId), ("$l", targetLocationId), ("$d", curBal),
+                        ("$n", $"Nhận chuyển vị trí: {cleanReason}"), ("$u", effActor));
+                }
+
+                var baseAtTarget = movedLoc
+                    ? Math.Max(0, curBal)
+                    : N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", productId), ("$w", targetWarehouseId), ("$l", targetLocationId));
+
+                var diff = movedLoc
+                    ? (newQuantity - Math.Max(0, curBal))
+                    : (newQuantity - baseAtTarget);
+
+                if (diff != 0)
+                {
+                    var afterTarget = N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", productId), ("$w", targetWarehouseId), ("$l", targetLocationId)) + diff;
+                    if (afterTarget < 0)
+                        throw new InvalidOperationException("Số lượng sau điều chỉnh không hợp lệ (tồn vị trí bị âm).");
+
+                    Exec(c, t, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,note,actor_user_id)
+                        VALUES('Q-'||lower(hex(randomblob(8))),$p,$w,$l,$d,'ADJUST',$n,$u)",
+                        ("$p", productId), ("$w", targetWarehouseId), ("$l", targetLocationId), ("$d", diff),
+                        ("$n", $"Điều chỉnh tồn kho ({(diff > 0 ? "+" : "")}{diff:N0}): {cleanReason}"), ("$u", effActor));
+                }
+
+                if (!movedLoc && diff == 0)
+                    return "Số lượng và vị trí kho không thay đổi.";
+
+                Log(c, t, "ADJUST_QTY_LOCATION", "PRODUCT", productId,
+                    $"Điều chỉnh tồn/vị trí [{prod.Sku}]: {curBal:N0} → {newQuantity:N0} tại {targetLoc.WhName}/{targetLoc.LocName} ({cleanReason})");
+
+                return $"Đã cập nhật tồn kho [{prod.Sku}] → {newQuantity:N0} tại {targetLoc.WhName} / {targetLoc.LocName}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string UpdateImeiStockUnit(long stockUnitId, string newImei, long? newWarehouseId, string? newNotes, long actorId = 0)
+    {
+        var cleanImei = (newImei ?? "").Trim();
+        if (stockUnitId <= 0) throw new InvalidOperationException("Không tìm thấy thiết bị IMEI.");
+        if (string.IsNullOrWhiteSpace(cleanImei) || cleanImei.Length > 64)
+            throw new InvalidOperationException("Số IMEI không được để trống và tối đa 64 ký tự.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        try
+        {
+            return Tx((c, t) =>
+            {
+                RequireManageInventoryStock(c, t, effActor);
+                var highPriv = IsMainOrOwnerOrAdmin(c, t, effActor);
+
+                var cur = QueryTx(c, t, @"SELECT u.id, u.product_id, u.imei, u.status, COALESCE(u.warehouse_id,0), COALESCE(u.notes,''), COALESCE(p.sku,''), COALESCE(w.name,'')
+                    FROM stock_units u
+                    JOIN products p ON p.id=u.product_id
+                    LEFT JOIN warehouses w ON w.id=u.warehouse_id
+                    WHERE u.id=$id AND u.deleted_at IS NULL",
+                    r => (Id: L(r, 0), ProdId: L(r, 1), Imei: S(r, 2), Status: S(r, 3), WhId: L(r, 4), Notes: S(r, 5), Sku: S(r, 6), WhName: S(r, 7)),
+                    ("$id", stockUnitId)).SingleOrDefault();
+
+                if (cur.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy thiết bị IMEI hoặc đã bị xóa.");
+
+                if (cur.WhId > 0)
+                    RequireWarehouseAccessForManager(c, t, effActor, cur.WhId, highPriv);
+
+                if (!string.Equals(cleanImei, cur.Imei, StringComparison.OrdinalIgnoreCase))
+                {
+                    var dup = N(c, t, "SELECT COUNT(*) FROM stock_units WHERE id<>$id AND deleted_at IS NULL AND LOWER(TRIM(imei))=LOWER($im)",
+                        ("$id", cur.Id), ("$im", cleanImei));
+                    if (dup > 0)
+                        throw new InvalidOperationException($"Số IMEI '{cleanImei}' đã tồn tại trên một thiết bị khác trong hệ thống.");
+                }
+
+                long? targetWh = cur.WhId > 0 ? cur.WhId : null;
+                string targetWhName = cur.WhName;
+                if (cur.Status == "IN_STOCK" && newWarehouseId is > 0 && newWarehouseId.Value != cur.WhId)
+                {
+                    RequireWarehouseAccessForManager(c, t, effActor, newWarehouseId.Value, highPriv);
+                    targetWhName = QueryTx(c, t, "SELECT name FROM warehouses WHERE id=$w AND deleted_at IS NULL", r => S(r, 0), ("$w", newWarehouseId.Value)).SingleOrDefault() ?? "";
+                    if (string.IsNullOrWhiteSpace(targetWhName))
+                        throw new InvalidOperationException("Kho lưu trữ đã chọn không tồn tại.");
+                    targetWh = newWarehouseId.Value;
+                }
+
+                var cleanNotes = (newNotes ?? "").Trim();
+                Exec(c, t, @"UPDATE stock_units
+                    SET imei=$im, warehouse_id=$w, notes=$n, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_by=$actor
+                    WHERE id=$id",
+                    ("$im", cleanImei), ("$w", targetWh), ("$n", cleanNotes), ("$actor", effActor), ("$id", cur.Id));
+
+                if (!string.Equals(cleanImei, cur.Imei, StringComparison.OrdinalIgnoreCase))
+                {
+                    using (AuditRuntime.AllowCompletedOrderSync())
+                    {
+                        var affectedOrders = QueryTx(c, t, @"SELECT DISTINCT order_id FROM v7_order_lines
+                            WHERE deleted_at IS NULL AND (stock_unit_id=$s OR LOWER(TRIM(COALESCE(imei,'')))=LOWER($oldIm))",
+                            r => L(r, 0), ("$s", cur.Id), ("$oldIm", cur.Imei));
+                        Exec(c, t, @"UPDATE v7_order_lines SET imei=$newIm
+                            WHERE deleted_at IS NULL AND (stock_unit_id=$s OR LOWER(TRIM(COALESCE(imei,'')))=LOWER($oldIm))",
+                            ("$newIm", cleanImei), ("$s", cur.Id), ("$oldIm", cur.Imei));
+                        foreach (var ordId in affectedOrders)
+                            RecalculateV7OrderHeaderFromLines(c, t, ordId);
+                    }
+                }
+
+                Log(c, t, "UPDATE_IMEI_STOCK", "PRODUCT", cur.ProdId,
+                    $"Sửa IMEI [{cur.Sku}]: {cur.Imei} → {cleanImei}, Kho: {cur.WhName} → {targetWhName}");
+
+                return $"Đã cập nhật thiết bị IMEI {cleanImei}{(cur.Status == "IN_STOCK" && !string.IsNullOrWhiteSpace(targetWhName) ? $" (Kho: {targetWhName})" : "")}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string SoftDeleteQuantityMovement(long movementId, long actorId = 0)
+    {
+        if (movementId <= 0) throw new InvalidOperationException("Không tìm thấy giao dịch số lượng.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+        try
+        {
+            return Tx((c, t) =>
+            {
+                RequireManageInventoryStock(c, t, effActor);
+                var highPriv = IsMainOrOwnerOrAdmin(c, t, effActor);
+
+                var cur = QueryTx(c, t, @"SELECT q.id, COALESCE(q.document_no,''), q.product_id, q.warehouse_id, q.location_id, q.delta_qty,
+                        COALESCE(q.movement_type,''), COALESCE(q.ref_type,''), COALESCE(q.ref_id,0), COALESCE(q.occurred_at,''),
+                        COALESCE(p.sku,''), COALESCE(w.name,''), COALESCE(l.name,'')
+                    FROM quantity_movements q
+                    JOIN products p ON p.id=q.product_id
+                    LEFT JOIN warehouses w ON w.id=q.warehouse_id
+                    LEFT JOIN warehouse_locations l ON l.id=q.location_id
+                    WHERE q.id=$id AND q.deleted_at IS NULL",
+                    r => (Id: L(r, 0), Doc: S(r, 1), ProdId: L(r, 2), WhId: L(r, 3), LocId: L(r, 4), Delta: L(r, 5),
+                          Type: S(r, 6), RefType: S(r, 7), RefId: L(r, 8), Occ: S(r, 9),
+                          Sku: S(r, 10), WhName: S(r, 11), LocName: S(r, 12)),
+                    ("$id", movementId)).SingleOrDefault();
+
+                if (cur.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy phiếu giao dịch số lượng hoặc phiếu đã được xóa.");
+
+                RequireWarehouseAccessForManager(c, t, effActor, cur.WhId, highPriv);
+
+                // Ràng buộc 1: Không cho phép xóa mềm nếu giao dịch gắn với Đơn hàng đã hoàn thành
+                if (cur.RefType is "V7_ORDER" or "V7_ORDER_CANCEL" or "V7_CONSIGN_OUT" or "V7_CONSIGN_RETURN" && cur.RefId > 0)
+                {
+                    var ord = QueryTx(c, t, "SELECT code, status FROM v7_orders WHERE id=$o AND deleted_at IS NULL",
+                        r => (Code: S(r, 0), Status: S(r, 1)), ("$o", cur.RefId)).FirstOrDefault();
+                    if (string.Equals(ord.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"Không thể xóa mềm: Giao dịch {cur.Doc} gắn với Đơn hàng đã hoàn thành ({ord.Code}). Quy tắc bảo toàn dữ liệu không cho phép xóa khi có đơn hoàn thành.");
+                    if (!string.IsNullOrWhiteSpace(ord.Code) && !string.Equals(ord.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"Giao dịch {cur.Doc} đang gắn với Đơn hàng {ord.Code} ({ord.Status}). Vui lòng hủy đơn hàng trước khi xóa phiếu kho.");
+                }
+
+                // Ràng buộc 2: Nếu xóa phiếu dương (+RECEIVE / +TRANSFER_IN / +ADJUST) làm âm tồn kho vị trí (do đã xuất cho đơn hàng hoàn thành) -> chặn!
+                if (cur.Delta > 0)
+                {
+                    var curLocBal = N(c, t, "SELECT COALESCE(SUM(delta_qty),0) FROM quantity_movements WHERE product_id=$p AND warehouse_id=$w AND location_id=$l AND deleted_at IS NULL",
+                        ("$p", cur.ProdId), ("$w", cur.WhId), ("$l", cur.LocId));
+                    var postBal = curLocBal - cur.Delta;
+                    if (postBal < 0)
+                        throw new InvalidOperationException($"Không thể xóa mềm phiếu {cur.Doc} (+{cur.Delta:N0}): Một phần hoặc toàn bộ lô hàng này đã được xuất cho đơn hàng, nếu xóa tồn kho tại {cur.WhName}/{cur.LocName} sẽ bị âm ({postBal:N0}).");
+                }
+
+                var now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+                string invMsg = "";
+
+                if (string.Equals(cur.Type, "RECEIVE", StringComparison.OrdinalIgnoreCase) && cur.Delta > 0)
+                {
+                    var invId = FindLinkedQuantityPurchaseInvoiceId(c, t, cur.RefType, cur.RefId, cur.ProdId, Math.Abs(cur.Delta), cur.Occ);
+                    if (invId > 0)
+                    {
+                        var inv = QueryTx(c, t, "SELECT invoice_no, COALESCE(is_locked,0) FROM invoices WHERE id=$i AND deleted_at IS NULL",
+                            r => (No: S(r, 0), Locked: L(r, 1) == 1), ("$i", invId)).FirstOrDefault();
+                        if (inv.Locked)
+                            throw new InvalidOperationException($"Chứng từ công nợ NCC ({inv.No}) của phiếu nhập này đã chốt số, không thể xóa mềm.");
+                        var paidAmt = N(c, t, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId))
+                            + N(c, t, "SELECT COALESCE(offset_vnd,0) FROM invoices WHERE id=$i", ("$i", invId));
+                        if (paidAmt > 0)
+                            throw new InvalidOperationException($"Chứng từ công nợ NCC ({inv.No}) của phiếu nhập này đã chi {paidAmt:N0} ₫. Vui lòng hủy thu/chi bên Kế toán trước khi xóa mềm phiếu nhập.");
+
+                        Exec(c, t, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND product_id=$p AND deleted_at IS NULL",
+                            ("$now", now), ("$actor", effActor), ("$i", invId), ("$p", cur.ProdId));
+                        var remLines = N(c, t, "SELECT COUNT(*) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                        if (remLines == 0)
+                        {
+                            Exec(c, t, "UPDATE invoices SET status='VOID', deleted_at=$now, deleted_by=$actor WHERE id=$i",
+                                ("$now", now), ("$actor", effActor), ("$i", invId));
+                            invMsg = $" · Đã hủy chứng từ công nợ NCC {inv.No}";
+                        }
+                        else
+                        {
+                            var nextAmt = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                            Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", invId));
+                            RecalculateInvoiceSettlementStatus(c, t, invId);
+                            invMsg = $" · Đã cập nhật chứng từ NCC {inv.No} → {nextAmt:N0} ₫";
+                        }
+                    }
+                }
+
+                Exec(c, t, "UPDATE quantity_movements SET deleted_at=$now, deleted_by=$actor WHERE id=$id AND deleted_at IS NULL",
+                    ("$now", now), ("$actor", effActor), ("$id", cur.Id));
+
+                Log(c, t, "SOFT_DELETE_QTY_MOVEMENT", "PRODUCT", cur.ProdId,
+                    $"Xóa mềm phiếu kho {cur.Doc} [{cur.Sku}] ({(cur.Delta > 0 ? "+" : "")}{cur.Delta:N0} tại {cur.WhName}/{cur.LocName}){invMsg}");
+
+                return $"Đã xóa mềm phiếu giao dịch {cur.Doc}{invMsg}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string SoftDeleteImeiStockUnit(long stockUnitId, long actorId = 0)
+    {
+        if (stockUnitId <= 0) throw new InvalidOperationException("Không tìm thấy thiết bị IMEI.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        try
+        {
+            return Tx((c, t) =>
+            {
+                RequireManageInventoryStock(c, t, effActor);
+                var highPriv = IsMainOrOwnerOrAdmin(c, t, effActor);
+
+                var cur = QueryTx(c, t, @"SELECT u.id, u.product_id, u.imei, u.status, COALESCE(u.warehouse_id,0), COALESCE(p.sku,'')
+                    FROM stock_units u
+                    JOIN products p ON p.id=u.product_id
+                    WHERE u.id=$id AND u.deleted_at IS NULL",
+                    r => (Id: L(r, 0), ProdId: L(r, 1), Imei: S(r, 2), Status: S(r, 3), WhId: L(r, 4), Sku: S(r, 5)),
+                    ("$id", stockUnitId)).SingleOrDefault();
+
+                if (cur.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy thiết bị IMEI hoặc thiết bị đã bị xóa.");
+
+                if (cur.WhId > 0)
+                    RequireWarehouseAccessForManager(c, t, effActor, cur.WhId, highPriv);
+
+                var compOrderCode = QueryTx(c, t, @"SELECT o.code
+                    FROM v7_order_lines l
+                    JOIN v7_orders o ON o.id=l.order_id
+                    WHERE l.deleted_at IS NULL AND o.deleted_at IS NULL AND o.status='COMPLETED'
+                      AND (l.stock_unit_id=$s OR LOWER(TRIM(COALESCE(l.imei,'')))=LOWER($im))
+                    ORDER BY o.id DESC LIMIT 1",
+                    r => S(r, 0), ("$s", cur.Id), ("$im", cur.Imei)).FirstOrDefault() ?? "";
+
+                var hasAct = N(c, t, "SELECT COUNT(*) FROM activations WHERE stock_unit_id=$s AND deleted_at IS NULL", ("$s", cur.Id)) > 0;
+                if (cur.Status == "INSTALLED" || hasAct || !string.IsNullOrWhiteSpace(compOrderCode))
+                {
+                    var ordPart = !string.IsNullOrWhiteSpace(compOrderCode) ? $" (Đơn hoàn thành: {compOrderCode})" : "";
+                    throw new InvalidOperationException($"Không thể xóa mềm: Thiết bị IMEI {cur.Imei} đã phát sinh đơn hàng hoàn thành / đã kích hoạt lắp đặt{ordPart}.");
+                }
+
+                if (cur.Status is "CONSIGNED" or "TECHNICIAN")
+                    throw new InvalidOperationException($"Thiết bị IMEI {cur.Imei} đang ở trạng thái Ký gửi / Kỹ thuật giữ. Vui lòng thu hồi về kho trước khi xóa mềm.");
+
+                var activeOrderCode = QueryTx(c, t, @"SELECT o.code
+                    FROM v7_order_lines l
+                    JOIN v7_orders o ON o.id=l.order_id
+                    WHERE l.deleted_at IS NULL AND o.deleted_at IS NULL AND o.status<>'CANCELLED'
+                      AND (l.stock_unit_id=$s OR LOWER(TRIM(COALESCE(l.imei,'')))=LOWER($im))
+                    ORDER BY o.id DESC LIMIT 1",
+                    r => S(r, 0), ("$s", cur.Id), ("$im", cur.Imei)).FirstOrDefault() ?? "";
+                if (!string.IsNullOrWhiteSpace(activeOrderCode))
+                    throw new InvalidOperationException($"Thiết bị IMEI {cur.Imei} đang gắn với đơn hàng {activeOrderCode}. Vui lòng hủy / gỡ khỏi đơn trước khi xóa mềm.");
+
+                var recvTx = QueryTx(c, t, @"SELECT tx.id, tx.code, COALESCE(tl.unit_cost_snapshot_vnd,0)
+                    FROM inventory_transaction_lines tl
+                    JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                    WHERE tl.stock_unit_id=$s AND tl.deleted_at IS NULL AND tx.deleted_at IS NULL AND tx.movement_type='RECEIVE'
+                    ORDER BY tl.id DESC LIMIT 1",
+                    r => (TxId: L(r, 0), Code: S(r, 1), Cost: L(r, 2)), ("$s", cur.Id)).FirstOrDefault();
+
+                var now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+                string invMsg = "";
+                if (recvTx.TxId > 0 && !string.IsNullOrWhiteSpace(recvTx.Code))
+                {
+                    var inv = QueryTx(c, t, @"SELECT id, invoice_no, amount_vnd, COALESCE(is_locked,0)
+                        FROM invoices
+                        WHERE deleted_at IS NULL AND invoice_type='PURCHASE'
+                          AND (notes LIKE '%(' || $code || ')%' OR EXISTS (SELECT 1 FROM invoice_lines il WHERE il.invoice_id=invoices.id AND il.deleted_at IS NULL AND il.description LIKE '%(' || $code || ')%'))
+                        ORDER BY id DESC LIMIT 1",
+                        r => (Id: L(r, 0), No: S(r, 1), Amt: L(r, 2), Locked: L(r, 3) == 1),
+                        ("$code", recvTx.Code)).FirstOrDefault();
+                    if (inv.Id > 0)
+                    {
+                        if (inv.Locked)
+                            throw new InvalidOperationException($"Chứng từ công nợ NCC ({inv.No}) của lô nhập {recvTx.Code} đã chốt số, không thể xóa mềm IMEI này.");
+                        var paidAmt = N(c, t, "SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", inv.Id))
+                            + N(c, t, "SELECT COALESCE(offset_vnd,0) FROM invoices WHERE id=$i", ("$i", inv.Id));
+                        var line = QueryTx(c, t, "SELECT id, quantity, unit_price_vnd FROM invoice_lines WHERE invoice_id=$i AND product_id=$p AND deleted_at IS NULL ORDER BY id DESC LIMIT 1",
+                            r => (Id: L(r, 0), Qty: L(r, 1), Price: L(r, 2)), ("$i", inv.Id), ("$p", cur.ProdId)).FirstOrDefault();
+                        if (line.Id > 0)
+                        {
+                            var deduct = line.Price > 0 ? line.Price : recvTx.Cost;
+                            var nextInvAmt = Math.Max(0, inv.Amt - deduct);
+                            if (paidAmt > nextInvAmt)
+                                throw new InvalidOperationException($"Chứng từ công nợ NCC ({inv.No}) đã chi {paidAmt:N0} ₫ lớn hơn công nợ còn lại ({nextInvAmt:N0} ₫). Vui lòng hủy thu/chi bên Kế toán trước.");
+                            if (line.Qty <= 1 && nextInvAmt == 0)
+                            {
+                                Exec(c, t, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND deleted_at IS NULL",
+                                    ("$now", now), ("$actor", effActor), ("$i", inv.Id));
+                                Exec(c, t, "UPDATE invoices SET status='VOID', deleted_at=$now, deleted_by=$actor WHERE id=$i",
+                                    ("$now", now), ("$actor", effActor), ("$i", inv.Id));
+                                invMsg = $" · Đã hủy chứng từ công nợ NCC {inv.No}";
+                            }
+                            else
+                            {
+                                if (line.Qty > 1)
+                                    Exec(c, t, "UPDATE invoice_lines SET quantity=quantity-1 WHERE id=$lid", ("$lid", line.Id));
+                                else
+                                    Exec(c, t, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE id=$lid", ("$now", now), ("$actor", effActor), ("$lid", line.Id));
+                                Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextInvAmt), ("$i", inv.Id));
+                                RecalculateInvoiceSettlementStatus(c, t, inv.Id);
+                                invMsg = $" · Đã giảm công nợ NCC {inv.No} còn {nextInvAmt:N0} ₫";
+                            }
+                        }
+                    }
+                }
+
+                var affectedTxIds = QueryTx(c, t, "SELECT DISTINCT transaction_id FROM inventory_transaction_lines WHERE stock_unit_id=$s AND deleted_at IS NULL",
+                    r => L(r, 0), ("$s", cur.Id));
+                Exec(c, t, "UPDATE inventory_transaction_lines SET deleted_at=$now, deleted_by=$actor WHERE stock_unit_id=$s AND deleted_at IS NULL",
+                    ("$now", now), ("$actor", effActor), ("$s", cur.Id));
+                foreach (var txId in affectedTxIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM inventory_transaction_lines WHERE transaction_id=$t AND deleted_at IS NULL", ("$t", txId)) == 0)
+                        Exec(c, t, "UPDATE inventory_transactions SET deleted_at=$now, deleted_by=$actor WHERE id=$t AND deleted_at IS NULL",
+                            ("$now", now), ("$actor", effActor), ("$t", txId));
+                }
+
+                var archivedImei = $"{cur.Imei}#DEL#{cur.Id}";
+                Exec(c, t, "UPDATE stock_units SET imei=$im, deleted_at=$now, deleted_by=$actor, updated_at=$now, updated_by=$actor WHERE id=$id",
+                    ("$im", archivedImei), ("$now", now), ("$actor", effActor), ("$id", cur.Id));
+
+                Log(c, t, "SOFT_DELETE_IMEI_STOCK", "PRODUCT", cur.ProdId,
+                    $"Xóa mềm IMEI {cur.Imei} [{cur.Sku}]{invMsg}");
+
+                return $"Đã xóa mềm thiết bị IMEI {cur.Imei}{invMsg}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string SoftDeleteProductFromInventory(long productId, long actorId = 0)
+    {
+        if (productId <= 0) throw new InvalidOperationException("Không tìm thấy sản phẩm.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        try
+        {
+            return Tx((c, t) =>
+            {
+                RequireManageInventoryStock(c, t, effActor);
+
+                var prod = QueryTx(c, t, "SELECT id, sku, name FROM products WHERE id=$id AND deleted_at IS NULL",
+                    r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2)), ("$id", productId)).SingleOrDefault();
+                if (prod.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy sản phẩm hoặc sản phẩm đã được xóa.");
+
+                var completedCodes = QueryTx(c, t, @"SELECT DISTINCT o.code
+                    FROM v7_orders o
+                    LEFT JOIN v7_order_lines l ON l.order_id=o.id AND l.deleted_at IS NULL
+                    WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (o.product_id=$p OR l.product_id=$p)
+                    ORDER BY o.id DESC LIMIT 10",
+                    r => S(r, 0), ("$p", productId));
+                if (completedCodes.Count > 0)
+                {
+                    var totalComp = N(c, t, @"SELECT COUNT(DISTINCT o.id)
+                        FROM v7_orders o
+                        LEFT JOIN v7_order_lines l ON l.order_id=o.id AND l.deleted_at IS NULL
+                        WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (o.product_id=$p OR l.product_id=$p)", ("$p", productId));
+                    throw new InvalidOperationException($"Không thể xóa mềm sản phẩm [{prod.Sku}] {prod.Name}: Sản phẩm đã có {totalComp} đơn hàng ĐÃ HOÀN THÀNH ({string.Join(", ", completedCodes.Take(5))}{(totalComp > 5 ? "..." : "")}).");
+                }
+
+                var activeActCount = N(c, t, "SELECT COUNT(*) FROM activations WHERE product_id=$p AND deleted_at IS NULL", ("$p", productId));
+                if (activeActCount > 0)
+                    throw new InvalidOperationException($"Không thể xóa mềm sản phẩm [{prod.Sku}]: Đang có {activeActCount} thiết bị đã kích hoạt hiệu lực.");
+
+                var openOrders = QueryTx(c, t, @"SELECT DISTINCT o.code
+                    FROM v7_orders o
+                    LEFT JOIN v7_order_lines l ON l.order_id=o.id AND l.deleted_at IS NULL
+                    WHERE o.deleted_at IS NULL AND o.status NOT IN ('COMPLETED','CANCELLED') AND (o.product_id=$p OR l.product_id=$p)
+                    ORDER BY o.id DESC LIMIT 5",
+                    r => S(r, 0), ("$p", productId));
+                if (openOrders.Count > 0)
+                    throw new InvalidOperationException($"Sản phẩm [{prod.Sku}] đang nằm trong đơn hàng đang xử lý ({string.Join(", ", openOrders)}). Vui lòng hủy đơn hàng trước khi xóa mềm sản phẩm.");
+
+                // Kiểm tra công nợ NCC gắn với sản phẩm chưa thanh toán/chưa chốt số
+                var lockedOrPaidInv = QueryTx(c, t, @"SELECT i.invoice_no
+                    FROM invoices i
+                    JOIN invoice_lines il ON il.invoice_id=i.id AND il.deleted_at IS NULL
+                    WHERE i.deleted_at IS NULL AND il.product_id=$p
+                      AND (COALESCE(i.is_locked,0)=1
+                           OR COALESCE(i.offset_vnd,0)>0
+                           OR EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.invoice_id=i.id AND pa.deleted_at IS NULL))
+                    LIMIT 3",
+                    r => S(r, 0), ("$p", productId));
+                if (lockedOrPaidInv.Count > 0)
+                    throw new InvalidOperationException($"Sản phẩm [{prod.Sku}] đang gắn với chứng từ công nợ đã chốt số hoặc đã thanh toán ({string.Join(", ", lockedOrPaidInv)}). Không thể xóa mềm.");
+
+                var now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+
+                // Dọn mềm chứng từ PURCHASE chưa thanh toán của riêng sản phẩm này
+                var openInvIds = QueryTx(c, t, @"SELECT DISTINCT i.id
+                    FROM invoices i
+                    JOIN invoice_lines il ON il.invoice_id=i.id AND il.deleted_at IS NULL
+                    WHERE i.deleted_at IS NULL AND il.product_id=$p",
+                    r => L(r, 0), ("$p", productId));
+                foreach (var invId in openInvIds)
+                {
+                    Exec(c, t, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND product_id=$p AND deleted_at IS NULL",
+                        ("$now", now), ("$actor", effActor), ("$i", invId), ("$p", productId));
+                    if (N(c, t, "SELECT COUNT(*) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId)) == 0)
+                        Exec(c, t, "UPDATE invoices SET status='VOID', deleted_at=$now, deleted_by=$actor WHERE id=$i",
+                            ("$now", now), ("$actor", effActor), ("$i", invId));
+                    else
+                    {
+                        var nextAmt = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                        Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", invId));
+                        RecalculateInvoiceSettlementStatus(c, t, invId);
+                    }
+                }
+
+                // Dọn mềm tồn kho IMEI, phiếu nhập IMEI và sổ số lượng
+                var txIds = QueryTx(c, t, "SELECT DISTINCT transaction_id FROM inventory_transaction_lines WHERE product_id=$p AND deleted_at IS NULL",
+                    r => L(r, 0), ("$p", productId));
+                Exec(c, t, "UPDATE inventory_transaction_lines SET deleted_at=$now, deleted_by=$actor WHERE product_id=$p AND deleted_at IS NULL",
+                    ("$now", now), ("$actor", effActor), ("$p", productId));
+                foreach (var txId in txIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM inventory_transaction_lines WHERE transaction_id=$t AND deleted_at IS NULL", ("$t", txId)) == 0)
+                        Exec(c, t, "UPDATE inventory_transactions SET deleted_at=$now, deleted_by=$actor WHERE id=$t AND deleted_at IS NULL",
+                            ("$now", now), ("$actor", effActor), ("$t", txId));
+                }
+
+                Exec(c, t, "UPDATE stock_units SET imei=imei||'#DEL#'||id, deleted_at=$now, deleted_by=$actor WHERE product_id=$p AND deleted_at IS NULL",
+                    ("$now", now), ("$actor", effActor), ("$p", productId));
+                Exec(c, t, "UPDATE quantity_movements SET deleted_at=$now, deleted_by=$actor WHERE product_id=$p AND deleted_at IS NULL",
+                    ("$now", now), ("$actor", effActor), ("$p", productId));
+                Exec(c, t, "UPDATE products SET is_active=0, deleted_at=$now, deleted_by=$actor WHERE id=$p AND deleted_at IS NULL",
+                    ("$now", now), ("$actor", effActor), ("$p", productId));
+
+                Log(c, t, "SOFT_DELETE_PRODUCT", "PRODUCT", productId,
+                    $"Xóa mềm sản phẩm & tồn kho [{prod.Sku}] {prod.Name}");
+
+                return $"Đã xóa mềm sản phẩm [{prod.Sku}] {prod.Name} và toàn bộ tồn kho chưa phát sinh đơn hoàn thành.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // TÍNH NĂNG ẨN CHỈ DÀNH CHO ROLE MAIN (XÓA CỨNG TOÀN BỘ LUỒNG & XEM LOG SP)
+    // -------------------------------------------------------------------------
+
+    private void RequireMainRole(long actorId)
+    {
+        if (!IsMainDeveloperUser(actorId))
+            throw new InvalidOperationException("Chức năng này chỉ dành riêng cho tài khoản quản trị cấp cao (Main).");
+    }
+
+    public ProductCascadeImpactVm GetProductCascadeImpact(long productId, long actorId = 0)
+    {
+        var effActor = actorId > 0 ? actorId : ActorId;
+        RequireMainRole(effActor);
+
+        using var c = Open();
+        var p = Query(c, "SELECT id, sku, name, is_serialized FROM products WHERE id=$id",
+            r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2), IsImei: L(r, 3) == 1), ("$id", productId)).SingleOrDefault();
+        if (p.Id == 0)
+            throw new InvalidOperationException("Không tìm thấy sản phẩm trong cơ sở dữ liệu.");
+
+        var stockUnits = N(c, null, "SELECT COUNT(*) FROM stock_units WHERE product_id=$p", ("$p", productId));
+        var qtyMoves = N(c, null, "SELECT COUNT(*) FROM quantity_movements WHERE product_id=$p", ("$p", productId));
+        var invTxs = N(c, null, "SELECT COUNT(DISTINCT transaction_id) FROM inventory_transaction_lines WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)", ("$p", productId));
+        var orders = N(c, null, @"SELECT COUNT(DISTINCT o.id)
+            FROM v7_orders o
+            LEFT JOIN v7_order_lines l ON l.order_id=o.id
+            WHERE o.product_id=$p OR l.product_id=$p
+               OR o.id IN (SELECT COALESCE(v7_order_id,0) FROM activations WHERE product_id=$p)
+               OR o.id IN (SELECT COALESCE(r.v7_order_id,0) FROM renewals r JOIN activations a ON a.id=r.activation_id WHERE a.product_id=$p)",
+            ("$p", productId));
+        var compOrders = N(c, null, @"SELECT COUNT(DISTINCT o.id)
+            FROM v7_orders o
+            LEFT JOIN v7_order_lines l ON l.order_id=o.id
+            WHERE o.status='COMPLETED' AND o.deleted_at IS NULL
+              AND (o.product_id=$p OR l.product_id=$p
+                   OR o.id IN (SELECT COALESCE(v7_order_id,0) FROM activations WHERE product_id=$p)
+                   OR o.id IN (SELECT COALESCE(r.v7_order_id,0) FROM renewals r JOIN activations a ON a.id=r.activation_id WHERE a.product_id=$p))",
+            ("$p", productId));
+        var acts = N(c, null, "SELECT COUNT(*) FROM activations WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)", ("$p", productId));
+        var rens = N(c, null, "SELECT COUNT(*) FROM renewals WHERE activation_id IN (SELECT id FROM activations WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p))", ("$p", productId));
+        var invs = N(c, null, @"SELECT COUNT(DISTINCT i.id)
+            FROM invoices i
+            LEFT JOIN invoice_lines il ON il.invoice_id=i.id
+            WHERE il.product_id=$p
+               OR i.v7_order_id IN (SELECT o.id FROM v7_orders o LEFT JOIN v7_order_lines l ON l.order_id=o.id WHERE o.product_id=$p OR l.product_id=$p)
+               OR i.renewal_id IN (SELECT id FROM renewals WHERE activation_id IN (SELECT id FROM activations WHERE product_id=$p))",
+            ("$p", productId));
+        var pays = N(c, null, @"SELECT COUNT(DISTINCT pa.payment_id)
+            FROM payment_allocations pa
+            WHERE pa.invoice_id IN (
+                SELECT DISTINCT i.id FROM invoices i LEFT JOIN invoice_lines il ON il.invoice_id=i.id
+                WHERE il.product_id=$p
+                   OR i.v7_order_id IN (SELECT o.id FROM v7_orders o LEFT JOIN v7_order_lines l ON l.order_id=o.id WHERE o.product_id=$p OR l.product_id=$p)
+                   OR i.renewal_id IN (SELECT id FROM renewals WHERE activation_id IN (SELECT id FROM activations WHERE product_id=$p))
+            )", ("$p", productId));
+
+        return new ProductCascadeImpactVm(p.Id, p.Sku, p.Name, p.IsImei, stockUnits, qtyMoves, invTxs, orders, compOrders, acts, rens, invs, pays);
+    }
+
+    private static void HardDeleteInvoiceTx(SqliteConnection c, SqliteTransaction t, long invId)
+    {
+        if (invId <= 0) return;
+        var payIds = QueryAny(c, t, "SELECT payment_id FROM payment_allocations WHERE invoice_id=$i", r => L(r, 0), ("$i", invId));
+        Exec(c, t, "DELETE FROM payment_allocations WHERE invoice_id=$i", ("$i", invId));
+        foreach (var pid in payIds.Distinct())
+        {
+            if (N(c, t, "SELECT COUNT(*) FROM payment_allocations WHERE payment_id=$p", ("$p", pid)) == 0)
+                Exec(c, t, "DELETE FROM payments WHERE id=$p", ("$p", pid));
+        }
+        Exec(c, t, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", invId));
+        Exec(c, t, "DELETE FROM invoices WHERE id=$i", ("$i", invId));
+    }
+
+    private static void HardDeleteOrderCompletelyTx(SqliteConnection c, SqliteTransaction t, long orderId)
+    {
+        if (orderId <= 0) return;
+        var ordInvIds = QueryAny(c, t, "SELECT id FROM invoices WHERE v7_order_id=$o", r => L(r, 0), ("$o", orderId));
+        foreach (var invId in ordInvIds)
+            HardDeleteInvoiceTx(c, t, invId);
+
+        var ordPayIds = QueryAny(c, t, "SELECT id FROM payments WHERE v7_order_id=$o", r => L(r, 0), ("$o", orderId));
+        foreach (var pid in ordPayIds)
+        {
+            if (N(c, t, "SELECT COUNT(*) FROM payment_allocations WHERE payment_id=$p", ("$p", pid)) == 0)
+                Exec(c, t, "DELETE FROM payments WHERE id=$p", ("$p", pid));
+            else
+                Exec(c, t, "UPDATE payments SET v7_order_id=NULL WHERE id=$p", ("$p", pid));
+        }
+
+        Exec(c, t, "UPDATE stock_units SET consigned_order_id=NULL WHERE consigned_order_id=$o", ("$o", orderId));
+        Exec(c, t, "UPDATE v7_orders SET parent_consignment_order_id=NULL WHERE parent_consignment_order_id=$o", ("$o", orderId));
+        Exec(c, t, "UPDATE v7_order_lines SET consumed_by_order_id=NULL WHERE consumed_by_order_id=$o", ("$o", orderId));
+        Exec(c, t, "UPDATE activations SET v7_order_id=NULL WHERE v7_order_id=$o", ("$o", orderId));
+        Exec(c, t, "UPDATE renewals SET v7_order_id=NULL WHERE v7_order_id=$o", ("$o", orderId));
+        Exec(c, t, "DELETE FROM v7_stock_effects WHERE order_id=$o", ("$o", orderId));
+        Exec(c, t, "DELETE FROM quantity_movements WHERE ref_type IN ('V7_ORDER','V7_ORDER_CANCEL','V7_CONSIGN_OUT','V7_CONSIGN_RETURN') AND ref_id=$o", ("$o", orderId));
+        Exec(c, t, "UPDATE v7_orders SET status='CANCELLED' WHERE id=$o AND status='COMPLETED'", ("$o", orderId));
+        Exec(c, t, "DELETE FROM v7_order_events WHERE order_id=$o", ("$o", orderId));
+        Exec(c, t, "DELETE FROM v7_order_lines WHERE order_id=$o", ("$o", orderId));
+        Exec(c, t, "DELETE FROM v7_orders WHERE id=$o", ("$o", orderId));
+    }
+
+    public string HardDeleteQuantityMovementCascade(long movementId, long actorId = 0)
+    {
+        var effActor = actorId > 0 ? actorId : ActorId;
+        RequireMainRole(effActor);
+
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+        try
+        {
+            return Tx((c, t) =>
+            {
+                var cur = QueryTx(c, t, @"SELECT q.id, COALESCE(q.document_no,''), q.product_id, q.delta_qty,
+                        COALESCE(q.movement_type,''), COALESCE(q.ref_type,''), COALESCE(q.ref_id,0), COALESCE(q.occurred_at,''), COALESCE(p.sku,'')
+                    FROM quantity_movements q
+                    JOIN products p ON p.id=q.product_id
+                    WHERE q.id=$id",
+                    r => (Id: L(r, 0), Doc: S(r, 1), ProdId: L(r, 2), Delta: L(r, 3),
+                          Type: S(r, 4), RefType: S(r, 5), RefId: L(r, 6), Occ: S(r, 7), Sku: S(r, 8)),
+                    ("$id", movementId)).SingleOrDefault();
+
+                if (cur.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy giao dịch số lượng để xóa cứng.");
+
+                string extraMsg = "";
+                if (cur.RefType is "V7_ORDER" or "V7_ORDER_CANCEL" or "V7_CONSIGN_OUT" or "V7_CONSIGN_RETURN" && cur.RefId > 0)
+                {
+                    var ord = QueryTx(c, t, "SELECT id, code FROM v7_orders WHERE id=$o", r => (Id: L(r, 0), Code: S(r, 1)), ("$o", cur.RefId)).FirstOrDefault();
+                    if (ord.Id > 0)
+                    {
+                        var otherProdId = N(c, t, "SELECT COALESCE((SELECT product_id FROM v7_order_lines WHERE order_id=$o AND product_id<>$p AND deleted_at IS NULL ORDER BY id ASC LIMIT 1), 0)",
+                            ("$o", ord.Id), ("$p", cur.ProdId));
+                        if (otherProdId == 0)
+                        {
+                            HardDeleteOrderCompletelyTx(c, t, ord.Id);
+                            extraMsg = $" · Đã xóa cứng luôn Đơn hàng {ord.Code} và toàn bộ công nợ gắn kèm";
+                        }
+                        else
+                        {
+                            var removedFee = N(c, t, "SELECT COALESCE(SUM(quantity * COALESCE(installer_fee_vnd,0)),0) FROM v7_order_lines WHERE order_id=$o AND product_id=$p AND deleted_at IS NULL",
+                                ("$o", ord.Id), ("$p", cur.ProdId));
+                            Exec(c, t, "DELETE FROM v7_order_lines WHERE order_id=$o AND product_id=$p", ("$o", ord.Id), ("$p", cur.ProdId));
+                            Exec(c, t, "UPDATE v7_orders SET product_id=$np WHERE id=$o AND product_id=$p", ("$np", otherProdId), ("$o", ord.Id), ("$p", cur.ProdId));
+                            RecalculateV7OrderHeaderFromLines(c, t, ord.Id);
+
+                            var saleInvs = QueryTx(c, t, "SELECT id FROM invoices WHERE v7_order_id=$o AND invoice_type='SALE'", r => L(r, 0), ("$o", ord.Id));
+                            foreach (var sinv in saleInvs)
+                            {
+                                Exec(c, t, "DELETE FROM invoice_lines WHERE invoice_id=$i AND product_id=$p", ("$i", sinv), ("$p", cur.ProdId));
+                                var remAmt = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", sinv));
+                                if (remAmt <= 0) HardDeleteInvoiceTx(c, t, sinv);
+                                else
+                                {
+                                    Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", remAmt), ("$i", sinv));
+                                    RecalculateInvoiceSettlementStatus(c, t, sinv);
+                                }
+                            }
+                            if (removedFee > 0)
+                            {
+                                var srvInv = QueryTx(c, t, "SELECT id, amount_vnd FROM invoices WHERE v7_order_id=$o AND invoice_type='SERVICE' ORDER BY id DESC LIMIT 1",
+                                    r => (Id: L(r, 0), Amt: L(r, 1)), ("$o", ord.Id)).FirstOrDefault();
+                                if (srvInv.Id > 0)
+                                {
+                                    var nextFee = Math.Max(0, srvInv.Amt - removedFee);
+                                    if (nextFee <= 0) HardDeleteInvoiceTx(c, t, srvInv.Id);
+                                    else
+                                    {
+                                        Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextFee), ("$i", srvInv.Id));
+                                        Exec(c, t, "UPDATE invoice_lines SET unit_price_vnd=$amt WHERE invoice_id=$i", ("$amt", nextFee), ("$i", srvInv.Id));
+                                        RecalculateInvoiceSettlementStatus(c, t, srvInv.Id);
+                                    }
+                                }
+                            }
+                            extraMsg = $" · Đã gỡ SP [{cur.Sku}] khỏi Đơn {ord.Code} & tính lại công nợ";
+                        }
+                    }
+                }
+                else if (string.Equals(cur.Type, "RECEIVE", StringComparison.OrdinalIgnoreCase) && cur.Delta > 0)
+                {
+                    var invId = FindLinkedQuantityPurchaseInvoiceId(c, t, cur.RefType, cur.RefId, cur.ProdId, Math.Abs(cur.Delta), cur.Occ);
+                    if (invId > 0)
+                    {
+                        var invNo = QueryTx(c, t, "SELECT invoice_no FROM invoices WHERE id=$i", r => S(r, 0), ("$i", invId)).FirstOrDefault() ?? "";
+                        Exec(c, t, "DELETE FROM invoice_lines WHERE invoice_id=$i AND product_id=$p", ("$i", invId), ("$p", cur.ProdId));
+                        if (N(c, t, "SELECT COUNT(*) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId)) == 0)
+                        {
+                            HardDeleteInvoiceTx(c, t, invId);
+                            extraMsg = $" · Đã xóa cứng chứng từ công nợ NCC {invNo}";
+                        }
+                        else
+                        {
+                            var remAmt = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                            Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", remAmt), ("$i", invId));
+                            RecalculateInvoiceSettlementStatus(c, t, invId);
+                            extraMsg = $" · Đã cập nhật lại chứng từ công nợ NCC {invNo}";
+                        }
+                    }
+                }
+
+                Exec(c, t, "DELETE FROM quantity_movements WHERE id=$id", ("$id", cur.Id));
+                return $"[Main] Đã xóa cứng phiếu {cur.Doc} [{cur.Sku}]{extraMsg}.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string HardDeleteImeiStockUnitCascade(long stockUnitId, long actorId = 0)
+    {
+        var effActor = actorId > 0 ? actorId : ActorId;
+        RequireMainRole(effActor);
+
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+        try
+        {
+            var result = Tx((c, t) =>
+            {
+                var cur = QueryTx(c, t, @"SELECT u.id, u.product_id, u.imei, COALESCE(p.sku,'')
+                    FROM stock_units u
+                    JOIN products p ON p.id=u.product_id
+                    WHERE u.id=$id",
+                    r => (Id: L(r, 0), ProdId: L(r, 1), Imei: S(r, 2), Sku: S(r, 3)),
+                    ("$id", stockUnitId)).SingleOrDefault();
+
+                if (cur.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy thiết bị IMEI để xóa cứng.");
+
+                var cleanImei = StripDelSuffix(cur.Imei);
+
+                // 1. Bảo hành gắn với stock_unit
+                Exec(c, t, "DELETE FROM warranty_events WHERE case_id IN (SELECT id FROM warranty_cases WHERE stock_unit_id=$s)", ("$s", cur.Id));
+                Exec(c, t, "DELETE FROM warranty_cases WHERE stock_unit_id=$s", ("$s", cur.Id));
+
+                // 2. Kích hoạt & Gia hạn gắn với stock_unit
+                var actIds = QueryTx(c, t, "SELECT id FROM activations WHERE stock_unit_id=$s", r => L(r, 0), ("$s", cur.Id));
+                foreach (var aid in actIds)
+                {
+                    var renRows = QueryTx(c, t, "SELECT id, amount_vnd, COALESCE(v7_order_id,0), COALESCE(deleted_at,'') FROM renewals WHERE activation_id=$a",
+                        r => (Id: L(r, 0), Amt: L(r, 1), RenOrdId: L(r, 2), DelAt: S(r, 3)), ("$a", aid));
+                    foreach (var ren in renRows)
+                    {
+                        var renInvIds = QueryTx(c, t, "SELECT id FROM invoices WHERE renewal_id=$r", r => L(r, 0), ("$r", ren.Id));
+                        foreach (var invId in renInvIds) HardDeleteInvoiceTx(c, t, invId);
+                        Exec(c, t, "UPDATE v7_order_lines SET renewal_id=NULL, activation_id=NULL WHERE renewal_id=$r OR activation_id=$a", ("$r", ren.Id), ("$a", aid));
+                        Exec(c, t, "DELETE FROM renewals WHERE id=$r", ("$r", ren.Id));
+
+                        if (ren.RenOrdId > 0 && N(c, t, "SELECT COUNT(*) FROM v7_orders WHERE id=$ro", ("$ro", ren.RenOrdId)) > 0)
+                        {
+                            if (N(c, t, "SELECT COUNT(*) FROM renewals WHERE v7_order_id=$ro", ("$ro", ren.RenOrdId)) == 0)
+                            {
+                                HardDeleteOrderCompletelyTx(c, t, ren.RenOrdId);
+                            }
+                            else
+                            {
+                                Exec(c, t, "DELETE FROM v7_order_lines WHERE order_id=$ro AND LOWER(TRIM(COALESCE(imei,'')))=LOWER($im)", ("$ro", ren.RenOrdId), ("$im", cleanImei));
+                                RecalculateV7OrderHeaderFromLines(c, t, ren.RenOrdId);
+                                var grpInvs = QueryTx(c, t, "SELECT id, amount_vnd FROM invoices WHERE v7_order_id=$ro AND invoice_type='RENEWAL'",
+                                    r => (Id: L(r, 0), Amt: L(r, 1)), ("$ro", ren.RenOrdId));
+                                foreach (var ginv in grpInvs)
+                                {
+                                    var nextAmt = string.IsNullOrWhiteSpace(ren.DelAt) ? Math.Max(0, ginv.Amt - ren.Amt) : ginv.Amt;
+                                    if (nextAmt <= 0) HardDeleteInvoiceTx(c, t, ginv.Id);
+                                    else
+                                    {
+                                        Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", ginv.Id));
+                                        RecalculateInvoiceSettlementStatus(c, t, ginv.Id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Exec(c, t, "UPDATE v7_order_lines SET activation_id=NULL WHERE activation_id=$a", ("$a", aid));
+                }
+
+                var linkedOrders = QueryTx(c, t, @"SELECT DISTINCT order_id FROM (
+                    SELECT order_id FROM v7_order_lines WHERE stock_unit_id=$s OR LOWER(TRIM(COALESCE(imei,'')))=LOWER($im)
+                    UNION
+                    SELECT COALESCE(v7_order_id,0) AS order_id FROM activations WHERE stock_unit_id=$s
+                    UNION
+                    SELECT COALESCE(consigned_order_id,0) AS order_id FROM stock_units WHERE id=$s
+                ) WHERE order_id > 0", r => L(r, 0), ("$s", cur.Id), ("$im", cleanImei));
+
+                Exec(c, t, "DELETE FROM v7_stock_effects WHERE stock_unit_id=$s", ("$s", cur.Id));
+                Exec(c, t, "UPDATE v7_order_lines SET stock_unit_id=NULL WHERE stock_unit_id=$s", ("$s", cur.Id));
+                Exec(c, t, "DELETE FROM activations WHERE stock_unit_id=$s", ("$s", cur.Id));
+
+                // 3. Đơn hàng SO7 / TM7 / KG7 liên quan
+                int deletedOrders = 0;
+                foreach (var ordId in linkedOrders)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM v7_orders WHERE id=$o", ("$o", ordId)) == 0) continue;
+                    var matchingLines = QueryTx(c, t, @"SELECT id, quantity, unit_price_vnd, COALESCE(installer_fee_vnd,0), COALESCE(deleted_at,'')
+                        FROM v7_order_lines
+                        WHERE order_id=$o AND (LOWER(TRIM(COALESCE(imei,'')))=LOWER($im) OR (product_id=$p AND (SELECT COUNT(*) FROM v7_order_lines WHERE order_id=$o)=1))",
+                        r => (Id: L(r, 0), Qty: L(r, 1), Price: L(r, 2), Fee: L(r, 3), DelAt: S(r, 4)),
+                        ("$o", ordId), ("$im", cleanImei), ("$p", cur.ProdId));
+
+                    var totalLines = N(c, t, "SELECT COUNT(*) FROM v7_order_lines WHERE order_id=$o AND deleted_at IS NULL", ("$o", ordId));
+                    var activeMatching = matchingLines.Count(x => string.IsNullOrWhiteSpace(x.DelAt));
+
+                    if (totalLines <= Math.Max(1, activeMatching) && N(c, t, "SELECT COUNT(*) FROM v7_order_lines WHERE order_id=$o AND product_id<>$p AND deleted_at IS NULL", ("$o", ordId), ("$p", cur.ProdId)) == 0)
+                    {
+                        HardDeleteOrderCompletelyTx(c, t, ordId);
+                        deletedOrders++;
+                    }
+                    else if (matchingLines.Count > 0)
+                    {
+                        var removedPrice = matchingLines.Where(x => string.IsNullOrWhiteSpace(x.DelAt)).Sum(x => x.Qty * x.Price);
+                        var removedFee = matchingLines.Where(x => string.IsNullOrWhiteSpace(x.DelAt)).Sum(x => x.Qty * x.Fee);
+                        foreach (var ml in matchingLines)
+                            Exec(c, t, "DELETE FROM v7_order_lines WHERE id=$lid", ("$lid", ml.Id));
+
+                        var firstRemProd = N(c, t, "SELECT COALESCE((SELECT product_id FROM v7_order_lines WHERE order_id=$o AND deleted_at IS NULL ORDER BY id ASC LIMIT 1), 0)", ("$o", ordId));
+                        if (firstRemProd > 0)
+                            Exec(c, t, "UPDATE v7_orders SET product_id=$np WHERE id=$o", ("$np", firstRemProd), ("$o", ordId));
+                        RecalculateV7OrderHeaderFromLines(c, t, ordId);
+
+                        if (removedPrice > 0)
+                        {
+                            var saleInv = QueryTx(c, t, "SELECT id, amount_vnd FROM invoices WHERE v7_order_id=$o AND invoice_type='SALE' ORDER BY id DESC LIMIT 1",
+                                r => (Id: L(r, 0), Amt: L(r, 1)), ("$o", ordId)).FirstOrDefault();
+                            if (saleInv.Id > 0)
+                            {
+                                var nextAmt = Math.Max(0, saleInv.Amt - removedPrice);
+                                if (nextAmt <= 0) HardDeleteInvoiceTx(c, t, saleInv.Id);
+                                else
+                                {
+                                    var il = QueryTx(c, t, "SELECT id, quantity FROM invoice_lines WHERE invoice_id=$i AND product_id=$p ORDER BY id DESC LIMIT 1",
+                                        r => (Id: L(r, 0), Qty: L(r, 1)), ("$i", saleInv.Id), ("$p", cur.ProdId)).FirstOrDefault();
+                                    if (il.Id > 0)
+                                    {
+                                        if (il.Qty > 1) Exec(c, t, "UPDATE invoice_lines SET quantity=quantity-1 WHERE id=$id", ("$id", il.Id));
+                                        else Exec(c, t, "DELETE FROM invoice_lines WHERE id=$id", ("$id", il.Id));
+                                    }
+                                    Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", saleInv.Id));
+                                    RecalculateInvoiceSettlementStatus(c, t, saleInv.Id);
+                                }
+                            }
+                        }
+                        if (removedFee > 0)
+                        {
+                            var srvInv = QueryTx(c, t, "SELECT id, amount_vnd FROM invoices WHERE v7_order_id=$o AND invoice_type='SERVICE' ORDER BY id DESC LIMIT 1",
+                                r => (Id: L(r, 0), Amt: L(r, 1)), ("$o", ordId)).FirstOrDefault();
+                            if (srvInv.Id > 0)
+                            {
+                                var nextFee = Math.Max(0, srvInv.Amt - removedFee);
+                                if (nextFee <= 0) HardDeleteInvoiceTx(c, t, srvInv.Id);
+                                else
+                                {
+                                    Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextFee), ("$i", srvInv.Id));
+                                    Exec(c, t, "UPDATE invoice_lines SET unit_price_vnd=$amt WHERE invoice_id=$i", ("$amt", nextFee), ("$i", srvInv.Id));
+                                    RecalculateInvoiceSettlementStatus(c, t, srvInv.Id);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Phiếu nhập / xuất kho IMEI & Công nợ NCC PURCHASE
+                var recvTx = QueryTx(c, t, @"SELECT tx.id, tx.code, COALESCE(tl.unit_cost_snapshot_vnd,0)
+                    FROM inventory_transaction_lines tl
+                    JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+                    WHERE tl.stock_unit_id=$s AND tx.movement_type='RECEIVE'
+                    ORDER BY tl.id DESC LIMIT 1",
+                    r => (TxId: L(r, 0), Code: S(r, 1), Cost: L(r, 2)), ("$s", cur.Id)).FirstOrDefault();
+
+                if (recvTx.TxId > 0 && !string.IsNullOrWhiteSpace(recvTx.Code))
+                {
+                    var purInv = QueryTx(c, t, @"SELECT id, amount_vnd FROM invoices
+                        WHERE invoice_type='PURCHASE' AND (notes LIKE '%(' || $code || ')%' OR EXISTS (SELECT 1 FROM invoice_lines il WHERE il.invoice_id=invoices.id AND il.description LIKE '%(' || $code || ')%'))
+                        ORDER BY id DESC LIMIT 1",
+                        r => (Id: L(r, 0), Amt: L(r, 1)), ("$code", recvTx.Code)).FirstOrDefault();
+                    if (purInv.Id > 0)
+                    {
+                        var line = QueryTx(c, t, "SELECT id, quantity, unit_price_vnd FROM invoice_lines WHERE invoice_id=$i AND product_id=$p ORDER BY id DESC LIMIT 1",
+                            r => (Id: L(r, 0), Qty: L(r, 1), Price: L(r, 2)), ("$i", purInv.Id), ("$p", cur.ProdId)).FirstOrDefault();
+                        if (line.Id > 0)
+                        {
+                            var deduct = line.Price > 0 ? line.Price : recvTx.Cost;
+                            var nextAmt = Math.Max(0, purInv.Amt - deduct);
+                            if (line.Qty <= 1 && nextAmt <= 0)
+                                HardDeleteInvoiceTx(c, t, purInv.Id);
+                            else
+                            {
+                                if (line.Qty > 1) Exec(c, t, "UPDATE invoice_lines SET quantity=quantity-1 WHERE id=$id", ("$id", line.Id));
+                                else Exec(c, t, "DELETE FROM invoice_lines WHERE id=$id", ("$id", line.Id));
+                                Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", purInv.Id));
+                                RecalculateInvoiceSettlementStatus(c, t, purInv.Id);
+                            }
+                        }
+                    }
+                }
+
+                var txIds = QueryTx(c, t, "SELECT DISTINCT transaction_id FROM inventory_transaction_lines WHERE stock_unit_id=$s", r => L(r, 0), ("$s", cur.Id));
+                Exec(c, t, "DELETE FROM inventory_transaction_lines WHERE stock_unit_id=$s", ("$s", cur.Id));
+                foreach (var txId in txIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM inventory_transaction_lines WHERE transaction_id=$t", ("$t", txId)) == 0)
+                        Exec(c, t, "DELETE FROM inventory_transactions WHERE id=$t", ("$t", txId));
+                }
+
+                Exec(c, t, "DELETE FROM stock_units WHERE id=$s", ("$s", cur.Id));
+                return $"[Main] Đã xóa cứng hoàn toàn IMEI {cleanImei} [{cur.Sku}] (gỡ {actIds.Count} kích hoạt, xóa cứng {deletedOrders} đơn hàng liên quan).";
+            });
+            NotifyDevicesChanged();
+            return result;
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string HardPurgeProductCascade(long productId, bool deleteProductMaster, long actorId = 0)
+    {
+        var effActor = actorId > 0 ? actorId : ActorId;
+        RequireMainRole(effActor);
+
+        var prevActor = ActorId;
+        ActorId = effActor;
+        using var scope = AuditRuntime.As(effActor);
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+        try
+        {
+            var result = Tx((c, t) =>
+            {
+                var prod = QueryTx(c, t, "SELECT id, sku, name FROM products WHERE id=$id",
+                    r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2)), ("$id", productId)).SingleOrDefault();
+                if (prod.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy sản phẩm trong cơ sở dữ liệu.");
+
+                // 1. Tập hợp toàn bộ thực thể liên quan tới productId
+                var stockIds = QueryTx(c, t, "SELECT id FROM stock_units WHERE product_id=$p", r => L(r, 0), ("$p", productId));
+                var actIds = QueryTx(c, t, @"SELECT id FROM activations
+                    WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    r => L(r, 0), ("$p", productId));
+                var renRows = QueryTx(c, t, @"SELECT id, COALESCE(v7_order_id,0), amount_vnd, COALESCE(deleted_at,'')
+                    FROM renewals
+                    WHERE activation_id IN (SELECT id FROM activations WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p))",
+                    r => (Id: L(r, 0), OrdId: L(r, 1), Amt: L(r, 2), DelAt: S(r, 3)), ("$p", productId));
+
+                var affectedOrderIds = QueryTx(c, t, @"SELECT DISTINCT oid FROM (
+                    SELECT id AS oid FROM v7_orders WHERE product_id=$p
+                    UNION
+                    SELECT order_id AS oid FROM v7_order_lines WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)
+                    UNION
+                    SELECT COALESCE(v7_order_id,0) AS oid FROM activations WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)
+                    UNION
+                    SELECT COALESCE(r.v7_order_id,0) AS oid FROM renewals r JOIN activations a ON a.id=r.activation_id WHERE a.product_id=$p OR a.stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)
+                    UNION
+                    SELECT COALESCE(ref_id,0) AS oid FROM quantity_movements WHERE product_id=$p AND ref_type IN ('V7_ORDER','V7_ORDER_CANCEL','V7_CONSIGN_OUT','V7_CONSIGN_RETURN')
+                ) WHERE oid > 0", r => L(r, 0), ("$p", productId));
+
+                // 2. Xóa cứng Bảo hành (warranty_events -> warranty_cases)
+                Exec(c, t, @"DELETE FROM warranty_events WHERE case_id IN (
+                    SELECT id FROM warranty_cases WHERE stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p))",
+                    ("$p", productId));
+                Exec(c, t, "DELETE FROM warranty_cases WHERE stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    ("$p", productId));
+
+                // 3. Xóa cứng Gia hạn (renewals) & hóa đơn gắn trực tiếp renewal_id
+                foreach (var ren in renRows)
+                {
+                    var renInvs = QueryTx(c, t, "SELECT id FROM invoices WHERE renewal_id=$r", r => L(r, 0), ("$r", ren.Id));
+                    foreach (var invId in renInvs)
+                        HardDeleteInvoiceTx(c, t, invId);
+                    Exec(c, t, "UPDATE v7_order_lines SET renewal_id=NULL WHERE renewal_id=$r", ("$r", ren.Id));
+                    Exec(c, t, "DELETE FROM renewals WHERE id=$r", ("$r", ren.Id));
+                }
+
+                // 4. Ngắt tham chiếu & xóa cứng Kích hoạt (activations) + v7_stock_effects của stock_units
+                Exec(c, t, @"UPDATE v7_order_lines SET activation_id=NULL
+                    WHERE activation_id IN (SELECT id FROM activations WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p))",
+                    ("$p", productId));
+                Exec(c, t, "UPDATE v7_order_lines SET stock_unit_id=NULL WHERE stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    ("$p", productId));
+                Exec(c, t, "DELETE FROM v7_stock_effects WHERE stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    ("$p", productId));
+                Exec(c, t, "DELETE FROM activations WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    ("$p", productId));
+
+                // 5. Xử lý toàn bộ Đơn hàng (v7_orders): xóa cứng đơn chỉ chứa SP này, hoặc gỡ dòng & tính lại đơn đa SP
+                int deletedOrders = 0;
+                int updatedMultiOrders = 0;
+                foreach (var ordId in affectedOrderIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM v7_orders WHERE id=$o", ("$o", ordId)) == 0)
+                        continue;
+
+                    var otherLines = QueryTx(c, t, "SELECT id, product_id, COALESCE(deleted_at,'') FROM v7_order_lines WHERE order_id=$o AND product_id<>$p ORDER BY CASE WHEN deleted_at IS NULL THEN 0 ELSE 1 END, id ASC",
+                        r => (Id: L(r, 0), ProdId: L(r, 1), DelAt: S(r, 2)), ("$o", ordId), ("$p", productId));
+                    var hasActiveOtherLines = otherLines.Any(x => string.IsNullOrWhiteSpace(x.DelAt));
+                    var hasOtherRenewals = N(c, t, "SELECT COUNT(*) FROM renewals WHERE v7_order_id=$o", ("$o", ordId)) > 0;
+
+                    if (!hasActiveOtherLines && !hasOtherRenewals)
+                    {
+                        HardDeleteOrderCompletelyTx(c, t, ordId);
+                        deletedOrders++;
+                    }
+                    else
+                    {
+                        var removedPrice = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM v7_order_lines WHERE order_id=$o AND product_id=$p AND deleted_at IS NULL",
+                            ("$o", ordId), ("$p", productId));
+                        var removedFee = N(c, t, "SELECT COALESCE(SUM(quantity * COALESCE(installer_fee_vnd,0)),0) FROM v7_order_lines WHERE order_id=$o AND product_id=$p AND deleted_at IS NULL",
+                            ("$o", ordId), ("$p", productId));
+
+                        Exec(c, t, "DELETE FROM v7_order_lines WHERE order_id=$o AND product_id=$p", ("$o", ordId), ("$p", productId));
+                        Exec(c, t, "DELETE FROM quantity_movements WHERE product_id=$p AND ref_type IN ('V7_ORDER','V7_ORDER_CANCEL','V7_CONSIGN_OUT','V7_CONSIGN_RETURN') AND ref_id=$o",
+                            ("$p", productId), ("$o", ordId));
+
+                        var replacementProdId = otherLines.FirstOrDefault().ProdId;
+                        if (replacementProdId <= 0)
+                            replacementProdId = N(c, t, "SELECT COALESCE((SELECT a.product_id FROM renewals r JOIN activations a ON a.id=r.activation_id WHERE r.v7_order_id=$o AND a.product_id<>$p LIMIT 1), 0)", ("$o", ordId), ("$p", productId));
+                        if (replacementProdId > 0)
+                            Exec(c, t, "UPDATE v7_orders SET product_id=$np WHERE id=$o AND product_id=$p", ("$np", replacementProdId), ("$o", ordId), ("$p", productId));
+
+                        RecalculateV7OrderHeaderFromLines(c, t, ordId);
+
+                        // Cập nhật các chứng từ công nợ (SALE / RENEWAL / SERVICE) của đơn đa sản phẩm
+                        var ordInvs = QueryTx(c, t, "SELECT id, invoice_type, amount_vnd FROM invoices WHERE v7_order_id=$o",
+                            r => (Id: L(r, 0), Type: S(r, 1), Amt: L(r, 2)), ("$o", ordId));
+                        foreach (var oinv in ordInvs)
+                        {
+                            Exec(c, t, "DELETE FROM invoice_lines WHERE invoice_id=$i AND product_id=$p", ("$i", oinv.Id), ("$p", productId));
+                            if (string.Equals(oinv.Type, "SERVICE", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var nextFee = Math.Max(0, oinv.Amt - removedFee);
+                                if (nextFee <= 0) HardDeleteInvoiceTx(c, t, oinv.Id);
+                                else
+                                {
+                                    Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextFee), ("$i", oinv.Id));
+                                    Exec(c, t, "UPDATE invoice_lines SET unit_price_vnd=$amt WHERE invoice_id=$i", ("$amt", nextFee), ("$i", oinv.Id));
+                                    RecalculateInvoiceSettlementStatus(c, t, oinv.Id);
+                                }
+                            }
+                            else
+                            {
+                                var activeLineCount = N(c, t, "SELECT COUNT(*) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", oinv.Id));
+                                var remLineSum = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", oinv.Id));
+                                var nextAmt = activeLineCount > 0 ? remLineSum : Math.Max(0, oinv.Amt - removedPrice);
+                                if (nextAmt <= 0) HardDeleteInvoiceTx(c, t, oinv.Id);
+                                else
+                                {
+                                    Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", oinv.Id));
+                                    RecalculateInvoiceSettlementStatus(c, t, oinv.Id);
+                                }
+                            }
+                        }
+                        updatedMultiOrders++;
+                    }
+                }
+
+                // 6. Dọn sạch toàn bộ chứng từ công nợ còn lại chứa product_id (bao gồm PURCHASE NK-..., hóa đơn lẻ & bảng kê NCC đa dòng)
+                int deletedInvoices = 0;
+                var prodInvIds = QueryTx(c, t, @"SELECT DISTINCT invoice_id FROM invoice_lines WHERE product_id=$p
+                    UNION
+                    SELECT DISTINCT COALESCE(ref_id,0) FROM quantity_movements WHERE product_id=$p AND ref_type='PURCHASE_INVOICE' AND COALESCE(ref_id,0)>0",
+                    r => L(r, 0), ("$p", productId));
+
+                // Cũng bắt luôn các hóa đơn PURCHASE NK-... cũ tạo từ Receive IMEI của sản phẩm này
+                var recvCodes = QueryTx(c, t, @"SELECT DISTINCT tx.code
+                    FROM inventory_transactions tx
+                    JOIN inventory_transaction_lines tl ON tl.transaction_id=tx.id
+                    WHERE tx.movement_type='RECEIVE' AND (tl.product_id=$p OR tl.stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p))",
+                    r => S(r, 0), ("$p", productId));
+                foreach (var rcode in recvCodes.Where(x => !string.IsNullOrWhiteSpace(x)))
+                {
+                    var matchedPurIds = QueryTx(c, t, "SELECT id FROM invoices WHERE invoice_type='PURCHASE' AND notes LIKE '%(' || $code || ')%'",
+                        r => L(r, 0), ("$code", rcode));
+                    prodInvIds.AddRange(matchedPurIds);
+                }
+
+                foreach (var invId in prodInvIds.Where(x => x > 0).Distinct())
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM invoices WHERE id=$i", ("$i", invId)) == 0) continue;
+                    Exec(c, t, "DELETE FROM invoice_lines WHERE invoice_id=$i AND product_id=$p", ("$i", invId), ("$p", productId));
+                    var remActiveLines = N(c, t, "SELECT COUNT(*) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                    if (remActiveLines == 0)
+                    {
+                        HardDeleteInvoiceTx(c, t, invId);
+                        deletedInvoices++;
+                    }
+                    else
+                    {
+                        var nextAmt = N(c, t, "SELECT COALESCE(SUM(quantity * unit_price_vnd),0) FROM invoice_lines WHERE invoice_id=$i AND deleted_at IS NULL", ("$i", invId));
+                        if (nextAmt <= 0)
+                        {
+                            HardDeleteInvoiceTx(c, t, invId);
+                            deletedInvoices++;
+                        }
+                        else
+                        {
+                            Exec(c, t, "UPDATE invoices SET amount_vnd=$amt WHERE id=$i", ("$amt", nextAmt), ("$i", invId));
+                            RecalculateInvoiceSettlementStatus(c, t, invId);
+                        }
+                    }
+                }
+
+                // 7. Xóa cứng toàn bộ phiếu nhập/xuất IMEI (inventory_transaction_lines & inventory_transactions rỗng)
+                var invTxIds = QueryTx(c, t, @"SELECT DISTINCT transaction_id FROM inventory_transaction_lines
+                    WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    r => L(r, 0), ("$p", productId));
+                Exec(c, t, @"DELETE FROM inventory_transaction_lines
+                    WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    ("$p", productId));
+                int deletedTxs = 0;
+                foreach (var txId in invTxIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM inventory_transaction_lines WHERE transaction_id=$t", ("$t", txId)) == 0)
+                    {
+                        Exec(c, t, "DELETE FROM inventory_transactions WHERE id=$t", ("$t", txId));
+                        deletedTxs++;
+                    }
+                }
+
+                // 8. Xóa cứng toàn bộ stock_units, quantity_movements, quantity_count_lines & purchase_order_lines
+                Exec(c, t, "DELETE FROM stock_units WHERE product_id=$p", ("$p", productId));
+                Exec(c, t, "DELETE FROM quantity_movements WHERE product_id=$p", ("$p", productId));
+
+                var cntIds = QueryTx(c, t, "SELECT DISTINCT count_id FROM quantity_count_lines WHERE product_id=$p", r => L(r, 0), ("$p", productId));
+                Exec(c, t, "DELETE FROM quantity_count_lines WHERE product_id=$p", ("$p", productId));
+                foreach (var cid in cntIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM quantity_count_lines WHERE count_id=$c", ("$c", cid)) == 0)
+                        Exec(c, t, "DELETE FROM quantity_counts WHERE id=$c", ("$c", cid));
+                }
+
+                var poIds = QueryTx(c, t, "SELECT DISTINCT po_id FROM purchase_order_lines WHERE product_id=$p", r => L(r, 0), ("$p", productId));
+                Exec(c, t, "DELETE FROM purchase_order_lines WHERE product_id=$p", ("$p", productId));
+                foreach (var poid in poIds)
+                {
+                    if (N(c, t, "SELECT COUNT(*) FROM purchase_order_lines WHERE po_id=$p", ("$p", poid)) == 0)
+                    {
+                        Exec(c, t, "DELETE FROM goods_receipts WHERE po_id=$p", ("$p", poid));
+                        Exec(c, t, "DELETE FROM purchase_orders WHERE id=$p", ("$p", poid));
+                    }
+                }
+
+                // 9. Nếu IT chọn xóa luôn cả danh mục Sản phẩm gốc (Mode B)
+                if (deleteProductMaster)
+                {
+                    Exec(c, t, "DELETE FROM v7_group_prices WHERE product_id=$p", ("$p", productId));
+                    Exec(c, t, "DELETE FROM v7_supplier_group_prices WHERE product_id=$p", ("$p", productId));
+                    Exec(c, t, "DELETE FROM v7_installer_product_rates WHERE product_id=$p", ("$p", productId));
+                    Exec(c, t, "DELETE FROM product_catalog_metadata WHERE product_id=$p", ("$p", productId));
+                    Exec(c, t, "DELETE FROM products WHERE id=$p", ("$p", productId));
+                    return $"[Main] Đã XÓA CỨNG TOÀN BỘ sản phẩm [{prod.Sku}] {prod.Name} khỏi DB (xóa {stockIds.Count} IMEI, {deletedTxs} phiếu kho, {deletedOrders} đơn hàng, tính lại {updatedMultiOrders} đơn đa SP, dọn {actIds.Count} kích hoạt & {deletedInvoices} chứng từ công nợ).";
+                }
+
+                return $"[Main] Đã XÓA CỨNG toàn bộ giao dịch & đơn hàng của [{prod.Sku}] {prod.Name} về 0 (xóa {stockIds.Count} IMEI, {deletedTxs} phiếu kho, {deletedOrders} đơn hàng, tính lại {updatedMultiOrders} đơn đa SP, dọn {actIds.Count} kích hoạt & {deletedInvoices} chứng từ công nợ; giữ lại mã sản phẩm trong Danh mục).";
+            });
+            NotifyDevicesChanged();
+            return result;
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    private static string ScrubHiddenMainIdentifier(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return text.Replace("vanlt_it", "Main", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FormatActorForMainLog(string username, string displayName)
+    {
+        var u = (username ?? "").Trim();
+        var d = (displayName ?? "").Trim();
+        if (string.Equals(u, "vanlt_it", StringComparison.OrdinalIgnoreCase))
+            return "Main";
+        if (!string.IsNullOrWhiteSpace(d) && !string.IsNullOrWhiteSpace(u))
+            return ScrubHiddenMainIdentifier($"{d} ({u})");
+        if (!string.IsNullOrWhiteSpace(d))
+            return ScrubHiddenMainIdentifier(d);
+        if (!string.IsNullOrWhiteSpace(u))
+            return ScrubHiddenMainIdentifier(u);
+        return "Hệ thống";
+    }
+
+    public List<ProductActionLogVm> GetProductActionLogs(long productId, int limit = 300, long actorId = 0)
+    {
+        var effActor = actorId > 0 ? actorId : ActorId;
+        RequireMainRole(effActor);
+
+        if (productId <= 0) return [];
+        using var c = Open();
+
+        var prod = Query(c, "SELECT id, sku, name FROM products WHERE id=$id",
+            r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2)), ("$id", productId)).SingleOrDefault();
+        if (prod.Id == 0) return [];
+
+        var items = new List<ProductActionLogVm>();
+
+        // 1. Nhật ký thao tác nghiệp vụ (audit_logs) trên sản phẩm, phiếu kho, đơn hàng, kích hoạt, chứng từ liên quan
+        var auditRows = Query(c, @"SELECT al.id, COALESCE(al.occurred_at,''), COALESCE(u.username,''), COALESCE(u.display_name,''),
+                COALESCE(al.action,''), COALESCE(al.entity,''), COALESCE(al.entity_id,0), COALESCE(al.details,'')
+            FROM audit_logs al
+            LEFT JOIN app_users u ON u.id=al.actor_user_id
+            WHERE (al.entity='PRODUCT' AND al.entity_id=$p)
+               OR (al.entity='INVENTORY_TX' AND al.entity_id IN (SELECT DISTINCT transaction_id FROM inventory_transaction_lines WHERE product_id=$p))
+               OR (al.entity='ACTIVATION' AND al.entity_id IN (SELECT id FROM activations WHERE product_id=$p))
+               OR (al.entity='INVOICE' AND al.entity_id IN (SELECT DISTINCT invoice_id FROM invoice_lines WHERE product_id=$p))
+               OR (al.details LIKE '%' || $sku || '%')
+            ORDER BY al.id DESC LIMIT $lim",
+            r => (Id: L(r, 0), Occ: S(r, 1), User: S(r, 2), Name: S(r, 3), Act: S(r, 4), Ent: S(r, 5), EntId: L(r, 6), Det: S(r, 7)),
+            ("$p", productId), ("$sku", prod.Sku), ("$lim", Math.Clamp(limit, 20, 500)));
+
+        foreach (var a in auditRows)
+        {
+            var cat = a.Ent switch
+            {
+                "PRODUCT" => "Sản phẩm & Tồn kho",
+                "INVENTORY_TX" => "Phiếu kho IMEI",
+                "ACTIVATION" => "Thiết bị kích hoạt",
+                "INVOICE" => "Công nợ kế toán",
+                _ => VnLabels.AuditEntity(a.Ent)
+            };
+            items.Add(new ProductActionLogVm(
+                a.Occ,
+                FormatActorForMainLog(a.User, a.Name),
+                cat,
+                VnLabels.AuditAction(a.Act),
+                a.EntId > 0 ? $"{a.Ent}#{a.EntId}" : prod.Sku,
+                ScrubHiddenMainIdentifier(a.Det)));
+        }
+
+        // 2. Sổ giao dịch số lượng (quantity_movements — bao gồm cả dòng đã xóa mềm để Main kiểm tra ai nhập/xuất/xóa)
+        var qtyRows = Query(c, @"SELECT q.id, COALESCE(q.occurred_at,''), COALESCE(q.document_no,''), q.delta_qty,
+                COALESCE(q.movement_type,''), COALESCE(w.name,'Kho'), COALESCE(l.name,'Vị trí'), COALESCE(q.note,''),
+                COALESCE(u.username,''), COALESCE(u.display_name,''),
+                COALESCE(q.deleted_at,''), COALESCE(du.username,''), COALESCE(du.display_name,''),
+                CASE WHEN q.ref_type IN ('V7_ORDER','V7_ORDER_CANCEL','V7_CONSIGN_OUT','V7_CONSIGN_RETURN') AND q.ref_id IS NOT NULL
+                     THEN COALESCE((SELECT o.code FROM v7_orders o WHERE o.id=q.ref_id LIMIT 1), '')
+                     ELSE '' END
+            FROM quantity_movements q
+            LEFT JOIN warehouses w ON w.id=q.warehouse_id
+            LEFT JOIN warehouse_locations l ON l.id=q.location_id
+            LEFT JOIN app_users u ON u.id=q.actor_user_id
+            LEFT JOIN app_users du ON du.id=q.deleted_by
+            WHERE q.product_id=$p
+            ORDER BY q.id DESC LIMIT $lim",
+            r => (Id: L(r, 0), Occ: S(r, 1), Doc: S(r, 2), Delta: L(r, 3), Type: S(r, 4), Wh: S(r, 5), Loc: S(r, 6),
+                  Note: S(r, 7), User: S(r, 8), Name: S(r, 9), DelAt: S(r, 10), DelUser: S(r, 11), DelName: S(r, 12), OrdCode: S(r, 13)),
+            ("$p", productId), ("$lim", Math.Clamp(limit, 20, 500)));
+
+        foreach (var q in qtyRows)
+        {
+            var refLabel = string.IsNullOrWhiteSpace(q.OrdCode) ? q.Doc : $"{q.Doc} · Đơn {q.OrdCode}";
+            var statusTag = string.IsNullOrWhiteSpace(q.DelAt) ? "" : $" [ĐÃ XÓA MỀM bởi {FormatActorForMainLog(q.DelUser, q.DelName)} lúc {VnDateTimeHelper.FormatDisplay(q.DelAt)}]";
+            var det = $"SL: {(q.Delta > 0 ? "+" : "")}{q.Delta:N0} tại {q.Wh} / {q.Loc}"
+                + (string.IsNullOrWhiteSpace(q.Note) ? "" : $" · Ghi chú: {q.Note}")
+                + statusTag;
+            items.Add(new ProductActionLogVm(
+                q.Occ,
+                FormatActorForMainLog(q.User, q.Name),
+                "Sổ kho số lượng",
+                VnLabels.QuantityMovementType(q.Type),
+                refLabel,
+                ScrubHiddenMainIdentifier(det)));
+        }
+
+        // 3. Phiếu nhập / xuất / ký gửi IMEI (inventory_transactions)
+        var txRows = Query(c, @"SELECT tx.id, COALESCE(tx.occurred_at,''), COALESCE(tx.code,''), COALESCE(tx.movement_type,''),
+                COALESCE(w.name,''), COALESCE(tx.notes,''), COALESCE(u.username,''), COALESCE(u.display_name,''),
+                COUNT(tl.id), COALESCE(tx.deleted_at,'')
+            FROM inventory_transaction_lines tl
+            JOIN inventory_transactions tx ON tx.id=tl.transaction_id
+            LEFT JOIN warehouses w ON w.id=tx.warehouse_id
+            LEFT JOIN app_users u ON u.id=tx.actor_user_id
+            WHERE tl.product_id=$p
+            GROUP BY tx.id
+            ORDER BY tx.id DESC LIMIT $lim",
+            r => (Id: L(r, 0), Occ: S(r, 1), Code: S(r, 2), Type: S(r, 3), Wh: S(r, 4), Note: S(r, 5),
+                  User: S(r, 6), Name: S(r, 7), Cnt: L(r, 8), DelAt: S(r, 9)),
+            ("$p", productId), ("$lim", Math.Clamp(limit, 20, 500)));
+
+        foreach (var tx in txRows)
+        {
+            var det = $"{tx.Cnt:N0} IMEI"
+                + (string.IsNullOrWhiteSpace(tx.Wh) ? "" : $" · Kho: {tx.Wh}")
+                + (string.IsNullOrWhiteSpace(tx.Note) ? "" : $" · {tx.Note}")
+                + (string.IsNullOrWhiteSpace(tx.DelAt) ? "" : " [ĐÃ XÓA MỀM]");
+            items.Add(new ProductActionLogVm(
+                tx.Occ,
+                FormatActorForMainLog(tx.User, tx.Name),
+                "Phiếu kho IMEI",
+                VnLabels.ImeiMovementType(tx.Type),
+                tx.Code,
+                ScrubHiddenMainIdentifier(det)));
+        }
+
+        // 4. Lịch sử sự kiện Đơn hàng liên quan (v7_order_events)
+        var ordEvents = Query(c, @"SELECT e.id, COALESCE(e.created_at,''), COALESCE(o.code,''), COALESCE(o.status,''),
+                COALESCE(e.event,''), COALESCE(u.username,''), COALESCE(u.display_name,'')
+            FROM v7_order_events e
+            JOIN v7_orders o ON o.id=e.order_id
+            LEFT JOIN app_users u ON u.id=e.actor_id
+            WHERE o.product_id=$p OR EXISTS (SELECT 1 FROM v7_order_lines l WHERE l.order_id=o.id AND l.product_id=$p)
+            ORDER BY e.id DESC LIMIT $lim",
+            r => (Id: L(r, 0), Occ: S(r, 1), Code: S(r, 2), St: S(r, 3), Ev: S(r, 4), User: S(r, 5), Name: S(r, 6)),
+            ("$p", productId), ("$lim", Math.Clamp(limit, 20, 500)));
+
+        foreach (var ev in ordEvents)
+        {
+            items.Add(new ProductActionLogVm(
+                ev.Occ,
+                FormatActorForMainLog(ev.User, ev.Name),
+                "Đơn hàng",
+                VnLabels.OrderStatus(ev.St),
+                ev.Code,
+                ScrubHiddenMainIdentifier(ev.Ev)));
+        }
+
+        // 5. Dấu vết thay đổi cấp độ dữ liệu (activity_events) trên products, quantity_movements, stock_units, bảng giá
+        var pidPattern = $"\"product_id\":{productId}";
+        var actEvents = Query(c, @"SELECT ae.id, COALESCE(ae.occurred_at,''), COALESCE(ae.table_name,''), COALESCE(ae.record_key,''),
+                COALESCE(ae.operation,''), COALESCE(ae.actor_username,''), COALESCE(u.display_name,''),
+                COALESCE(ae.before_json,''), COALESCE(ae.after_json,'')
+            FROM activity_events ae
+            LEFT JOIN app_users u ON u.id=ae.actor_user_id
+            WHERE (ae.table_name='products' AND ae.record_key=$pkey)
+               OR (ae.table_name IN ('quantity_movements','stock_units','v7_group_prices','v7_supplier_group_prices')
+                   AND (ae.after_json LIKE $ppat OR ae.before_json LIKE $ppat))
+            ORDER BY ae.id DESC LIMIT $lim",
+            r => (Id: L(r, 0), Occ: S(r, 1), Tbl: S(r, 2), Key: S(r, 3), Op: S(r, 4), User: S(r, 5), Name: S(r, 6),
+                  Before: S(r, 7), After: S(r, 8)),
+            ("$pkey", productId.ToString(CultureInfo.InvariantCulture)),
+            ("$ppat", $"%{pidPattern}%"),
+            ("$lim", Math.Clamp(limit, 20, 500)));
+
+        foreach (var ae in actEvents)
+        {
+            var diffText = SummarizeActivityJsonDiff(ae.Op, ae.Before, ae.After);
+            items.Add(new ProductActionLogVm(
+                ae.Occ,
+                FormatActorForMainLog(ae.User, ae.Name),
+                "Lưu vết DB (" + VnLabels.TableName(ae.Tbl) + ")",
+                VnLabels.AuditAction(ae.Op),
+                $"{ae.Tbl}#{ae.Key}",
+                ScrubHiddenMainIdentifier(diffText)));
+        }
+
+        return items
+            .OrderByDescending(x => VnDateTimeHelper.ParseDbTimestamp(x.OccurredAt) ?? DateTime.MinValue)
+            .Take(Math.Clamp(limit, 20, 500))
+            .ToList();
+    }
+
+    private static string SummarizeActivityJsonDiff(string op, string beforeJson, string afterJson)
+    {
+        try
+        {
+            var watchKeys = new[] { "sku", "name", "imei", "status", "delta_qty", "movement_type", "warehouse_id", "location_id", "standard_price_vnd", "renewal_fee_vnd", "unit_price_vnd", "unit_cost_vnd", "note", "notes", "is_active", "deleted_at" };
+            if (string.Equals(op, "UPDATE", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(beforeJson) && !string.IsNullOrWhiteSpace(afterJson))
+            {
+                using var bDoc = JsonDocument.Parse(beforeJson);
+                using var aDoc = JsonDocument.Parse(afterJson);
+                var diffs = new List<string>();
+                foreach (var k in watchKeys)
+                {
+                    var hasB = bDoc.RootElement.TryGetProperty(k, out var bVal);
+                    var hasA = aDoc.RootElement.TryGetProperty(k, out var aVal);
+                    if (!hasB && !hasA) continue;
+                    var bs = hasB ? bVal.ToString() : "∅";
+                    var asStr = hasA ? aVal.ToString() : "∅";
+                    if (!string.Equals(bs, asStr, StringComparison.Ordinal))
+                        diffs.Add($"{VnLabels.FieldName(k)}: {(string.IsNullOrEmpty(bs) ? "∅" : bs)} → {(string.IsNullOrEmpty(asStr) ? "∅" : asStr)}");
+                }
+                if (diffs.Count > 0) return string.Join(" · ", diffs);
+            }
+            var targetJson = !string.IsNullOrWhiteSpace(afterJson) ? afterJson : beforeJson;
+            if (!string.IsNullOrWhiteSpace(targetJson))
+            {
+                using var doc = JsonDocument.Parse(targetJson);
+                var parts = new List<string>();
+                foreach (var k in watchKeys)
+                {
+                    if (doc.RootElement.TryGetProperty(k, out var val))
+                    {
+                        var vs = val.ToString();
+                        if (!string.IsNullOrWhiteSpace(vs))
+                            parts.Add($"{VnLabels.FieldName(k)}: {vs}");
+                    }
+                }
+                if (parts.Count > 0) return string.Join(" · ", parts.Take(6));
+            }
+        }
+        catch
+        {
+            // Bỏ qua lỗi parse JSON nếu có bản ghi phi chuẩn
+        }
+        return op;
     }
 }

@@ -74,6 +74,17 @@ public sealed class AuditTrail(IWebHostEnvironment env)
             GenerateTriggers(c,table);
         }
         Exec(c,"""
+            DROP TRIGGER IF EXISTS trg_quantity_no_negative;
+            CREATE TRIGGER trg_quantity_no_negative
+            BEFORE INSERT ON quantity_movements
+            WHEN NEW.delta_qty < 0
+            BEGIN
+              SELECT CASE WHEN COALESCE((SELECT SUM(delta_qty) FROM quantity_movements
+                  WHERE product_id=NEW.product_id AND warehouse_id=NEW.warehouse_id
+                    AND location_id=NEW.location_id AND deleted_at IS NULL),0) + NEW.delta_qty < 0
+                  THEN RAISE(ABORT,'INSUFFICIENT_QUANTITY_STOCK') END;
+            END;
+
             DROP VIEW IF EXISTS v7_product_master;
             CREATE VIEW v7_product_master AS
             SELECT p.id,p.sku,p.name,p.group_id,g.name AS group_name,

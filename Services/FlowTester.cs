@@ -1580,6 +1580,124 @@ public static class FlowTester
                 if (counterInVoucher is not null) db.DeleteCashBookPayment(counterInVoucher.Id);
                 db.DeleteInvoice(testSupInvId);
 
+                // 7) Kiểm thử Quản lý tồn kho nâng cao:
+                //    - Các Role Quản lý (MANAGER / ADMIN / Owner / Main): Chỉnh sửa Số lượng / Vị trí kho & Xóa mềm (chặn xóa mềm khi có Đơn hoàn thành)
+                //    - Nút ẩn chỉ có Role Main: Xem log thao tác sản phẩm & Xóa cứng toàn bộ luồng (Đơn hàng, Phiếu nhập/xuất, Công nợ, Sản phẩm)
+                var mgrRoleId = auth.AllRoles().First(r => r.Code == "MANAGER").Id;
+                auth.CreateUser(ownerId, "quan_ly_kho_test", "Quản lý Điều hành Test", "QuanLyPass2026", [mgrRoleId]);
+                var mgrUserId = auth.AllUsers().First(u => u.Username == "quan_ly_kho_test").Id;
+                var mainUserId = Enumerable.Range(1, 50).Select(x => (long)x).First(id => db.IsMainDeveloperUser(id));
+
+                Assert(db.CanManageInventoryStockUser(mgrUserId) && db.CanManageInventoryStockUser(ownerId) && db.CanManageInventoryStockUser(mainUserId)
+                       && !db.CanManageInventoryStockUser(staffUserId) && !db.CanManageInventoryStockUser(cskhUserId),
+                    "Quyền Chỉnh sửa SL/Vị trí & Xóa mềm tồn kho phải cấp cho các Role Quản lý (MANAGER, ADMIN, Owner, Main) và chặn WAREHOUSE/CSKH.");
+
+                var testPurgeSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(
+                    null, prodGroupId, "Dây cáp TDC Test Purge", "GOODS", "Sợi", UsesImei: false, WarrantyMonths: 6, CustomSku: "DX-TDC-TEST", StandardPriceVnd: 800_000, RenewalPriceVnd: 0));
+                var testPurgeProdId = productMaster.Products(includeInactive: true).First(p => p.Sku == testPurgeSku).Id;
+
+                var testKeepSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(
+                    null, prodGroupId, "Phụ kiện Giữ Lại Đa Đơn", "GOODS", "Cái", UsesImei: false, WarrantyMonths: 6, CustomSku: "DX-KEEP-TEST", StandardPriceVnd: 900_000, RenewalPriceVnd: 0));
+                var testKeepProdId = productMaster.Products(includeInactive: true).First(p => p.Sku == testKeepSku).Id;
+
+                // Nhập +10 vào Kho 1 (sinh công nợ NCC PURCHASE 10 * 500k = 5.000.000 ₫) & +3 vào sản phẩm Keep
+                ops.MoveQuantity(ownerId, testPurgeProdId, wh1Id, loc1Id, 10, true, "Nhập lô cáp TDC 10m", supplierId, 500_000);
+                ops.MoveQuantity(ownerId, testKeepProdId, wh2Id, loc2Id, 3, true, "Nhập phụ kiện giữ lại", supplierId, 300_000);
+
+                var (_, movesInitial) = db.ProductQuantityDetails(testPurgeProdId);
+                var recvMove1 = movesInitial.First();
+
+                // Thủ kho thường bị chặn sửa & xóa mềm
+                AssertThrows(() => db.UpdateQuantityMovement(recvMove1.Id, wh2Id, loc2Id, 6, "Thủ kho cố sửa", staffUserId),
+                    "Chặn WAREHOUSE sửa số lượng / vị trí kho");
+                AssertThrows(() => db.SoftDeleteQuantityMovement(recvMove1.Id, staffUserId),
+                    "Chặn WAREHOUSE xóa mềm giao dịch kho");
+
+                // Role Quản lý (MANAGER) chỉnh sửa SL 10 -> 6 và đổi từ Kho 1 sang Kho 2 -> tự động đồng bộ luôn chứng từ PURCHASE NCC từ 5tr -> 3tr!
+                db.UpdateQuantityMovement(recvMove1.Id, wh2Id, loc2Id, 6, "Quản lý điều chỉnh SL 6 tại Kho 2", mgrUserId);
+                var (locsAfterEdit, _) = db.ProductQuantityDetails(testPurgeProdId);
+                Assert(locsAfterEdit.Where(l => l.WarehouseId == wh1Id).Sum(l => l.Quantity) == 0
+                       && locsAfterEdit.Where(l => l.WarehouseId == wh2Id && l.LocationId == loc2Id).Sum(l => l.Quantity) == 6,
+                    "Sau khi Quản lý sửa SL & Vị trí kho, tồn Kho 1 phải = 0 và Kho 2 = 6.");
+                var syncedPurInv = db.Invoices().First(i => i.Type == "PURCHASE" && (i.Notes ?? "").Contains("DX-TDC-TEST"));
+                Assert(syncedPurInv.Total == 3_000_000, $"Chứng từ công nợ NCC phải đồng bộ từ 5tr xuống 3tr (thực tế: {syncedPurInv.Total:N0}).");
+
+                // Role Quản lý tạo thêm 1 phiếu nhập +4 chưa có đơn hoàn thành rồi xóa mềm -> thành công & tự hủy chứng từ PURCHASE của phiếu +4 đó
+                ops.MoveQuantity(ownerId, testPurgeProdId, wh1Id, loc1Id, 4, true, "Phiếu nhập nhầm chờ xóa mềm", supplierId, 500_000);
+                var tempMove = db.ProductQuantityDetails(testPurgeProdId).Movements.First(m => m.DeltaQty == 4);
+                db.SoftDeleteQuantityMovement(tempMove.Id, mgrUserId);
+                Assert(db.ProductStockSummaries().First(s => s.ProductId == testPurgeProdId).InStockQty == 6,
+                    "Sau khi xóa mềm phiếu nhập nhầm +4, tổng tồn khả dụng phải quay về đúng 6.");
+
+                // Tạo 1 Đơn hoàn thành đơn lẻ (-2 DX-TDC-TEST) & 1 Đơn hoàn thành đa sản phẩm (-2 DX-TDC-TEST @ 800k + -1 DX-KEEP-TEST @ 900k = 2.500.000 ₫)
+                var singleCompOrdId = v7Orders.CreateMulti(
+                    cskhUserId, cust3Id,
+                    [new V7OrderLineDraft(testPurgeProdId, 2, CustomUnitPrice: 800_000)],
+                    "HCM", "Đơn lẻ hoàn thành cáp TDC", false, "0909111222", null, "Trần Sale Mới", "Khách Cáp 1",
+                    durationMonths: 12, warehouseId: wh2Id, partner: true, installer: "Tự giao", installerEmployeeId: null,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "RETAIL", completeImmediately: true);
+
+                var multiCompOrdId = v7Orders.CreateMulti(
+                    cskhUserId, cust3Id,
+                    [
+                        new V7OrderLineDraft(testPurgeProdId, 2, CustomUnitPrice: 800_000),
+                        new V7OrderLineDraft(testKeepProdId, 1, CustomUnitPrice: 900_000)
+                    ],
+                    "HCM", "Đơn đa SP hoàn thành", false, "0909111333", null, "Trần Sale Mới", "Khách Cáp Đa SP",
+                    durationMonths: 12, warehouseId: wh2Id, partner: true, installer: "Tự giao", installerEmployeeId: null,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "RETAIL", completeImmediately: true);
+
+                var sumWithComp = db.ProductStockSummaries().First(s => s.ProductId == testPurgeProdId);
+                Assert(sumWithComp.InStockQty == 2 && sumWithComp.CompletedOrderCount == 2,
+                    $"Tồn sau 2 đơn xuất hoàn thành phải = 2 và CompletedOrderCount = 2 (thực tế: Stock={sumWithComp.InStockQty}, Comp={sumWithComp.CompletedOrderCount}).");
+
+                var compIssueMove = db.ProductQuantityDetails(testPurgeProdId).Movements.First(m => m.IsCompletedOrder);
+
+                // Ràng buộc bắt buộc: Khi có Đơn hàng hoàn thành -> chặn sửa số lượng dòng đơn HT, chặn xóa mềm dòng đơn HT, chặn xóa mềm lô nhập làm âm kho, chặn xóa mềm Sản phẩm!
+                AssertThrows(() => db.UpdateQuantityMovement(compIssueMove.Id, wh2Id, loc2Id, 5, "Cố sửa SL đơn HT", mgrUserId),
+                    "Chặn đổi số lượng trên giao dịch gắn với đơn hàng đã hoàn thành");
+                AssertThrows(() => db.SoftDeleteQuantityMovement(compIssueMove.Id, mgrUserId),
+                    "Chặn xóa mềm giao dịch gắn với đơn hàng đã hoàn thành");
+                AssertThrows(() => db.SoftDeleteQuantityMovement(recvMove1.Id, mgrUserId),
+                    "Chặn xóa mềm phiếu nhập gốc khi hàng đã xuất cho đơn hoàn thành (tránh âm kho)");
+                AssertThrows(() => db.SoftDeleteProductFromInventory(testPurgeProdId, mgrUserId),
+                    "Chặn xóa mềm sản phẩm khi đã có đơn hàng hoàn thành");
+                AssertThrows(() => productMaster.SoftDelete(ownerId, testPurgeProdId),
+                    "Chặn xóa mềm sản phẩm từ Danh mục khi đã có đơn hàng hoàn thành");
+
+                // Chặn Owner & Manager gọi tính năng ẩn của Role Main (Xem log SP & Xóa cứng cascade)
+                AssertThrows(() => db.GetProductActionLogs(testPurgeProdId, 100, ownerId),
+                    "Chặn Owner truy cập API ẩn Xem log SP của Main");
+                AssertThrows(() => db.HardPurgeProductCascade(testPurgeProdId, true, mgrUserId),
+                    "Chặn Manager truy cập API ẩn Xóa cứng toàn bộ của Main");
+
+                // Role Main gọi Xem log SP -> trả về lịch sử thao tác đầy đủ và tuyệt đối không lộ chuỗi định danh nội bộ
+                var mainProdLogs = db.GetProductActionLogs(testPurgeProdId, 200, mainUserId);
+                Assert(mainProdLogs.Count >= 4 && mainProdLogs.Any(l => l.ActorDisplay.Contains("quan_ly_kho_test")),
+                    $"Log thao tác sản phẩm của Main phải ghi nhận ai đã thao tác gì (count={mainProdLogs.Count}).");
+
+                // Role Main thực thi Xóa cứng toàn bộ (Mode B: deleteProductMaster = true) trên DX-TDC-TEST:
+                // -> Phải xóa cứng đơn lẻ singleCompOrdId + hóa đơn SALE/PURCHASE của DX-TDC-TEST,
+                // -> Phải gỡ dòng DX-TDC-TEST khỏi đơn đa SP multiCompOrdId và tính lại tổng tiền đơn + hóa đơn SALE về đúng 900.000 ₫!
+                var impactBefore = db.GetProductCascadeImpact(testPurgeProdId, mainUserId);
+                Assert(impactBefore.OrderCount == 2 && impactBefore.CompletedOrderCount == 2 && impactBefore.InvoiceCount >= 3,
+                    $"Thống kê phạm vi xóa cứng chưa chuẩn: Orders={impactBefore.OrderCount}, Comp={impactBefore.CompletedOrderCount}, Inv={impactBefore.InvoiceCount}");
+
+                db.HardPurgeProductCascade(testPurgeProdId, deleteProductMaster: true, actorId: mainUserId);
+
+                Assert(!productMaster.Products(includeInactive: true).Any(p => p.Id == testPurgeProdId),
+                    "Sau khi Main xóa cứng Mode B, sản phẩm DX-TDC-TEST phải biến mất hoàn toàn khỏi DB.");
+                Assert(!v7Orders.List().Any(o => o.Id == singleCompOrdId),
+                    "Đơn hàng hoàn thành đơn lẻ của sản phẩm bị xóa cứng phải được xóa sạch khỏi DB.");
+
+                var multiAfterPurge = v7Orders.List().First(o => o.Id == multiCompOrdId);
+                var multiInvAfterPurge = db.Invoices().First(i => i.RefCode == multiAfterPurge.Code && i.Type == "SALE");
+                Assert(multiAfterPurge.Lines.Count == 1 && multiAfterPurge.Price == 900_000 && multiInvAfterPurge.Total == 900_000,
+                    $"Đơn đa sản phẩm sau khi Main xóa cứng SP cáp phải tự tính lại đúng còn 1 dòng = 900.000 ₫ (thực tế: Lines={multiAfterPurge.Lines.Count}, OrdPrice={multiAfterPurge.Price}, InvTotal={multiInvAfterPurge.Total}).");
+
+                // Dọn sạch SP giữ lại testKeepProdId bằng chính hàm HardPurgeProductCascade của Main để không ảnh hưởng số liệu bước 8!
+                db.HardPurgeProductCascade(testKeepProdId, deleteProductMaster: true, actorId: mainUserId);
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

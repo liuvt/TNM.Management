@@ -1,6 +1,7 @@
 @page "/products"
 @attribute [Authorize(Policy = Permissions.ProductsView)]
 @inject ProductMaster Master
+@inject DemoDb Db
 @inject PermissionGate Gate
 @inject IJSRuntime JS
 @inject AuditTrail Trail
@@ -170,7 +171,12 @@
                         }
                         @if(canUpdate)
                         {
-                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa sản phẩm \"{p.Name}\" ({p.Sku}) không?")" @onclick="()=>DeleteProduct(p)">Xóa</button>
+                            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5" data-confirm="delete" data-confirm-msg="@($"Bạn có chắc chắn muốn xóa mềm sản phẩm \"{p.Name}\" ({p.Sku}) không?")" @onclick="()=>DeleteProduct(p)">Xóa</button>
+                        }
+                        @if(isMainRole)
+                        {
+                            <button type="button" class="btn secondary btn-sm" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe" data-confirm="none" title="[Main] Xem toàn bộ lịch sử ai đã thao tác gì trên sản phẩm này" @onclick="()=>OpenMainProdLog(p)">📜 Log SP</button>
+                            <button type="button" class="btn secondary btn-sm" style="background:#fef2f2;color:#991b1b;border-color:#f87171;font-weight:700" data-confirm="none" title="[Main · IT] Xóa cứng toàn bộ đơn hàng, phiếu kho, công nợ liên quan" @onclick="()=>OpenMainProdPurge(p.Id)">🔥 Xóa cứng</button>
                         }
                     </td>
                 </tr>
@@ -192,13 +198,123 @@
                     InitialRecordId="@logInitialRecordId" />
 }
 
+@if(isMainRole && showMainPurgeModal && mainPurgeImpact is not null)
+{
+    <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showMainPurgeModal = false">
+        <div class="so-modal-dialog" style="max-width:680px;border:2px solid #dc2626" @onclick:stopPropagation="true">
+            <div class="so-modal-header" style="background:#fef2f2;border-bottom:1px solid #fecaca">
+                <div>
+                    <div class="eyebrow" style="color:#b91c1c;font-weight:800">CHỨC NĂNG ẨN DÀNH RIÊNG CHO ROLE MAIN (IT / DB ADMIN)</div>
+                    <h2 style="color:#991b1b">🔥 Xóa cứng toàn bộ luồng dữ liệu Sản phẩm</h2>
+                    <p style="color:#7f1d1d">Sản phẩm: <strong>[@mainPurgeImpact.Sku] @mainPurgeImpact.ProductName</strong></p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showMainPurgeModal = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                @if(!string.IsNullOrWhiteSpace(mainPurgeError))
+                {
+                    <div style="padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #f87171;color:#991b1b;font-weight:700">@mainPurgeError</div>
+                }
+                <div style="padding:12px 14px;background:#fff7ed;border:1px solid #fdba74;border-radius:10px;font-size:13px;color:#7c2d12">
+                    <strong>⚠️ Phạm vi tác động trực tiếp trên Database:</strong>
+                    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;margin-top:8px">
+                        <div>• Đơn hàng liên quan: <strong>@mainPurgeImpact.OrderCount.ToString("N0")</strong> (Hoàn thành: <strong style="color:#b91c1c">@mainPurgeImpact.CompletedOrderCount.ToString("N0")</strong>)</div>
+                        <div>• Giao dịch kho số lượng: <strong>@mainPurgeImpact.QuantityMovementCount.ToString("N0")</strong></div>
+                        <div>• Thiết bị IMEI: <strong>@mainPurgeImpact.StockUnitCount.ToString("N0")</strong></div>
+                        <div>• Phiếu nhập / xuất IMEI: <strong>@mainPurgeImpact.InventoryTxCount.ToString("N0")</strong></div>
+                        <div>• Kích hoạt: <strong>@mainPurgeImpact.ActivationCount.ToString("N0")</strong> · Gia hạn: <strong>@mainPurgeImpact.RenewalCount.ToString("N0")</strong></div>
+                        <div>• Chứng từ công nợ: <strong>@mainPurgeImpact.InvoiceCount.ToString("N0")</strong> · Phiếu thu/chi: <strong>@mainPurgeImpact.PaymentCount.ToString("N0")</strong></div>
+                    </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px;padding:10px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;font-size:13px">
+                    <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:600">
+                        <input type="radio" name="prodPurgeMode" checked="@(!mainPurgeDeleteMaster)" @onchange="() => mainPurgeDeleteMaster = false" style="width:auto;margin-top:3px" />
+                        <span><strong>Chế độ 1 — Xóa sạch giao dịch &amp; đưa tồn về 0</strong> (giữ lại mã sản phẩm [@mainPurgeImpact.Sku] trong Danh mục).</span>
+                    </label>
+                    <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:600;color:#991b1b">
+                        <input type="radio" name="prodPurgeMode" checked="@mainPurgeDeleteMaster" @onchange="() => mainPurgeDeleteMaster = true" style="width:auto;margin-top:3px" />
+                        <span><strong>Chế độ 2 — Xóa cứng 100% khỏi Database</strong> (xóa cứng luôn cả mã Sản phẩm [@mainPurgeImpact.Sku] + Bảng giá khỏi DB).</span>
+                    </label>
+                </div>
+                <label style="font-size:13px;font-weight:700;color:#991b1b">
+                    Nhập chính xác mã sản phẩm <code style="background:#fee2e2;padding:2px 6px;border-radius:4px">@mainPurgeImpact.Sku</code> để xác nhận:
+                    <input @bind="mainPurgeConfirmSku" @bind:event="oninput" placeholder="@($"Nhập {mainPurgeImpact.Sku}...")" style="margin-top:6px;border-color:#f87171" />
+                </label>
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn" style="background:#dc2626;border-color:#b91c1c;color:#fff"
+                        disabled="@(!string.Equals((mainPurgeConfirmSku ?? "").Trim(), mainPurgeImpact.Sku, StringComparison.OrdinalIgnoreCase))"
+                        data-confirm="none" @onclick="ExecuteMainProdPurge">🔥 Thực thi Xóa cứng DB</button>
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showMainPurgeModal = false">Hủy</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if(isMainRole && showMainProdLogModal)
+{
+    <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showMainProdLogModal = false">
+        <div class="so-modal-dialog" style="max-width:1060px;width:96vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow" style="color:#3730a3;font-weight:800">CHỨC NĂNG ẨN ROLE MAIN · TRUY VẾT THAO TÁC SẢN PHẨM</div>
+                    <h2>📜 Nhật ký thao tác trên Sản phẩm: [@mainLogSku] @mainLogName</h2>
+                    <p>Tổng hợp toàn bộ lịch sử thao tác trên sản phẩm này (@FilteredMainProdLogs.Count / @mainProdLogs.Count bản ghi).</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showMainProdLogModal = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:10px">
+                <input class="search-input" @bind="mainLogSearch" @bind:event="oninput" @bind:after="() => mainLogPager.Reset()" placeholder="🔍 Tìm người thao tác, phân hệ, hành động, số phiếu/đơn..." />
+                @{ var pagedMainLogs = mainLogPager.Slice(FilteredMainProdLogs, out var totalMainLogs); }
+                <div class="table-wrap" style="max-height:60vh;overflow:auto">
+                    <table>
+                        <thead>
+                            <tr><th>STT</th><th>THỜI GIAN</th><th>NGƯỜI THAO TÁC</th><th>PHÂN HỆ</th><th>HÀNH ĐỘNG</th><th>MÃ PHIẾU / ĐƠN</th><th>CHI TIẾT THAO TÁC</th></tr>
+                        </thead>
+                        <tbody>
+                            @if(pagedMainLogs.Count == 0)
+                            {
+                                <tr><td colspan="7" style="text-align:center;padding:18px;color:#64748b">Chưa có lịch sử thao tác phù hợp.</td></tr>
+                            }
+                            else
+                            {
+                                @foreach(var (stt, lg) in pagedMainLogs)
+                                {
+                                    <tr>
+                                        <td><strong>@stt</strong></td>
+                                        <td style="white-space:nowrap">@VnDateTimeHelper.FormatDisplay(lg.OccurredAt)</td>
+                                        <td><strong>@lg.ActorDisplay</strong></td>
+                                        <td><span class="chip">@lg.Category</span></td>
+                                        <td><strong>@lg.ActionLabel</strong></td>
+                                        <td style="font-family:monospace;font-size:12px">@lg.TargetCode</td>
+                                        <td class="wrap-cell">@lg.Details</td>
+                                    </tr>
+                                }
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <TablePager Pager="mainLogPager" TotalCount="totalMainLogs" OnChange="StateHasChanged" />
+            </div>
+            <div class="so-modal-footer">
+                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showMainProdLogModal = false">Đóng</button>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     [SupplyParameterFromQuery(Name = "groupId")] public long? QueryGroupId { get; set; }
     [SupplyParameterFromQuery(Name = "viewId")] public long? QueryViewId { get; set; }
     [SupplyParameterFromQuery(Name = "createInGroup")] public long? QueryCreateInGroupId { get; set; }
     private List<ProductMaster.ProductRow> products=[];
     private List<ProductMaster.GroupRow> groups=[];
-    private bool canCreate,canUpdate,canExport,canAudit,canViewRowLog,showEditor,scrollEditorPending,showLogModal;
+    private bool canCreate,canUpdate,canExport,canAudit,canViewRowLog,isMainRole,showEditor,scrollEditorPending,showLogModal;
+    private bool showMainPurgeModal,mainPurgeDeleteMaster=true,showMainProdLogModal;
+    private ProductCascadeImpactVm? mainPurgeImpact;
+    private string mainPurgeConfirmSku="",mainPurgeError="",mainLogSku="",mainLogName="",mainLogSearch="";
+    private List<ProductActionLogVm> mainProdLogs=[];
+    private readonly PagerState mainLogPager=new();
     private string? logInitialTable;
     private long? logInitialRecordId;
     private static readonly string[] productLogTables = ["products", "product_groups", "product_catalog_metadata", "v7_sku_sequences"];
@@ -253,7 +369,8 @@
     protected override Task OnAfterRenderAsync(bool firstRender) => Task.CompletedTask;
     protected override async Task OnInitializedAsync()
     {
-        await Gate.RequireAsync(Permissions.ProductsView);
+        var uid = await Gate.RequireAsync(Permissions.ProductsView);
+        isMainRole = Db.IsMainDeveloperUser(uid);
         canCreate=await Gate.CanAsync(Permissions.ProductsCreate);
         canUpdate=await Gate.CanAsync(Permissions.ProductsUpdate);
         canAudit=await Gate.CanViewSystemLogsAsync();
@@ -316,4 +433,56 @@
         catch(Exception ex){message="Lỗi: "+ex.Message;}
     }
     private static string KindName(string kind)=>VnLabels.ProductKind(kind);
+
+    private List<ProductActionLogVm> FilteredMainProdLogs =>
+        string.IsNullOrWhiteSpace(mainLogSearch)
+            ? mainProdLogs
+            : mainProdLogs.Where(x => ($"{VnDateTimeHelper.FormatDisplay(x.OccurredAt)} {x.ActorDisplay} {x.Category} {x.ActionLabel} {x.TargetCode} {x.Details}")
+                .Contains(mainLogSearch.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private async Task OpenMainProdPurge(long prodId)
+    {
+        if (!isMainRole) return;
+        try
+        {
+            var uid = await Gate.CurrentUserIdAsync();
+            mainPurgeImpact = Db.GetProductCascadeImpact(prodId, uid);
+            mainPurgeDeleteMaster = true;
+            mainPurgeConfirmSku = "";
+            mainPurgeError = "";
+            showMainPurgeModal = true;
+        }
+        catch (Exception ex) { message = "Lỗi: " + ex.Message; }
+    }
+
+    private async Task ExecuteMainProdPurge()
+    {
+        if (!isMainRole || mainPurgeImpact is null) return;
+        try
+        {
+            var uid = await Gate.CurrentUserIdAsync();
+            var res = Db.HardPurgeProductCascade(mainPurgeImpact.ProductId, mainPurgeDeleteMaster, uid);
+            showMainPurgeModal = false;
+            selected.Remove(mainPurgeImpact.ProductId);
+            Reload();
+            message = res;
+        }
+        catch (Exception ex) { mainPurgeError = "Lỗi: " + ex.Message; }
+    }
+
+    private async Task OpenMainProdLog(ProductMaster.ProductRow p)
+    {
+        if (!isMainRole) return;
+        try
+        {
+            var uid = await Gate.CurrentUserIdAsync();
+            mainLogSku = p.Sku;
+            mainLogName = p.Name;
+            mainLogSearch = "";
+            mainLogPager.Reset();
+            mainProdLogs = Db.GetProductActionLogs(p.Id, 350, uid);
+            showMainProdLogModal = true;
+        }
+        catch (Exception ex) { message = "Lỗi: " + ex.Message; }
+    }
 }

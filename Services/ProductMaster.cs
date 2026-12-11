@@ -100,9 +100,9 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
                      WHEN m.product_kind <> 'GOODS' THEN 0
                      WHEN m.is_serialized = 1 THEN
                        (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=m.id AND u.status='IN_STOCK' AND u.deleted_at IS NULL)
-                       + COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=m.id), 0)
+                       + COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=m.id AND qm.deleted_at IS NULL), 0)
                      ELSE
-                       COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=m.id), 0)
+                       COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=m.id AND qm.deleted_at IS NULL), 0)
                    END AS stock_in_hand,
                    {stdExpr},
                    COALESCE(p.renewal_fee_vnd,0),
@@ -216,8 +216,8 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
         {
             if (Count(c, "SELECT COUNT(*) FROM products WHERE id=$id AND is_active=1 AND deleted_at IS NULL", ("$id", productId)) == 0)
                 throw new InvalidOperationException("Sản phẩm không tồn tại hoặc đã ngừng sử dụng.");
-            if (Count(c, "SELECT COUNT(*) FROM stock_units WHERE product_id=$id AND status IN ('IN_STOCK','CONSIGNED','TECHNICIAN')", ("$id", productId)) > 0 ||
-               Count(c, "SELECT COUNT(*) FROM (SELECT warehouse_id,SUM(delta_qty) AS qty FROM quantity_movements WHERE product_id=$id GROUP BY warehouse_id HAVING qty<>0)", ("$id", productId)) > 0)
+            if (Count(c, "SELECT COUNT(*) FROM stock_units WHERE product_id=$id AND deleted_at IS NULL AND status IN ('IN_STOCK','CONSIGNED','TECHNICIAN')", ("$id", productId)) > 0 ||
+               Count(c, "SELECT COUNT(*) FROM (SELECT warehouse_id,SUM(delta_qty) AS qty FROM quantity_movements WHERE product_id=$id AND deleted_at IS NULL GROUP BY warehouse_id HAVING qty<>0)", ("$id", productId)) > 0)
                 throw new InvalidOperationException("Sản phẩm còn tồn kho, cần xử lý tồn trước khi ngừng sử dụng.");
             Execute(c, "UPDATE products SET is_active=0 WHERE id=$id", ("$id", productId));
             Execute(c, "INSERT INTO audit_logs(actor_user_id,action,entity,entity_id,details) VALUES($actor,'DISABLE','PRODUCT',$id,'Ngừng kinh doanh')",
@@ -226,37 +226,27 @@ public sealed class ProductMaster(IWebHostEnvironment environment)
         });
     }
 
-    private static bool IsMainDeveloper(SqliteConnection c, long actor) =>
-        actor > 0 && Count(c, "SELECT COUNT(*) FROM app_users WHERE id=$u AND LOWER(username)='vanlt_it'", ("$u", actor)) > 0;
-
     public void SoftDelete(long actor, long productId)
     {
         Write(actor, c =>
         {
             if (Count(c, "SELECT COUNT(*) FROM products WHERE id=$id AND deleted_at IS NULL", ("$id", productId)) != 1)
                 throw new InvalidOperationException("Sản phẩm không tồn tại hoặc đã xóa.");
-            if (Count(c, "SELECT COUNT(*) FROM stock_units WHERE product_id=$id AND status IN ('IN_STOCK','CONSIGNED','TECHNICIAN')", ("$id", productId)) > 0 ||
-               Count(c, "SELECT COUNT(*) FROM (SELECT warehouse_id,SUM(delta_qty) AS qty FROM quantity_movements WHERE product_id=$id GROUP BY warehouse_id HAVING qty<>0)", ("$id", productId)) > 0)
+            var completedOrders = Count(c, @"SELECT COUNT(DISTINCT o.id)
+                FROM v7_orders o
+                LEFT JOIN v7_order_lines l ON l.order_id=o.id AND l.deleted_at IS NULL
+                WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (o.product_id=$id OR l.product_id=$id)", ("$id", productId));
+            if (completedOrders > 0)
+                throw new InvalidOperationException($"Sản phẩm đã phát sinh {completedOrders} đơn hàng ĐÃ HOÀN THÀNH, không được phép xóa mềm.");
+            if (Count(c, "SELECT COUNT(*) FROM activations WHERE product_id=$id AND deleted_at IS NULL", ("$id", productId)) > 0)
+                throw new InvalidOperationException("Sản phẩm đang có thiết bị đã kích hoạt hiệu lực, không được phép xóa mềm.");
+            if (Count(c, "SELECT COUNT(*) FROM stock_units WHERE product_id=$id AND deleted_at IS NULL AND status IN ('IN_STOCK','CONSIGNED','TECHNICIAN')", ("$id", productId)) > 0 ||
+               Count(c, "SELECT COUNT(*) FROM (SELECT warehouse_id,SUM(delta_qty) AS qty FROM quantity_movements WHERE product_id=$id AND deleted_at IS NULL GROUP BY warehouse_id HAVING qty<>0)", ("$id", productId)) > 0)
                 throw new InvalidOperationException("Sản phẩm còn tồn kho, không thể xóa. Hãy xử lý tồn trước.");
-            if (IsMainDeveloper(c, actor))
-            {
-                try
-                {
-                    Execute(c, "DELETE FROM v7_group_prices WHERE product_id=$id", ("$id", productId));
-                    Execute(c, "DELETE FROM v7_supplier_group_prices WHERE product_id=$id", ("$id", productId));
-                    Execute(c, "DELETE FROM v7_installer_product_rates WHERE product_id=$id", ("$id", productId));
-                    Execute(c, "DELETE FROM product_catalog_metadata WHERE product_id=$id", ("$id", productId));
-                    Execute(c, "DELETE FROM products WHERE id=$id", ("$id", productId));
-                }
-                catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
-                {
-                    throw new InvalidOperationException("Sản phẩm đang có dữ liệu phát sinh liên kết (Đơn hàng, IMEI, Phiếu kho...), vui lòng xóa cứng các chứng từ liên quan trước.");
-                }
-            }
-            else
-            {
-                Execute(c, "UPDATE products SET deleted_at=CURRENT_TIMESTAMP,is_active=0 WHERE id=$id AND deleted_at IS NULL", ("$id", productId));
-            }
+            Execute(c, "UPDATE products SET deleted_at=CURRENT_TIMESTAMP, deleted_by=$actor, is_active=0 WHERE id=$id AND deleted_at IS NULL",
+                ("$actor", actor > 0 ? actor : null), ("$id", productId));
+            Execute(c, "INSERT INTO audit_logs(actor_user_id,action,entity,entity_id,details) VALUES($actor,'DELETE','PRODUCT',$id,'Xóa mềm sản phẩm')",
+                ("$actor", actor), ("$id", productId));
             return 0;
         });
     }

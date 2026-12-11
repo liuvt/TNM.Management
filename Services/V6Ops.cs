@@ -140,7 +140,7 @@ public sealed class V6Ops(IWebHostEnvironment environment)
         if (Scalar(c, @"SELECT COUNT(*) FROM products p LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
         WHERE p.id=$id AND p.is_serialized=0 AND p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS' ", ("$id", product)) == 0) throw new InvalidOperationException("Chỉ thực hiện trên sản phẩm không IMEI đang hoạt động.");
     }
-    private static void RecordMovement(SqliteConnection c, long user, long product, long warehouse, long location, long delta, string type, string note, string? refType = null, long? refId = null)
+    private static long RecordMovement(SqliteConnection c, long user, long product, long warehouse, long location, long delta, string type, string note, string? refType = null, long? refId = null)
     {
         if (delta == 0) throw new InvalidOperationException("Số lượng thay đổi không thể bằng 0.");
         EnsureWarehouse(c, user, warehouse); CheckLocation(c, warehouse, location); CheckProduct(c, product);
@@ -149,14 +149,16 @@ public sealed class V6Ops(IWebHostEnvironment environment)
             INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,ref_type,ref_id,note,actor_user_id)
             VALUES('Q-'||lower(hex(randomblob(8))),$p,$w,$l,$d,$t,$rt,$rid,$n,$u)
             ", ("$p", product), ("$w", warehouse), ("$l", location), ("$d", delta), ("$t", type), ("$rt", refType), ("$rid", refId), ("$n", note), ("$u", user));
+        var moveId = InsertId(c);
         Audit(c, user, "QTY_" + type, "PRODUCT", product, $"Kho {warehouse}, vị trí {location}, số lượng {delta}. {note}");
+        return moveId;
     }
     public void MoveQuantity(long user, long product, long warehouse, long location, long qty, bool incoming, string note, long? supplierId = null, long? unitCostOverride = null)
     {
         if (qty <= 0) throw new InvalidOperationException("Số lượng phải lớn hơn 0.");
         if (unitCostOverride is < 0) throw new InvalidOperationException("Đơn giá nhập không được âm.");
         Transact(user, c => {
-            RecordMovement(c, user, product, warehouse, location, incoming ? qty : -qty, incoming ? "RECEIVE" : "ISSUE", note);
+            var moveId = RecordMovement(c, user, product, warehouse, location, incoming ? qty : -qty, incoming ? "RECEIVE" : "ISSUE", note);
             if (incoming)
             {
                 var isReturnNote = (note ?? "").Contains("hoàn trả", StringComparison.OrdinalIgnoreCase);
@@ -192,6 +194,11 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                     Execute(c, @"INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd)
                         VALUES($i,$d,$p,$q,$c)",
                         ("$i", invId), ("$d", invNote), ("$p", product), ("$q", qty), ("$c", unitCost));
+                    using (AuditRuntime.AllowCompletedOrderSync())
+                    {
+                        Execute(c, "UPDATE quantity_movements SET ref_type='PURCHASE_INVOICE', ref_id=$inv WHERE id=$mid",
+                            ("$inv", invId), ("$mid", moveId));
+                    }
                 }
             }
             return 0;

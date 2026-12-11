@@ -5,6 +5,11 @@ namespace TNM.Management.Security;
 /// <summary>Live server-side RBAC check for each Blazor mutation (also invalidates revoked accounts).</summary>
 public sealed class PermissionGate(AuthenticationStateProvider stateProvider, AuthRepository repository)
 {
+    public async Task<long> CurrentUserIdAsync()
+    {
+        var state = await stateProvider.GetAuthenticationStateAsync();
+        return AuthRepository.PrincipalId(state.User);
+    }
     public async Task<bool> CanAsync(string permission)
     {
         var state=await stateProvider.GetAuthenticationStateAsync();

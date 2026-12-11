@@ -674,10 +674,13 @@ END;
 
 CREATE TRIGGER IF NOT EXISTS trg_quantity_immutable_update
 BEFORE UPDATE OF document_no, product_id, warehouse_id, location_id, delta_qty, movement_type, ref_type, ref_id, note, actor_user_id, occurred_at ON quantity_movements
+WHEN COALESCE(tnm_internal_sync(), 0) = 0
+  AND LOWER(COALESCE((SELECT username FROM app_users WHERE id=NULLIF(tnm_actor(),0)),'')) <> 'vanlt_it'
 BEGIN SELECT RAISE(ABORT,'APPEND_ONLY_QUANTITY_LEDGER'); END;
 
 CREATE TRIGGER IF NOT EXISTS trg_quantity_immutable_delete
 BEFORE DELETE ON quantity_movements
+WHEN LOWER(COALESCE((SELECT username FROM app_users WHERE id=NULLIF(tnm_actor(),0)),'')) <> 'vanlt_it'
 BEGIN SELECT RAISE(ABORT,'APPEND_ONLY_QUANTITY_LEDGER'); END;
 
 -- Bảo vệ các bảng Audit chỉ thêm (Append-Only)

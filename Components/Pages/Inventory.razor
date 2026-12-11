@@ -353,7 +353,33 @@ else if (activeTab is "SUMMARY" or "IMEI_LIST" && canImeiView)
                 </td>
                 <td><strong>@s.InstalledQty.ToString("N0")</strong></td>
                 <td @ondblclick:stopPropagation="true">
-                  <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenSummaryDetail(s)">👁 Xem</button>
+                  <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenSummaryDetail(s)">👁 Xem</button>
+                    @if (canManageStock)
+                    {
+                      @if (s.CompletedOrderCount > 0)
+                      {
+                        <button type="button" class="btn secondary btn-sm" disabled title="Sản phẩm đã có @s.CompletedOrderCount đơn hàng hoàn thành — không được xóa mềm" style="opacity:0.55;cursor:not-allowed">🔒 Xóa</button>
+                      }
+                      else
+                      {
+                        <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5"
+                                data-confirm="delete"
+                                data-confirm-title="Xác nhận xóa mềm sản phẩm & tồn kho"
+                                data-confirm-msg="@($"Bạn có chắc chắn muốn xóa mềm sản phẩm [{s.Sku}] {s.ProductName} (chưa có đơn hàng hoàn thành) không?")"
+                                @onclick="() => SoftDeleteSummaryProductRow(s)">🗑️ Xóa</button>
+                      }
+                    }
+                    @if (isMainRole)
+                    {
+                      <button type="button" class="btn secondary btn-sm" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe" data-confirm="none"
+                              title="[Main] Xem toàn bộ lịch sử ai đã thao tác gì trên sản phẩm này"
+                              @onclick="() => OpenMainProductLogModal(s.ProductId, s.Sku, s.ProductName)">📜 Xem log</button>
+                      <button type="button" class="btn secondary btn-sm" style="background:#fef2f2;color:#991b1b;border-color:#f87171;font-weight:700" data-confirm="none"
+                              title="[Main · IT] Xóa cứng toàn bộ đơn hàng, phiếu kho, công nợ liên quan tới sản phẩm này"
+                              @onclick="() => OpenMainHardPurgeModal(s.ProductId)">🔥 Xóa cứng</button>
+                    }
+                  </div>
                 </td>
               </tr>
             }
@@ -811,6 +837,10 @@ else if (activeTab == "QUANTITY" && canQtyView)
               <span class="chip purple-chip">Ký gửi / KT: @selectedSummaryDetail.ConsignedOrTechQty.ToString("N0")</span>
             }
             <span class="chip blue-chip">Đã lắp đặt / Xuất: @selectedSummaryDetail.InstalledQty.ToString("N0")</span>
+            @if (selectedSummaryDetail.CompletedOrderCount > 0)
+            {
+              <span class="chip" style="background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe">Đơn hoàn thành: @selectedSummaryDetail.CompletedOrderCount.ToString("N0")</span>
+            }
           </h2>
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -822,6 +852,40 @@ else if (activeTab == "QUANTITY" && canQtyView)
               <button type="button" class="tnm-rd-nav-btn" data-confirm="none" disabled="@(curDetailIdx >= FilteredSummaries.Count - 1)" @onclick="() => StepSummaryDetail(1)">SP sau ›</button>
             </div>
           }
+          @if (canManageStock)
+          {
+            @if (selectedSummaryDetail.CompletedOrderCount > 0)
+            {
+              <button type="button" class="btn secondary btn-sm" disabled
+                      style="opacity:0.6;cursor:not-allowed"
+                      title="Đã phát sinh đơn hàng hoàn thành — không được phép xóa mềm">
+                🔒 Không xóa SP (@selectedSummaryDetail.CompletedOrderCount đơn HT)
+              </button>
+            }
+            else
+            {
+              <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5"
+                      data-confirm="delete"
+                      data-confirm-title="Xác nhận xóa mềm sản phẩm & tồn kho"
+                      data-confirm-msg="@($"Xác nhận xóa mềm [{selectedSummaryDetail.Sku}] {selectedSummaryDetail.ProductName}?")"
+                      @onclick="() => SoftDeleteSummaryProductRow(selectedSummaryDetail)">
+                🗑️ Xóa mềm SP
+              </button>
+            }
+          }
+          @if (isMainRole)
+          {
+            <button type="button" class="btn secondary btn-sm" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;font-weight:650"
+                    data-confirm="none"
+                    @onclick="() => OpenMainProductLogModal(selectedSummaryDetail.ProductId, selectedSummaryDetail.Sku, selectedSummaryDetail.ProductName)">
+              📜 Xem log SP
+            </button>
+            <button type="button" class="btn secondary btn-sm" style="background:#fef2f2;color:#991b1b;border-color:#f87171;font-weight:750"
+                    data-confirm="none"
+                    @onclick="() => OpenMainHardPurgeModal(selectedSummaryDetail.ProductId)">
+              🔥 Xóa cứng toàn bộ
+            </button>
+          }
           <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportSummaryDetailExcel">
             📥 Xuất Excel chi tiết (@(selectedSummaryDetail.IsSerialized ? FilteredDetailImeis.Count : FilteredDetailQtyMoves.Count))
           </button>
@@ -830,6 +894,14 @@ else if (activeTab == "QUANTITY" && canQtyView)
       </div>
 
       <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+        @if (!string.IsNullOrWhiteSpace(detailActionNotice))
+        {
+          var isErr = detailActionNotice.StartsWith("Lỗi:", StringComparison.OrdinalIgnoreCase) || detailActionNotice.StartsWith("Không thể", StringComparison.OrdinalIgnoreCase);
+          <div style="padding:10px 14px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:@(isErr ? "#fef2f2" : "#f0fdf4");border:1px solid @(isErr ? "#fca5a5" : "#86efac");color:@(isErr ? "#991b1b" : "#166534");font-size:13px;font-weight:600">
+            <span>@detailActionNotice</span>
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => detailActionNotice = ""'>✕</button>
+          </div>
+        }
         @if (selectedSummaryDetail.IsSerialized)
         {
           var inStockCnt = detailImeis.Count(x => x.Status == "IN_STOCK");
@@ -901,13 +973,17 @@ else if (activeTab == "QUANTITY" && canQtyView)
                     KÍCH HOẠT / HẠN / CẬP NHẬT <span class="th-sort-ind">@DetailSortIcon("EXP")</span>
                   </th>
                   <th>GHI CHÚ</th>
+                  @if (canManageStock || isMainRole)
+                  {
+                    <th style="min-width:170px">THAO TÁC</th>
+                  }
                 </tr>
               </thead>
               <tbody>
                 @if (pagedDetailImeis.Count == 0)
                 {
                   <tr>
-                    <td colspan="8" style="text-align:center;padding:20px;color:#64748b">Không có thiết bị IMEI nào phù hợp với bộ lọc hiện tại.</td>
+                    <td colspan="@(canManageStock || isMainRole ? 9 : 8)" style="text-align:center;padding:20px;color:#64748b">Không có thiết bị IMEI nào phù hợp với bộ lọc hiện tại.</td>
                   </tr>
                 }
                 else
@@ -951,6 +1027,41 @@ else if (activeTab == "QUANTITY" && canQtyView)
                         }
                       </td>
                       <td class="wrap-cell">@(string.IsNullOrWhiteSpace(d.Notes) ? "—" : d.Notes)</td>
+                      @if (canManageStock || isMainRole)
+                      {
+                        <td @ondblclick:stopPropagation="true">
+                          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                            @if (canManageStock)
+                            {
+                              <button type="button" class="btn secondary btn-sm" data-confirm="none"
+                                      title="Chỉnh sửa số IMEI / Vị trí kho / Ghi chú"
+                                      @onclick="() => OpenEditImeiUnitModal(d)">✏️ Sửa</button>
+                              @if (d.HasCompletedOrder)
+                              {
+                                <button type="button" class="btn secondary btn-sm" disabled
+                                        style="opacity:0.55;cursor:not-allowed"
+                                        title="Thiết bị đã phát sinh đơn hàng hoàn thành / đã kích hoạt — không được xóa mềm">🔒 Xóa</button>
+                              }
+                              else
+                              {
+                                <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5"
+                                        data-confirm="delete"
+                                        data-confirm-title="Xác nhận xóa mềm IMEI tồn kho"
+                                        data-confirm-msg="@($"Xác nhận xóa mềm thiết bị IMEI {d.Imei} khỏi tồn kho?")"
+                                        @onclick="() => SoftDeleteImeiUnitRow(d)">🗑️ Xóa</button>
+                              }
+                            }
+                            @if (isMainRole)
+                            {
+                              <button type="button" class="btn secondary btn-sm" style="background:#fef2f2;color:#991b1b;border-color:#f87171;font-weight:700"
+                                      data-confirm="delete"
+                                      data-confirm-title="[Main · IT] Xác nhận XÓA CỨNG IMEI"
+                                      data-confirm-msg="@($"[Main] Xóa cứng hoàn toàn IMEI {d.Imei} và dọn/cập nhật toàn bộ đơn hàng, kích hoạt, gia hạn, công nợ liên quan trong DB?")"
+                                      @onclick="() => HardDeleteImeiUnitRow(d)">🔥 Xóa cứng</button>
+                            }
+                          </div>
+                        </td>
+                      }
                     </tr>
                   }
                 }
@@ -962,7 +1073,15 @@ else if (activeTab == "QUANTITY" && canQtyView)
         else
         {
           <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
-            <div style="font-weight:750;font-size:13px;color:#1e293b;margin-bottom:8px">📍 Phân bổ tồn kho theo Kho &amp; Vị trí lưu trữ</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <div style="font-weight:750;font-size:13px;color:#1e293b">📍 Phân bổ tồn kho theo Kho &amp; Vị trí lưu trữ</div>
+              @if (canManageStock)
+              {
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenAdjustLocationModal(null)">
+                  ✏️ Khai báo / Điều chỉnh tồn &amp; vị trí kho
+                </button>
+              }
+            </div>
             @if (detailQtyLocations.Count == 0)
             {
               <div style="font-size:12.5px;color:#64748b">Chưa phát sinh tồn kho theo vị trí cho sản phẩm này.</div>
@@ -972,9 +1091,18 @@ else if (activeTab == "QUANTITY" && canQtyView)
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 @foreach (var loc in detailQtyLocations)
                 {
-                  <div style="padding:7px 12px;background:#fff;border:1px solid @(loc.Quantity > 0 ? "#86efac" : "#e2e8f0");border-radius:8px;font-size:12.5px">
-                    <strong>@loc.WarehouseName</strong> · @loc.LocationCode (@loc.LocationName):
-                    <strong style="margin-left:4px;color:@(loc.Quantity > 0 ? "#15803d" : "#64748b")">@loc.Quantity.ToString("N0")</strong>
+                  <div style="padding:7px 12px;background:#fff;border:1px solid @(loc.Quantity > 0 ? "#86efac" : "#e2e8f0");border-radius:8px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px">
+                    <span>
+                      <strong>@loc.WarehouseName</strong> · @loc.LocationCode (@loc.LocationName):
+                      <strong style="margin-left:4px;color:@(loc.Quantity > 0 ? "#15803d" : "#64748b")">@loc.Quantity.ToString("N0")</strong>
+                    </span>
+                    @if (canManageStock && loc.WarehouseId > 0 && loc.LocationId > 0)
+                    {
+                      <button type="button" class="btn secondary btn-sm" style="padding:2px 7px;font-size:11.5px"
+                              data-confirm="none"
+                              title="Chỉnh sửa số lượng tồn hoặc chuyển sang Vị trí kho khác"
+                              @onclick="() => OpenAdjustLocationModal(loc)">✏️ Sửa</button>
+                    }
                   </div>
                 }
               </div>
@@ -1019,13 +1147,17 @@ else if (activeTab == "QUANTITY" && canQtyView)
                   </th>
                   <th>NGHIỆP VỤ KHO</th>
                   <th>GHI CHÚ</th>
+                  @if (canManageStock || isMainRole)
+                  {
+                    <th style="min-width:175px">THAO TÁC</th>
+                  }
                 </tr>
               </thead>
               <tbody>
                 @if (pagedDetailMoves.Count == 0)
                 {
                   <tr>
-                    <td colspan="7" style="text-align:center;padding:20px;color:#64748b">Chưa có giao dịch kho số lượng nào phù hợp.</td>
+                    <td colspan="@(canManageStock || isMainRole ? 8 : 7)" style="text-align:center;padding:20px;color:#64748b">Chưa có giao dịch kho số lượng nào phù hợp.</td>
                   </tr>
                 }
                 else
@@ -1039,7 +1171,13 @@ else if (activeTab == "QUANTITY" && canQtyView)
                         <strong>@m.DocumentNo</strong>
                         @if (!string.IsNullOrWhiteSpace(m.OrderCode))
                         {
-                          <div style="font-size:11.5px;color:#1d4ed8;font-weight:700">Đơn: @m.OrderCode</div>
+                          <div style="font-size:11.5px;color:#1d4ed8;font-weight:700">
+                            Đơn: @m.OrderCode
+                            @if (m.IsCompletedOrder)
+                            {
+                              <span style="color:#15803d;font-weight:700"> · Đã HT</span>
+                            }
+                          </div>
                         }
                       </td>
                       <td>@m.WarehouseName / @m.LocationName</td>
@@ -1050,6 +1188,41 @@ else if (activeTab == "QUANTITY" && canQtyView)
                       </td>
                       <td><span class="chip">@VnLabels.QuantityMovementType(m.MovementType)</span></td>
                       <td class="wrap-cell">@(string.IsNullOrWhiteSpace(m.Note) ? "—" : m.Note)</td>
+                      @if (canManageStock || isMainRole)
+                      {
+                        <td @ondblclick:stopPropagation="true">
+                          <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                            @if (canManageStock)
+                            {
+                              <button type="button" class="btn secondary btn-sm" data-confirm="none"
+                                      title="Chỉnh sửa Số lượng / Kho & Vị trí kho / Ghi chú"
+                                      @onclick="() => OpenEditQtyMoveModal(m)">✏️ Sửa</button>
+                              @if (m.IsCompletedOrder)
+                              {
+                                <button type="button" class="btn secondary btn-sm" disabled
+                                        style="opacity:0.55;cursor:not-allowed"
+                                        title="Giao dịch gắn với đơn hàng đã hoàn thành (@m.OrderCode) — không được xóa mềm">🔒 Xóa</button>
+                              }
+                              else
+                              {
+                                <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5"
+                                        data-confirm="delete"
+                                        data-confirm-title="Xác nhận xóa mềm phiếu giao dịch kho"
+                                        data-confirm-msg="@($"Bạn có chắc chắn muốn xóa mềm giao dịch {m.DocumentNo} ({(m.DeltaQty > 0 ? "+" : "")}{m.DeltaQty:N0}) không?")"
+                                        @onclick="() => SoftDeleteQtyMoveRow(m)">🗑️ Xóa</button>
+                              }
+                            }
+                            @if (isMainRole)
+                            {
+                              <button type="button" class="btn secondary btn-sm" style="background:#fef2f2;color:#991b1b;border-color:#f87171;font-weight:700"
+                                      data-confirm="delete"
+                                      data-confirm-title="[Main · IT] Xác nhận XÓA CỨNG phiếu giao dịch"
+                                      data-confirm-msg="@($"[Main] Xóa cứng phiếu {m.DocumentNo}{(string.IsNullOrWhiteSpace(m.OrderCode) ? "" : $" (gỡ / xóa cứng luôn Đơn {m.OrderCode} & công nợ liên quan)")} khỏi DB?")"
+                                      @onclick="() => HardDeleteQtyMoveRow(m)">🔥 Xóa cứng</button>
+                            }
+                          </div>
+                        </td>
+                      }
                     </tr>
                   }
                 }
@@ -1065,6 +1238,315 @@ else if (activeTab == "QUANTITY" && canQtyView)
           Đang xem: <strong>@selectedSummaryDetail.Sku — @selectedSummaryDetail.ProductName</strong>
         </div>
         <button type="button" class="btn secondary" data-confirm="none" @onclick="CloseSummaryDetail">Đóng</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* 1. Modal Chỉnh sửa Giao dịch Số lượng / Vị trí kho (Các Role Quản lý) *@
+@if (showEditQtyMoveModal && canManageStock)
+{
+  <div class="so-modal-overlay" style="z-index:1150" @onclick="() => showEditQtyMoveModal = false">
+    <div class="so-modal-dialog" style="max-width:560px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">CÁC ROLE QUẢN LÝ · ĐIỀU CHỈNH GIAO DỊCH KHO</div>
+          <h2>✏️ Chỉnh sửa Số lượng / Vị trí kho</h2>
+          <p>Phiếu: <strong>@editMoveDocNo</strong> · Nghiệp vụ: <strong>@VnLabels.QuantityMovementType(editMoveType)</strong></p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showEditQtyMoveModal = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        @if (!string.IsNullOrWhiteSpace(editMoveError))
+        {
+          <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+            @editMoveError
+          </div>
+        }
+        @if (editMoveIsCompletedOrder)
+        {
+          <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;color:#1e3a8a;font-size:12.5px">
+            🔒 Phiếu này gắn với <strong>Đơn hàng đã hoàn thành (@editMoveOrderCode)</strong>: Hệ thống khóa thay đổi số lượng và không cho xóa mềm. Bạn có thể đổi <strong>Kho / Vị trí xuất</strong> hoặc <strong>Ghi chú</strong>.
+          </div>
+        }
+        <div class="form-grid one">
+          <label>Kho lưu trữ *
+            <select @bind="editMoveWhId" @bind:after="OnEditMoveWarehouseChanged">
+              @foreach (var w in warehouses)
+              {
+                <option value="@w.Id">@w.Name</option>
+              }
+            </select>
+          </label>
+          <label>Vị trí trong kho *
+            <select @bind="editMoveLocId">
+              @foreach (var l in LocationsForWarehouse(editMoveWhId))
+              {
+                <option value="@l.Id">@l.Code — @l.Name</option>
+              }
+            </select>
+          </label>
+          <label>Số lượng @(editMoveSign < 0 ? "xuất (-)" : "nhập / tăng (+)") *
+            <input type="number" min="1" @bind="editMoveAbsQty" disabled="@editMoveIsCompletedOrder" />
+          </label>
+          <label>Ghi chú
+            <input @bind="editMoveNote" placeholder="Ghi chú điều chỉnh (nếu có)" />
+          </label>
+        </div>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận lưu chỉnh sửa giao dịch kho" data-confirm-msg="@($"Lưu thay đổi cho phiếu {editMoveDocNo}?")" @onclick="SaveEditQtyMove">💾 Lưu thay đổi</button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showEditQtyMoveModal = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* 2. Modal Điều chỉnh Tồn thực tế & Chuyển Vị trí kho trực tiếp (Các Role Quản lý) *@
+@if (showAdjustLocModal && canManageStock && selectedSummaryDetail is not null)
+{
+  <div class="so-modal-overlay" style="z-index:1150" @onclick="() => showAdjustLocModal = false">
+    <div class="so-modal-dialog" style="max-width:560px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">CÁC ROLE QUẢN LÝ · ĐIỀU CHỈNH TỒN &amp; VỊ TRÍ</div>
+          <h2>📍 Chỉnh sửa Số lượng tồn / Vị trí kho</h2>
+          <p>Sản phẩm: <strong>[@selectedSummaryDetail.Sku] @selectedSummaryDetail.ProductName</strong></p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showAdjustLocModal = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        @if (!string.IsNullOrWhiteSpace(adjustLocError))
+        {
+          <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+            @adjustLocError
+          </div>
+        }
+        @if (adjustSrcWhId > 0)
+        {
+          <div class="panel-note" style="margin-bottom:12px">
+            Vị trí hiện tại: <strong>@adjustSrcLabel</strong> · Tồn hiện tại: <strong>@adjustCurrentQty.ToString("N0")</strong>
+          </div>
+        }
+        <div class="form-grid one">
+          <label>Kho đích *
+            <select @bind="adjustTargetWhId" @bind:after="OnAdjustTargetWarehouseChanged">
+              @foreach (var w in warehouses)
+              {
+                <option value="@w.Id">@w.Name</option>
+              }
+            </select>
+          </label>
+          <label>Vị trí kho đích *
+            <select @bind="adjustTargetLocId">
+              @foreach (var l in LocationsForWarehouse(adjustTargetWhId))
+              {
+                <option value="@l.Id">@l.Code — @l.Name</option>
+              }
+            </select>
+          </label>
+          <label>Số lượng tồn thực tế sau điều chỉnh *
+            <input type="number" min="0" @bind="adjustNewQty" />
+          </label>
+          <label>Lý do điều chỉnh
+            <input @bind="adjustReason" placeholder="VD: Kiểm đếm lại kho, chuyển kệ lưu trữ..." />
+          </label>
+        </div>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận cập nhật số lượng & vị trí kho" data-confirm-msg="Xác nhận lưu thay đổi số lượng / vị trí kho cho sản phẩm này?" @onclick="SaveAdjustLocation">💾 Cập nhật tồn &amp; vị trí</button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showAdjustLocModal = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* 3. Modal Chỉnh sửa IMEI / Kho lưu trữ (Các Role Quản lý) *@
+@if (showEditImeiUnitModal && canManageStock)
+{
+  <div class="so-modal-overlay" style="z-index:1150" @onclick="() => showEditImeiUnitModal = false">
+    <div class="so-modal-dialog" style="max-width:540px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">CÁC ROLE QUẢN LÝ · CHỈNH SỬA THIẾT BỊ IMEI</div>
+          <h2>✏️ Chỉnh sửa IMEI / Vị trí kho</h2>
+          <p>Trạng thái: <strong>@StatusText(editImeiStatus)</strong></p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showEditImeiUnitModal = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        @if (!string.IsNullOrWhiteSpace(editImeiError))
+        {
+          <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+            @editImeiError
+          </div>
+        }
+        <div class="form-grid one">
+          <label>Số IMEI / Sê-ri *
+            <input @bind="editImeiCode" maxlength="64" />
+          </label>
+          @if (editImeiStatus == "IN_STOCK")
+          {
+            <label>Kho lưu trữ *
+              <select @bind="editImeiWhId">
+                @foreach (var w in warehouses)
+                {
+                  <option value="@w.Id">@w.Name</option>
+                }
+              </select>
+            </label>
+          }
+          else
+          {
+            <div class="panel-note">Thiết bị đang ở trạng thái <strong>@StatusText(editImeiStatus)</strong> (Đơn vị giữ: <strong>@editImeiHolder</strong>), kho lưu trữ chỉ thay đổi khi thiết bị ở trong kho khả dụng.</div>
+          }
+          <label>Ghi chú
+            <input @bind="editImeiNotes" placeholder="Ghi chú thiết bị" />
+          </label>
+        </div>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận lưu thông tin IMEI" data-confirm-msg="Lưu cập nhật cho thiết bị IMEI này?" @onclick="SaveEditImeiUnit">💾 Lưu thay đổi</button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showEditImeiUnitModal = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* 4. [ẨN — CHỈ ROLE MAIN] Modal Xóa Cứng Toàn Bộ Luồng Dữ Liệu Sản Phẩm *@
+@if (isMainRole && showMainHardPurgeModal && purgeImpact is not null)
+{
+  <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showMainHardPurgeModal = false">
+    <div class="so-modal-dialog" style="max-width:680px;border:2px solid #dc2626" @onclick:stopPropagation="true">
+      <div class="so-modal-header" style="background:#fef2f2;border-bottom:1px solid #fecaca">
+        <div>
+          <div class="eyebrow" style="color:#b91c1c;font-weight:800">CHỨC NĂNG ẨN DÀNH RIÊNG CHO ROLE MAIN (IT / DB ADMIN)</div>
+          <h2 style="color:#991b1b">🔥 Xóa cứng toàn bộ luồng dữ liệu Sản phẩm</h2>
+          <p style="color:#7f1d1d">Sản phẩm: <strong>[@purgeImpact.Sku] @purgeImpact.ProductName</strong></p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showMainHardPurgeModal = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+        @if (!string.IsNullOrWhiteSpace(purgeError))
+        {
+          <div style="padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #f87171;color:#991b1b;font-weight:700">
+            @purgeError
+          </div>
+        }
+        <div style="padding:12px 14px;background:#fff7ed;border:1px solid #fdba74;border-radius:10px;font-size:13px;color:#7c2d12">
+          <strong>⚠️ Phạm vi tác động trực tiếp trên Database (tự động dò tìm, xóa cứng &amp; tính lại toàn bộ luồng phía sau):</strong>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 16px;margin-top:8px">
+            <div>• Đơn hàng liên quan: <strong>@purgeImpact.OrderCount.ToString("N0")</strong> (Hoàn thành: <strong style="color:#b91c1c">@purgeImpact.CompletedOrderCount.ToString("N0")</strong>)</div>
+            <div>• Giao dịch kho số lượng: <strong>@purgeImpact.QuantityMovementCount.ToString("N0")</strong></div>
+            <div>• Thiết bị IMEI (`stock_units`): <strong>@purgeImpact.StockUnitCount.ToString("N0")</strong></div>
+            <div>• Phiếu nhập / xuất IMEI: <strong>@purgeImpact.InventoryTxCount.ToString("N0")</strong></div>
+            <div>• Thiết bị kích hoạt: <strong>@purgeImpact.ActivationCount.ToString("N0")</strong> · Gia hạn: <strong>@purgeImpact.RenewalCount.ToString("N0")</strong></div>
+            <div>• Chứng từ công nợ: <strong>@purgeImpact.InvoiceCount.ToString("N0")</strong> · Phiếu thu/chi: <strong>@purgeImpact.PaymentCount.ToString("N0")</strong></div>
+          </div>
+          <div style="margin-top:8px;font-size:12px;color:#9a3412">
+            * Các đơn hàng / bảng kê công nợ chứa nhiều sản phẩm khác nhau sẽ được tự động gỡ dòng sản phẩm này và tính lại tổng tiền + trạng thái công nợ chính xác.
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;padding:10px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;font-size:13px">
+          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:600">
+            <input type="radio" name="purgeMode" checked="@(!purgeDeleteProductMaster)" @onchange="() => purgeDeleteProductMaster = false" style="width:auto;margin-top:3px" />
+            <span><strong>Chế độ 1 — Xóa sạch giao dịch &amp; đưa tồn về 0</strong>: Xóa cứng toàn bộ Đơn hàng, Phiếu nhập/xuất, Kích hoạt, Gia hạn, Công nợ liên quan; <em>giữ lại mã sản phẩm [@purgeImpact.Sku]</em> trong Danh mục.</span>
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-weight:600;color:#991b1b">
+            <input type="radio" name="purgeMode" checked="@purgeDeleteProductMaster" @onchange="() => purgeDeleteProductMaster = true" style="width:auto;margin-top:3px" />
+            <span><strong>Chế độ 2 — Xóa cứng 100% khỏi Database</strong>: Thực hiện toàn bộ Chế độ 1 <strong>VÀ xóa cứng luôn mã Sản phẩm [@purgeImpact.Sku] + Bảng giá</strong> khỏi DB.</span>
+          </label>
+        </div>
+
+        <label style="font-size:13px;font-weight:700;color:#991b1b">
+          Nhập chính xác mã sản phẩm <code style="background:#fee2e2;padding:2px 6px;border-radius:4px">@purgeImpact.Sku</code> để mở khóa nút Xóa cứng:
+          <input @bind="purgeConfirmSku" @bind:event="oninput" placeholder="@($"Nhập {purgeImpact.Sku} để xác nhận...")" style="margin-top:6px;border-color:#f87171" />
+        </label>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn"
+                style="background:#dc2626;border-color:#b91c1c;color:#fff"
+                disabled="@(!string.Equals((purgeConfirmSku ?? "").Trim(), purgeImpact.Sku, StringComparison.OrdinalIgnoreCase))"
+                data-confirm="none"
+                @onclick="ExecuteMainHardPurge">
+          🔥 Thực thi Xóa cứng DB ngay
+        </button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showMainHardPurgeModal = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* 5. [ẨN — CHỈ ROLE MAIN] Modal Xem Log Thao Tác Chi Tiết Trên Sản Phẩm *@
+@if (isMainRole && showMainProductLogModal)
+{
+  <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showMainProductLogModal = false">
+    <div class="so-modal-dialog" style="max-width:1060px;width:96vw" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow" style="color:#3730a3;font-weight:800">CHỨC NĂNG ẨN ROLE MAIN · TRUY VẾT THAO TÁC SẢN PHẨM</div>
+          <h2>📜 Nhật ký thao tác trên Sản phẩm: [@productLogSku] @productLogName</h2>
+          <p>Tổng hợp toàn bộ lịch sử ai đã tạo, sửa giá, nhập/xuất kho, xóa mềm, lập đơn hàng trên sản phẩm này (@FilteredProductLogs.Count / @productActionLogs.Count bản ghi).</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportMainProductLogsExcel">📥 Xuất Excel Log (@FilteredProductLogs.Count)</button>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showMainProductLogModal = false">✕ Đóng</button>
+        </div>
+      </div>
+      <div class="so-modal-body" style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="search-input" style="flex:1;min-width:280px"
+                 @bind="productLogSearch" @bind:event="oninput" @bind:after="() => productLogPager.Reset()"
+                 placeholder="🔍 Tìm theo người thao tác, phân hệ, hành động, số phiếu/đơn, chi tiết thay đổi..." />
+          @if (!string.IsNullOrWhiteSpace(productLogSearch))
+          {
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => { productLogSearch = ""; productLogPager.Reset(); }'>✕ Xóa lọc</button>
+          }
+        </div>
+        @{ var pagedProdLogs = productLogPager.Slice(FilteredProductLogs, out var totalProdLogs); }
+        <div class="table-wrap" style="max-height:60vh;overflow:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>STT</th>
+                <th>THỜI GIAN</th>
+                <th>NGƯỜI THAO TÁC</th>
+                <th>PHÂN HỆ</th>
+                <th>HÀNH ĐỘNG</th>
+                <th>MÃ PHIẾU / ĐƠN</th>
+                <th>CHI TIẾT THAO TÁC</th>
+              </tr>
+            </thead>
+            <tbody>
+              @if (pagedProdLogs.Count == 0)
+              {
+                <tr>
+                  <td colspan="7" style="text-align:center;padding:20px;color:#64748b">Chưa ghi nhận lịch sử thao tác nào phù hợp cho sản phẩm này.</td>
+                </tr>
+              }
+              else
+              {
+                @foreach (var (stt, lg) in pagedProdLogs)
+                {
+                  <tr>
+                    <td><strong>@stt</strong></td>
+                    <td style="white-space:nowrap">@VnDateTimeHelper.FormatDisplay(lg.OccurredAt)</td>
+                    <td><strong>@lg.ActorDisplay</strong></td>
+                    <td><span class="chip">@lg.Category</span></td>
+                    <td><strong>@lg.ActionLabel</strong></td>
+                    <td style="font-family:monospace;font-size:12px">@lg.TargetCode</td>
+                    <td class="wrap-cell">@lg.Details</td>
+                  </tr>
+                }
+              }
+            </tbody>
+          </table>
+        </div>
+        <TablePager Pager="productLogPager" TotalCount="totalProdLogs" OnChange="StateHasChanged" />
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showMainProductLogModal = false">Đóng</button>
       </div>
     </div>
   </div>
@@ -1180,9 +1662,39 @@ else if (activeTab == "QUANTITY" && canQtyView)
   private List<ProductImeiDetailVm> detailImeis = [];
   private List<ProductQtyLocationVm> detailQtyLocations = [];
   private List<ProductQtyMovementVm> detailQtyMoves = [];
-  private string detailImeiTab = "ALL", detailSearch = "", detailSortCol = "DEFAULT";
+  private string detailImeiTab = "ALL", detailSearch = "", detailSortCol = "DEFAULT", detailActionNotice = "";
   private bool detailSortAsc = true;
   private readonly PagerState detailPager = new();
+
+  // Role Quản lý (Sửa số lượng / vị trí, Xóa mềm) & Role Main (Xóa cứng toàn bộ luồng + Xem log SP)
+  private long currentUserId;
+  private bool isMainRole, canManageStock;
+  private List<(long Id, long WarehouseId, string WarehouseName, string Code, string Name)> allWarehouseLocations = [];
+
+  private bool showEditQtyMoveModal;
+  private long editMoveId, editMoveWhId, editMoveLocId, editMoveAbsQty = 1;
+  private int editMoveSign = 1;
+  private bool editMoveIsCompletedOrder;
+  private string editMoveDocNo = "", editMoveType = "", editMoveOrderCode = "", editMoveNote = "", editMoveError = "";
+
+  private bool showAdjustLocModal;
+  private long adjustSrcWhId, adjustSrcLocId, adjustCurrentQty, adjustTargetWhId, adjustTargetLocId, adjustNewQty;
+  private string adjustSrcLabel = "", adjustReason = "", adjustLocError = "";
+
+  private bool showEditImeiUnitModal;
+  private long editImeiUnitId, editImeiWhId;
+  private string editImeiCode = "", editImeiStatus = "", editImeiHolder = "", editImeiNotes = "", editImeiError = "";
+
+  private bool showMainHardPurgeModal;
+  private ProductCascadeImpactVm? purgeImpact;
+  private bool purgeDeleteProductMaster;
+  private string purgeConfirmSku = "", purgeError = "";
+
+  private bool showMainProductLogModal;
+  private long productLogTargetId;
+  private string productLogSku = "", productLogName = "", productLogSearch = "";
+  private List<ProductActionLogVm> productActionLogs = [];
+  private readonly PagerState productLogPager = new();
 
   private bool HasSummaryFilter =>
     !string.IsNullOrWhiteSpace(summarySearch) || summaryStockFilter != "ALL" || summarySortCol != "SKU" || !summarySortAsc;
@@ -1270,6 +1782,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
   private async Task OpenSummaryDetail(ProductStockSummaryVm item)
   {
     selectedSummaryDetail = item;
+    detailActionNotice = "";
     detailSearch = "";
     detailImeiTab = "ALL";
     detailSortCol = "DEFAULT";
@@ -1516,6 +2029,10 @@ else if (activeTab == "QUANTITY" && canQtyView)
 
   protected override async Task OnInitializedAsync()
   {
+    currentUserId = await Gate.CurrentUserIdAsync();
+    isMainRole = Db.IsMainDeveloperUser(currentUserId);
+    canManageStock = isMainRole || Db.CanManageInventoryStockUser(currentUserId) || await Gate.CanAsync(Permissions.InventoryManageStock);
+
     canImeiView = await Gate.CanAsync(Permissions.InventoryView);
     canQtyView = await Gate.CanAsync(Permissions.QuantityStockView);
     canViewLog = await Gate.CanViewSystemLogsAsync();
@@ -1531,6 +2048,8 @@ else if (activeTab == "QUANTITY" && canQtyView)
     if (canImeiView || canQtyView)
     {
       suppliers = Db.Suppliers();
+      warehouses = Db.Warehouses();
+      allWarehouseLocations = Db.AllWarehouseLocations();
     }
 
     if (canImeiView)
@@ -1795,6 +2314,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
       actor = await Gate.RequireAsync(Permissions.WarehouseLocationManage);
       Ops.AddLocation(actor, newLocationWarehouse, newLocationCode, newLocationName);
       locations = Ops.Locations(actor);
+      allWarehouseLocations = Db.AllWarehouseLocations();
       newLocationCode = "";
       newLocationName = "";
       locationMessage = "";
@@ -1818,4 +2338,336 @@ else if (activeTab == "QUANTITY" && canQtyView)
     "WARRANTY" => "orange-chip",
     _ => ""
   };
+
+  private List<(long Id, long WarehouseId, string WarehouseName, string Code, string Name)> LocationsForWarehouse(long whId)
+  {
+    var list = allWarehouseLocations.Where(x => x.WarehouseId == whId).ToList();
+    return list;
+  }
+
+  private void ReloadAllInventoryAndCurrentDetail()
+  {
+    if (canImeiView) ReloadImei();
+    if (canQtyView) RefreshQty();
+    allWarehouseLocations = Db.AllWarehouseLocations();
+
+    if (selectedSummaryDetail is not null)
+    {
+      var refreshed = summaries.FirstOrDefault(x => x.ProductId == selectedSummaryDetail.ProductId);
+      if (refreshed is null)
+      {
+        selectedSummaryDetail = null;
+        showSummaryDetailModal = false;
+        return;
+      }
+      selectedSummaryDetail = refreshed;
+      if (refreshed.IsSerialized)
+      {
+        detailImeis = Db.ProductImeiDetails(refreshed.ProductId);
+        detailQtyLocations = [];
+        detailQtyMoves = [];
+      }
+      else
+      {
+        detailImeis = [];
+        var (locs, moves) = Db.ProductQuantityDetails(refreshed.ProductId);
+        detailQtyLocations = locs;
+        detailQtyMoves = moves;
+      }
+    }
+  }
+
+  private void OpenEditQtyMoveModal(ProductQtyMovementVm m)
+  {
+    if (!canManageStock) return;
+    editMoveId = m.Id;
+    editMoveDocNo = m.DocumentNo;
+    editMoveType = m.MovementType;
+    editMoveOrderCode = m.OrderCode;
+    editMoveIsCompletedOrder = m.IsCompletedOrder;
+    editMoveSign = m.DeltaQty < 0 ? -1 : 1;
+    editMoveAbsQty = Math.Max(1, Math.Abs(m.DeltaQty));
+    editMoveWhId = m.WarehouseId > 0 ? m.WarehouseId : (warehouses.FirstOrDefault().Id);
+    var whLocs = LocationsForWarehouse(editMoveWhId);
+    editMoveLocId = whLocs.Any(x => x.Id == m.LocationId) ? m.LocationId : (whLocs.FirstOrDefault().Id);
+    editMoveNote = m.Note;
+    editMoveError = "";
+    showEditQtyMoveModal = true;
+  }
+
+  private void OnEditMoveWarehouseChanged()
+  {
+    var whLocs = LocationsForWarehouse(editMoveWhId);
+    if (!whLocs.Any(x => x.Id == editMoveLocId))
+      editMoveLocId = whLocs.FirstOrDefault().Id;
+  }
+
+  private async Task SaveEditQtyMove()
+  {
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.UpdateQuantityMovement(editMoveId, editMoveWhId, editMoveLocId, editMoveAbsQty, editMoveNote, uid);
+      showEditQtyMoveModal = false;
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      editMoveError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private void OpenAdjustLocationModal(ProductQtyLocationVm? loc)
+  {
+    if (!canManageStock || selectedSummaryDetail is null) return;
+    if (loc is not null && loc.WarehouseId > 0 && loc.LocationId > 0)
+    {
+      adjustSrcWhId = loc.WarehouseId;
+      adjustSrcLocId = loc.LocationId;
+      adjustCurrentQty = loc.Quantity;
+      adjustSrcLabel = $"{loc.WarehouseName} · {loc.LocationCode} ({loc.LocationName})";
+      adjustTargetWhId = loc.WarehouseId;
+      adjustTargetLocId = loc.LocationId;
+      adjustNewQty = Math.Max(0, loc.Quantity);
+    }
+    else
+    {
+      adjustSrcWhId = 0;
+      adjustSrcLocId = 0;
+      adjustCurrentQty = 0;
+      adjustSrcLabel = "";
+      adjustTargetWhId = warehouses.FirstOrDefault().Id;
+      adjustTargetLocId = LocationsForWarehouse(adjustTargetWhId).FirstOrDefault().Id;
+      adjustNewQty = 0;
+    }
+    adjustReason = "";
+    adjustLocError = "";
+    showAdjustLocModal = true;
+  }
+
+  private void OnAdjustTargetWarehouseChanged()
+  {
+    var whLocs = LocationsForWarehouse(adjustTargetWhId);
+    if (!whLocs.Any(x => x.Id == adjustTargetLocId))
+      adjustTargetLocId = whLocs.FirstOrDefault().Id;
+  }
+
+  private async Task SaveAdjustLocation()
+  {
+    if (selectedSummaryDetail is null) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.AdjustQuantityLocationBalance(selectedSummaryDetail.ProductId, adjustSrcWhId, adjustSrcLocId, adjustTargetWhId, adjustTargetLocId, adjustNewQty, adjustReason, uid);
+      showAdjustLocModal = false;
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      adjustLocError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private void OpenEditImeiUnitModal(ProductImeiDetailVm d)
+  {
+    if (!canManageStock) return;
+    editImeiUnitId = d.StockUnitId;
+    editImeiCode = d.Imei;
+    editImeiStatus = d.Status;
+    editImeiHolder = d.Holder;
+    editImeiWhId = d.WarehouseId is > 0 ? d.WarehouseId.Value : warehouses.FirstOrDefault().Id;
+    editImeiNotes = d.Notes;
+    editImeiError = "";
+    showEditImeiUnitModal = true;
+  }
+
+  private async Task SaveEditImeiUnit()
+  {
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      long? whArg = editImeiStatus == "IN_STOCK" && editImeiWhId > 0 ? editImeiWhId : null;
+      var msg = Db.UpdateImeiStockUnit(editImeiUnitId, editImeiCode, whArg, editImeiNotes, uid);
+      showEditImeiUnitModal = false;
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      editImeiError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task SoftDeleteQtyMoveRow(ProductQtyMovementVm m)
+  {
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.SoftDeleteQuantityMovement(m.Id, uid);
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      detailActionNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task SoftDeleteImeiUnitRow(ProductImeiDetailVm d)
+  {
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.SoftDeleteImeiStockUnit(d.StockUnitId, uid);
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      detailActionNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task SoftDeleteSummaryProductRow(ProductStockSummaryVm s)
+  {
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.SoftDeleteProductFromInventory(s.ProductId, uid);
+      inventoryNotice = msg;
+      detailActionNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      var err = "Lỗi: " + ex.Message;
+      inventoryNotice = err;
+      if (showSummaryDetailModal) detailActionNotice = err;
+    }
+  }
+
+  private async Task HardDeleteQtyMoveRow(ProductQtyMovementVm m)
+  {
+    if (!isMainRole) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.HardDeleteQuantityMovementCascade(m.Id, uid);
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      detailActionNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task HardDeleteImeiUnitRow(ProductImeiDetailVm d)
+  {
+    if (!isMainRole) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.HardDeleteImeiStockUnitCascade(d.StockUnitId, uid);
+      detailActionNotice = msg;
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      detailActionNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task OpenMainHardPurgeModal(long prodId)
+  {
+    if (!isMainRole) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      purgeImpact = Db.GetProductCascadeImpact(prodId, uid);
+      purgeDeleteProductMaster = false;
+      purgeConfirmSku = "";
+      purgeError = "";
+      showMainHardPurgeModal = true;
+    }
+    catch (Exception ex)
+    {
+      inventoryNotice = "Lỗi: " + ex.Message;
+      if (showSummaryDetailModal) detailActionNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ExecuteMainHardPurge()
+  {
+    if (!isMainRole || purgeImpact is null) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var msg = Db.HardPurgeProductCascade(purgeImpact.ProductId, purgeDeleteProductMaster, uid);
+      showMainHardPurgeModal = false;
+      inventoryNotice = msg;
+      detailActionNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+    }
+    catch (Exception ex)
+    {
+      purgeError = "Lỗi thực thi Xóa cứng DB: " + ex.Message;
+    }
+  }
+
+  private async Task OpenMainProductLogModal(long prodId, string sku, string prodName)
+  {
+    if (!isMainRole) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      productLogTargetId = prodId;
+      productLogSku = sku;
+      productLogName = prodName;
+      productLogSearch = "";
+      productLogPager.Reset();
+      productActionLogs = Db.GetProductActionLogs(prodId, 350, uid);
+      showMainProductLogModal = true;
+    }
+    catch (Exception ex)
+    {
+      inventoryNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private List<ProductActionLogVm> FilteredProductLogs =>
+    string.IsNullOrWhiteSpace(productLogSearch)
+      ? productActionLogs
+      : productActionLogs.Where(x =>
+          ($"{VnDateTimeHelper.FormatDisplay(x.OccurredAt)} {x.ActorDisplay} {x.Category} {x.ActionLabel} {x.TargetCode} {x.Details}")
+          .Contains(productLogSearch.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+  private async Task ExportMainProductLogsExcel()
+  {
+    if (!isMainRole) return;
+    var list = FilteredProductLogs;
+    var headers = new[] { "STT", "Mã SP", "Tên sản phẩm", "Thời gian", "Người thao tác", "Phân hệ", "Hành động", "Mã phiếu / Đơn / Bản ghi", "Chi tiết thao tác" };
+    var rows = list.Select((x, idx) => new object?[]
+    {
+      idx + 1,
+      productLogSku,
+      productLogName,
+      VnDateTimeHelper.FormatDisplay(x.OccurredAt),
+      x.ActorDisplay,
+      x.Category,
+      x.ActionLabel,
+      x.TargetCode,
+      x.Details
+    });
+    await ExcelExporter.DownloadAsync(JS, $"log-thao-tac-san-pham-{productLogSku}", $"Log {productLogSku}", headers, rows);
+  }
 }

@@ -243,8 +243,15 @@ public static class VnLabels
     public static string AuditAction(string? action) => (action ?? "").Trim().ToUpperInvariant() switch
     {
         "CREATE" => "Thêm mới",
+        "INSERT" => "Thêm mới",
         "UPDATE" => "Cập nhật",
         "DELETE" => "Xóa bỏ",
+        "UPDATE_QTY_MOVEMENT" => "Sửa giao dịch số lượng / vị trí kho",
+        "ADJUST_QTY_LOCATION" => "Điều chỉnh số lượng / vị trí kho",
+        "UPDATE_IMEI_STOCK" => "Sửa thông tin / vị trí IMEI kho",
+        "SOFT_DELETE_QTY_MOVEMENT" => "Xóa mềm phiếu kho số lượng",
+        "SOFT_DELETE_IMEI_STOCK" => "Xóa mềm IMEI tồn kho",
+        "SOFT_DELETE_PRODUCT" => "Xóa mềm sản phẩm & tồn kho",
         "DISABLE" => "Ngừng kích hoạt",
         "RECEIVE" => "Nhập kho thiết bị",
         "SALE_OUT" => "Xuất kho lắp đặt",
@@ -471,6 +478,26 @@ public static class VnLabels
         (@"\bSeller\b", "NV bán hàng"),
         (@"\bProduct\b", "Mã SP #")
     ];
+
+    public static string FieldName(string? field) => (field ?? "").Trim().ToLowerInvariant() switch
+    {
+        "sku" => "Mã SP",
+        "name" => "Tên SP",
+        "imei" => "IMEI",
+        "status" => "Trạng thái",
+        "delta_qty" => "Biến động SL",
+        "movement_type" => "Nghiệp vụ kho",
+        "warehouse_id" => "Mã kho",
+        "location_id" => "Mã vị trí",
+        "standard_price_vnd" => "Giá bán chuẩn",
+        "renewal_fee_vnd" => "Phí gia hạn",
+        "unit_price_vnd" => "Đơn giá",
+        "unit_cost_vnd" => "Giá vốn nhập",
+        "note" or "notes" => "Ghi chú",
+        "is_active" => "Kinh doanh",
+        "deleted_at" => "Thời điểm xóa mềm",
+        _ => field ?? ""
+    };
 
     public static string LocalizeText(string? raw)
     {
