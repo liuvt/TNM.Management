@@ -72,11 +72,28 @@ public static class VnLabels
 
     public static string StockCountStatus(string? code) => (code ?? "").Trim().ToUpperInvariant() switch
     {
-        "DRAFT" => "Đang kiểm đếm (Chờ duyệt)",
-        "APPROVED" => "Đã chốt kiểm kê",
+        "DRAFT" => "Đang kiểm đếm (Nháp)",
+        "SUBMITTED" => "Chờ phê duyệt biên bản",
+        "APPROVED" => "Đã duyệt & cân bằng kho",
         "CANCELLED" => "Đã hủy phiên",
         "" => "—",
         _ => code!
+    };
+
+    public static string StockCountScope(string? scope) => (scope ?? "").Trim().ToUpperInvariant() switch
+    {
+        "ALL" => "Tổng hợp Kho (Số lượng + IMEI)",
+        "QUANTITY" => "Hàng quản lý theo Số lượng",
+        "IMEI" => "Thiết bị quản lý theo IMEI",
+        _ => "Hàng quản lý theo Số lượng"
+    };
+
+    public static string StockCountImeiMatch(string? status) => (status ?? "").Trim().ToUpperInvariant() switch
+    {
+        "MATCHED" => "Khớp thực tế tại kho",
+        "MISSING" => "Thiếu thực tế so với sổ",
+        "SURPLUS" => "Thừa / Lệch trạng thái sổ",
+        _ => status ?? "—"
     };
 
     public static string WarrantyStatus(string? code) => (code ?? "").Trim().ToUpperInvariant() switch
@@ -201,7 +218,9 @@ public static class VnLabels
         "inventory_transaction_lines" => "Chi tiết dòng phiếu kho IMEI",
         "quantity_movements" => "Sổ xuất / nhập kho số lượng",
         "quantity_counts" => "Phiên kiểm kê tồn kho",
-        "quantity_count_lines" => "Chi tiết kiểm đếm tồn kho",
+        "quantity_count_lines" => "Chi tiết kiểm đếm tồn kho số lượng",
+        "stock_count_imei_lines" => "Chi tiết đối soát IMEI kiểm kê",
+        "stock_count_settings" => "Cấu hình khóa / mở tính năng Kiểm kê kho",
         "purchase_orders" => "Đơn mua hàng Nhà cung cấp",
         "purchase_order_lines" => "Chi tiết mặt hàng đơn mua NCC",
         "goods_receipts" => "Phiếu nhập kho đơn mua NCC",
@@ -295,7 +314,17 @@ public static class VnLabels
         "QTY_ADJUST" => "Điều chỉnh kiểm kê",
         "QTY_PURCHASE_RECEIVE" => "Nhận hàng đơn mua NCC",
         "COUNT_EDIT" => "Cập nhật số kiểm đếm",
-        "COUNT_APPROVE" => "Phê duyệt chốt kiểm kê",
+        "COUNT_IMEI_SCAN" => "Quét / Đối chiếu IMEI kiểm kê",
+        "COUNT_REFRESH_BOOK" => "Cập nhật lại tồn sổ phiên kiểm kê",
+        "COUNT_SUBMIT" => "Hoàn tất đếm & Gửi duyệt kiểm kê",
+        "COUNT_RETURN" => "Trả biên bản kiểm kê về đếm lại",
+        "COUNT_APPROVE" => "Phê duyệt chốt kiểm kê & Cân bằng kho",
+        "COUNT_REOPEN" => "Mở kiểm kê lại & Đảo bút toán điều chỉnh",
+        "COUNT_CANCEL" => "Hủy phiên kiểm kê nháp",
+        "COUNT_LOCK" => "Chốt khóa biên bản kiểm kê",
+        "COUNT_UNLOCK" => "Mở khóa biên bản kiểm kê",
+        "COUNT_FEATURE_LOCK" => "Khóa tính năng Kiểm kê kho",
+        "COUNT_FEATURE_UNLOCK" => "Mở khóa tính năng Kiểm kê kho",
         "PO_CREATE" => "Tạo đơn mua hàng NCC",
         "PO_RECEIVE" => "Nhận hàng đơn mua NCC",
         "WARRANTY_OPEN" => "Tiếp nhận bảo hành",

@@ -193,6 +193,65 @@ public sealed class DemoDb
         if (!renCols.Any(x => string.Equals(x, "locked_by", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE renewals ADD COLUMN locked_by INTEGER REFERENCES app_users(id)");
 
+        // Nâng cấp schema Kiểm kê kho chuẩn ERP lớn (idempotent)
+        Exec(c, null, @"
+            CREATE TABLE IF NOT EXISTS stock_count_settings(
+              id INTEGER PRIMARY KEY CHECK(id = 1),
+              is_feature_locked INTEGER NOT NULL DEFAULT 0,
+              lock_reason TEXT NOT NULL DEFAULT '',
+              locked_by INTEGER REFERENCES app_users(id),
+              locked_at TEXT
+            );
+            INSERT OR IGNORE INTO stock_count_settings(id, is_feature_locked, lock_reason) VALUES(1, 0, '');
+            CREATE TABLE IF NOT EXISTS stock_count_imei_lines(
+              id INTEGER PRIMARY KEY,
+              count_id INTEGER NOT NULL REFERENCES quantity_counts(id) ON DELETE CASCADE,
+              product_id INTEGER REFERENCES products(id),
+              stock_unit_id INTEGER REFERENCES stock_units(id),
+              imei TEXT NOT NULL,
+              in_book INTEGER NOT NULL DEFAULT 1,
+              is_scanned INTEGER NOT NULL DEFAULT 0,
+              match_status TEXT NOT NULL DEFAULT 'MISSING',
+              system_status_note TEXT NOT NULL DEFAULT '',
+              line_note TEXT NOT NULL DEFAULT '',
+              UNIQUE(count_id, imei)
+            );");
+
+        var qcCols = Query(c, "PRAGMA table_info(quantity_counts)", r => S(r, 1));
+        if (qcCols.Count > 0)
+        {
+            void AddQcCol(string col, string ddl)
+            {
+                if (!qcCols.Any(x => string.Equals(x, col, StringComparison.OrdinalIgnoreCase)))
+                    Exec(c, null, $"ALTER TABLE quantity_counts ADD COLUMN {col} {ddl}");
+            }
+            AddQcCol("workflow_stage", "TEXT NOT NULL DEFAULT 'DRAFT'");
+            AddQcCol("count_scope", "TEXT NOT NULL DEFAULT 'QUANTITY'");
+            AddQcCol("freeze_warehouse", "INTEGER NOT NULL DEFAULT 0");
+            AddQcCol("submitted_by", "INTEGER REFERENCES app_users(id)");
+            AddQcCol("submitted_at", "TEXT");
+            AddQcCol("is_session_locked", "INTEGER NOT NULL DEFAULT 0");
+            AddQcCol("session_locked_by", "INTEGER REFERENCES app_users(id)");
+            AddQcCol("session_locked_at", "TEXT");
+            AddQcCol("reopen_count", "INTEGER NOT NULL DEFAULT 0");
+            AddQcCol("reopened_by", "INTEGER REFERENCES app_users(id)");
+            AddQcCol("reopened_at", "TEXT");
+            AddQcCol("reopen_reason", "TEXT NOT NULL DEFAULT ''");
+            AddQcCol("cancel_reason", "TEXT NOT NULL DEFAULT ''");
+            AddQcCol("cancelled_by", "INTEGER REFERENCES app_users(id)");
+            AddQcCol("cancelled_at", "TEXT");
+            Exec(c, null, "UPDATE quantity_counts SET workflow_stage=status WHERE status IN ('APPROVED','CANCELLED') AND COALESCE(workflow_stage,'DRAFT')='DRAFT'");
+        }
+
+        var qclCols = Query(c, "PRAGMA table_info(quantity_count_lines)", r => S(r, 1));
+        if (qclCols.Count > 0)
+        {
+            if (!qclCols.Any(x => string.Equals(x, "line_note", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE quantity_count_lines ADD COLUMN line_note TEXT NOT NULL DEFAULT ''");
+            if (!qclCols.Any(x => string.Equals(x, "is_counted", StringComparison.OrdinalIgnoreCase)))
+                Exec(c, null, "ALTER TABLE quantity_count_lines ADD COLUMN is_counted INTEGER NOT NULL DEFAULT 1");
+        }
+
         var invCols = Query(c, "PRAGMA table_info(invoices)", r => S(r, 1));
         var invHasDelAt = invCols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase));
         var invDelFilter = invHasDelAt ? "AND i.deleted_at IS NULL" : "";
@@ -1272,6 +1331,11 @@ public sealed class DemoDb
         if (codes.Count == 0 || codes.Count > 500 || codes.Any(x => x.Length > 64))
             throw new InvalidOperationException("Nhập 1–500 IMEI (hoặc nhập Số lượng nhập 1–500), tối đa 64 ký tự / dòng.");
         return Tx((c,t) => {
+            var frozenCountNo = QueryTx(c, t, @"SELECT count_no FROM quantity_counts
+                WHERE warehouse_id=$w AND status='DRAFT' AND COALESCE(freeze_warehouse,0)=1 AND deleted_at IS NULL
+                ORDER BY id DESC LIMIT 1", r => S(r, 0), ("$w", warehouseId)).FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(frozenCountNo))
+                throw new InvalidOperationException($"Kho này đang tạm khóa xuất-nhập để thực hiện phiên kiểm kê {frozenCountNo}. Vui lòng hoàn tất duyệt hoặc mở khóa phiên kiểm kê trước khi nhập kho.");
             if (N(c,t,"SELECT COUNT(*) FROM products WHERE id=$id AND is_serialized=1 AND is_active=1 AND deleted_at IS NULL",("$id",productId)) == 0)
                 throw new InvalidOperationException("Nhập kho theo IMEI chỉ hỗ trợ sản phẩm có serial đang kinh doanh.");
             var resolvedSup = supplierId.HasValue && supplierId.Value > 0
@@ -1453,6 +1517,16 @@ public sealed class DemoDb
         Tx((c,t) => {
             var found = N(c,t,"SELECT COUNT(*) FROM stock_units WHERE id=$id AND status=$status",("$id",stockId),("$status",move.Required));
             if (found != 1) throw new InvalidOperationException("Thiết bị không còn ở trạng thái hợp lệ để chuyển.");
+            var curUnitWh = N(c,t,"SELECT COALESCE(warehouse_id,0) FROM stock_units WHERE id=$id",("$id",stockId));
+            var checkWh = mode.EndsWith("RETURN") ? targetId : curUnitWh;
+            if (checkWh > 0)
+            {
+                var frozenNo = QueryTx(c, t, @"SELECT count_no FROM quantity_counts
+                    WHERE warehouse_id=$w AND status='DRAFT' AND COALESCE(freeze_warehouse,0)=1 AND deleted_at IS NULL
+                    ORDER BY id DESC LIMIT 1", r => S(r, 0), ("$w", checkWh)).FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(frozenNo))
+                    throw new InvalidOperationException($"Kho liên quan đang tạm khóa xuất-nhập để kiểm kê phiên {frozenNo}. Vui lòng hoàn tất duyệt hoặc hủy phiên kiểm kê trước.");
+            }
             var prod = N(c,t,"SELECT product_id FROM stock_units WHERE id=$id",("$id",stockId));
             var cost = N(c,t,"SELECT base_cost_vnd FROM products WHERE id=$id",("$id",prod));
             var warehouseId = mode.EndsWith("RETURN") ? targetId : (long?)null;
@@ -4916,6 +4990,7 @@ public sealed class DemoDb
                 JOIN warehouses w ON w.id=q.warehouse_id
                 JOIN warehouse_locations l ON l.id=q.location_id
                 WHERE q.deleted_at IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL AND p.is_serialized=0
+                  AND COALESCE(q.movement_type,'') <> 'ADJUST'
                 GROUP BY q.product_id
                 HAVING COALESCE(SUM(q.delta_qty), 0) > 0",
                 r => (ProdId: L(r, 0), Label: S(r, 1), InQty: L(r, 2), SupId: L(r, 3), UnitCost: L(r, 4)));
@@ -7624,6 +7699,7 @@ public sealed class DemoDb
                         Exec(c, t, "DELETE FROM inventory_transactions WHERE id=$t", ("$t", txId));
                 }
 
+                Exec(c, t, "DELETE FROM stock_count_imei_lines WHERE stock_unit_id=$s", ("$s", cur.Id));
                 Exec(c, t, "DELETE FROM stock_units WHERE id=$s", ("$s", cur.Id));
                 return $"[Main] Đã xóa cứng hoàn toàn IMEI {cleanImei} [{cur.Sku}] (gỡ {actIds.Count} kích hoạt, xóa cứng {deletedOrders} đơn hàng liên quan).";
             });
@@ -7838,15 +7914,23 @@ public sealed class DemoDb
                     }
                 }
 
-                // 8. Xóa cứng toàn bộ stock_units, quantity_movements, quantity_count_lines & purchase_order_lines
+                // 8. Xóa cứng toàn bộ stock_count_imei_lines, stock_units, quantity_movements, quantity_count_lines & purchase_order_lines
+                var imeiCntIds = QueryTx(c, t, @"SELECT DISTINCT count_id FROM stock_count_imei_lines
+                    WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    r => L(r, 0), ("$p", productId));
+                Exec(c, t, @"DELETE FROM stock_count_imei_lines
+                    WHERE product_id=$p OR stock_unit_id IN (SELECT id FROM stock_units WHERE product_id=$p)",
+                    ("$p", productId));
                 Exec(c, t, "DELETE FROM stock_units WHERE product_id=$p", ("$p", productId));
                 Exec(c, t, "DELETE FROM quantity_movements WHERE product_id=$p", ("$p", productId));
 
                 var cntIds = QueryTx(c, t, "SELECT DISTINCT count_id FROM quantity_count_lines WHERE product_id=$p", r => L(r, 0), ("$p", productId));
+                cntIds.AddRange(imeiCntIds);
                 Exec(c, t, "DELETE FROM quantity_count_lines WHERE product_id=$p", ("$p", productId));
-                foreach (var cid in cntIds)
+                foreach (var cid in cntIds.Distinct())
                 {
-                    if (N(c, t, "SELECT COUNT(*) FROM quantity_count_lines WHERE count_id=$c", ("$c", cid)) == 0)
+                    if (N(c, t, "SELECT COUNT(*) FROM quantity_count_lines WHERE count_id=$c", ("$c", cid)) == 0
+                        && N(c, t, "SELECT COUNT(*) FROM stock_count_imei_lines WHERE count_id=$c", ("$c", cid)) == 0)
                         Exec(c, t, "DELETE FROM quantity_counts WHERE id=$c", ("$c", cid));
                 }
 

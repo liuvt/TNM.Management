@@ -1,203 +1,1556 @@
 @page "/quantity-counts"
-@attribute [Authorize(Policy=Permissions.QuantityCountView)]
+@attribute [Authorize(Policy = Permissions.QuantityCountView)]
 @inject V6Ops Ops
 @inject PermissionGate Gate
 @inject IJSRuntime JS
 <PageTitle>Kiểm kê tồn kho · TNM.Management</PageTitle>
-<div class="page-head"><div><div class="eyebrow">KHO &amp; THIẾT BỊ / KIỂM KÊ TỒN KHO</div><h1>Kiểm kê, duyệt chênh lệch</h1><p>Chốt tồn tại thời điểm đếm, sau đó quản lý duyệt một lần để tạo giao dịch điều chỉnh.</p></div>
-@if(canViewLog){<div class="button-group"><button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button></div>}
-</div>
-<div class="crud-actionbar">
-    @if(canCreate)
+
+<div class="page-head">
+  <div>
+    <div class="eyebrow">KHO &amp; THIẾT BỊ / KIỂM KÊ TỒN KHO CHUẨN ERP</div>
+    <h1>Kiểm kê tồn kho — Đối soát Số lượng &amp; IMEI</h1>
+    <p>Quy trình kiểm soát chéo 4 bước: Mở phiên &amp; chụp tồn sổ → Thủ kho thực kiểm / quét IMEI &amp; gửi duyệt → Quản lý phê duyệt cân bằng kho → Kế toán chốt khóa hoặc mở kiểm kê lại.</p>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center">
+      <span style="font-size:12px;color:#475569;font-weight:700">Vai trò kiểm kê của bạn:</span>
+      <span class="chip green-chip">👁 Xem &amp; Xuất biên bản</span>
+      @if (canCreate)
+      {
+        <span class="chip blue-chip">📦 Thực kiểm &amp; Gửi duyệt (Kho / Quản lý)</span>
+      }
+      @if (canApprove)
+      {
+        <span class="chip purple-chip">✅ Phê duyệt cân bằng kho (Quản lý)</span>
+      }
+      @if (canReopen)
+      {
+        <span class="chip" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;font-weight:700">🔓 Mở kiểm kê lại (Kế toán / Quản trị)</span>
+      }
+      @if (canLock)
+      {
+        <span class="chip" style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1">🔒 Khóa / Mở tính năng &amp; Chốt biên bản</span>
+      }
+    </div>
+  </div>
+  <div class="button-group" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    @if (canLock || canReopen)
     {
-        <button type="button" class="btn" data-confirm="none" @onclick="OpenCreateModal">+ Mở kiểm kê mới</button>
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => OpenLineModal(0)">✏️ Ghi thực kiểm</button>
+      @if (featureState.IsLocked)
+      {
+        <button type="button" class="btn" style="background:#15803d;border-color:#166534" data-confirm="none" @onclick="() => OpenFeatureLockModal(false)">
+          🔓 Mở lại tính năng Kiểm kê
+        </button>
+      }
+      else
+      {
+        <button type="button" class="btn secondary" style="color:#b91c1c;border-color:#fca5a5" data-confirm="none" @onclick="() => OpenFeatureLockModal(true)">
+          🔒 Khóa tính năng Kiểm kê
+        </button>
+      }
     }
+    @if (canViewLog)
+    {
+      <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button>
+    }
+    @if (canCreate)
+    {
+      <button type="button" class="btn" disabled="@featureState.IsLocked"
+              title="@(featureState.IsLocked ? "Tính năng Kiểm kê đang tạm khóa" : "Mở phiên kiểm kê kho mới")"
+              data-confirm="none" @onclick="OpenCreateModal">
+        + Mở phiên kiểm kê mới
+      </button>
+    }
+  </div>
 </div>
 
-@if(!string.IsNullOrWhiteSpace(approveMessage))
+@* Thanh cảnh báo trạng thái Khóa / Mở tính năng Kiểm kê kho *@
+@if (featureState.IsLocked)
 {
-    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:@(approveMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(approveMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(approveMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">
-        @approveMessage
+  <div style="margin-bottom:14px;padding:12px 16px;border-radius:10px;background:#fef2f2;border:1.5px solid #f87171;color:#991b1b;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <div>
+      <div style="font-weight:800;font-size:14px">🔒 TÍNH NĂNG KIỂM KÊ KHO ĐANG ĐƯỢC TẠM KHÓA</div>
+      <div style="font-size:12.5px;margin-top:3px;color:#7f1d1d">
+        Lý do: <strong>@(string.IsNullOrWhiteSpace(featureState.LockReason) ? "Khóa ngoài đợt kiểm kê định kỳ" : featureState.LockReason)</strong>
+        @if (!string.IsNullOrWhiteSpace(featureState.LockedByName))
+        {
+          <span> · Người khóa: <strong>@featureState.LockedByName</strong></span>
+        }
+        @if (!string.IsNullOrWhiteSpace(featureState.LockedAt))
+        {
+          <span> · Lúc: <strong>@VnDateTimeHelper.FormatDisplay(featureState.LockedAt)</strong></span>
+        }
+        · <em>Tất cả thao tác mở phiên mới, ghi số đếm và duyệt điều chỉnh tạm dừng cho đến khi Kế toán / Quản lý mở khóa lại.</em>
+      </div>
     </div>
+    @if (canLock || canReopen)
+    {
+      <button type="button" class="btn btn-sm" style="background:#15803d;border-color:#166534" data-confirm="none" @onclick="() => OpenFeatureLockModal(false)">
+        🔓 Mở khóa ngay
+      </button>
+    }
+  </div>
 }
 
-@if(showCreate && canCreate)
-{
-    <div class="so-modal-overlay" @onclick="() => showCreate = false">
-        <div class="so-modal-dialog" style="max-width:620px" @onclick:stopPropagation="true">
-            <div class="so-modal-header">
-                <div>
-                    <div class="eyebrow">KHỞI TẠO PHIÊN KIỂM KÊ</div>
-                    <h2>+ Mở kỳ kiểm kê kho</h2>
-                    <p>Hệ thống tự động chụp nhanh (snapshot) tồn sổ sách hiện tại của kho/vị trí để đối chiếu thực kiểm.</p>
-                </div>
-                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showCreate = false">✕ Đóng</button>
-            </div>
-            <div class="so-modal-body">
-                @if(!string.IsNullOrWhiteSpace(createMessage))
-                {
-                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@createMessage</div>
-                }
-                <div class="form-grid one">
-                    <label>Kho *<select @bind="warehouseId" @bind:after="()=>locationId=locations.FirstOrDefault(l=>l.WarehouseId==warehouseId)?.Id??0">@foreach(var w in warehouses){<option value="@w.Id">@w.Name</option>}</select></label>
-                    <label>Vị trí *<select @key="warehouseId" @bind="locationId">@foreach(var l in locations.Where(l=>l.WarehouseId==warehouseId)){<option value="@l.Id">@l.Name</option>}</select></label>
-                    <label>Ghi chú phiên kiểm kê<input @bind="note" placeholder="VD: Kiểm kê định kỳ cuối tháng..." /></label>
-                </div>
-            </div>
-            <div class="so-modal-footer">
-                <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Mở phiên kiểm kê" data-confirm-msg="Bạn có chắc chắn muốn mở phiên kiểm kê mới cho kho & vị trí đã chọn không?" @onclick="Create">+ Mở phiên kiểm</button>
-                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showCreate = false">Hủy</button>
-            </div>
-        </div>
-    </div>
-}
+@* Sơ đồ quy trình chuẩn hệ thống lớn 4 bước *@
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px">
+  <div style="padding:10px 13px;background:#fff;border:1px solid #e2e8f0;border-left:4px solid #2563eb;border-radius:10px;font-size:12.5px">
+    <div style="font-weight:800;color:#1e40af">1. Mở phiên &amp; Chụp tồn sổ</div>
+    <div style="color:#475569;margin-top:3px"><strong>Thủ kho / Quản lý</strong> chọn Kho &amp; Vị trí, tự nạp tồn sổ Số lượng + IMEI (tùy chọn khóa tạm xuất/nhập vị trí).</div>
+  </div>
+  <div style="padding:10px 13px;background:#fff;border:1px solid #e2e8f0;border-left:4px solid #0284c7;border-radius:10px;font-size:12.5px">
+    <div style="font-weight:800;color:#0369a1">2. Thực kiểm &amp; Gửi duyệt</div>
+    <div style="color:#475569;margin-top:3px"><strong>Thủ kho</strong> nhập số đếm thực tế hàng loạt, quét mã IMEI tại kệ, ghi giải trình lệch và bấm <strong>Gửi duyệt</strong>.</div>
+  </div>
+  <div style="padding:10px 13px;background:#fff;border:1px solid #e2e8f0;border-left:4px solid #16a34a;border-radius:10px;font-size:12.5px">
+    <div style="font-weight:800;color:#15803d">3. Quản lý Duyệt &amp; Cân bằng</div>
+    <div style="color:#475569;margin-top:3px"><strong>Quản lý</strong> rà soát chênh lệch: trả về đếm lại hoặc <strong>Phê duyệt</strong> tự sinh bút toán cân bằng <code>ADJUST</code> (0 công nợ ảo).</div>
+  </div>
+  <div style="padding:10px 13px;background:#fff;border:1px solid #e2e8f0;border-left:4px solid #d97706;border-radius:10px;font-size:12.5px">
+    <div style="font-weight:800;color:#b45309">4. Kế toán Chốt / Mở kiểm kê lại</div>
+    <div style="color:#475569;margin-top:3px"><strong>Kế toán</strong> đối soát, <strong>Chốt khóa biên bản</strong> hoặc bấm <strong>Mở kiểm kê lại</strong> (tự đảo bút toán <code>ADJUST</code> cũ để đếm lại).</div>
+  </div>
+</div>
 
-@if(showLine && canCreate)
+@if (!string.IsNullOrWhiteSpace(pageNotice))
 {
-    <div class="so-modal-overlay" @onclick="() => showLine = false">
-        <div class="so-modal-dialog" style="max-width:620px" @onclick:stopPropagation="true">
-            <div class="so-modal-header">
-                <div>
-                    <div class="eyebrow">CẬP NHẬT SỐ LIỆU ĐẾM THỰC TẾ</div>
-                    <h2>✏️ Ghi thực tế kiểm đếm</h2>
-                    <p>Cập nhật số lượng đếm thực tế cho từng sản phẩm trong phiên kiểm kê đang mở (Nháp).</p>
-                </div>
-                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showLine = false">✕ Đóng</button>
-            </div>
-            <div class="so-modal-body">
-                @if(!string.IsNullOrWhiteSpace(lineMessage))
-                {
-                    <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@lineMessage</div>
-                }
-                <div class="form-grid one">
-                    <label>Phiên đang kiểm đếm *<select @bind="countId">@foreach(var x in counts.Where(x=>x.Status=="DRAFT")){<option value="@x.Id">@x.Code — @x.Warehouse / @x.Location</option>}</select></label>
-                    <label>Sản phẩm *<select @bind="productId">@foreach(var p in products){<option value="@p.Id">@p.Name</option>}</select></label>
-                    <label>Số lượng kiểm thực tế *<input type="number" min="0" @bind="counted" /></label>
-                </div>
-            </div>
-            <div class="so-modal-footer">
-                <button type="button" class="btn" data-confirm="edit" data-confirm-title="Xác nhận Lưu số kiểm thực tế" data-confirm-msg="Bạn có chắc chắn muốn lưu số lượng kiểm đếm thực tế này không?" @onclick="SetLine">💾 Lưu số kiểm</button>
-                <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLine = false">Hủy</button>
-            </div>
-        </div>
-    </div>
+  var isErr = pageNotice.StartsWith("Lỗi", StringComparison.OrdinalIgnoreCase) || pageNotice.StartsWith("Không thể", StringComparison.OrdinalIgnoreCase);
+  <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:@(isErr ? "#fef2f2" : "#f0fdf4");border:1px solid @(isErr ? "#fca5a5" : "#86efac");color:@(isErr ? "#991b1b" : "#166534");font-weight:600">
+    <span>@pageNotice</span>
+    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => pageNotice = ""'>✕</button>
+  </div>
 }
 
 <section class="panel">
-<div class="panel-head">
-    <div><h2>Phiên kiểm kê</h2><p>Đang hiển thị @FilteredCounts.Count / @counts.Count phiên kiểm kê.</p></div>
+  <div class="panel-head">
+    <div>
+      <h2>Danh sách Phiên kiểm kê tồn kho</h2>
+      <p>Đang hiển thị <strong>@FilteredCounts.Count</strong> / @counts.Count phiên kiểm kê · Nhấp đúp (2 lần) vào dòng bất kỳ để mở bảng kiểm đếm &amp; đối soát chi tiết.</p>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input class="search-input" @bind="countSearch" @bind:event="oninput" @bind:after="() => countPager.Reset()" placeholder="Tìm mã phiên, kho, vị trí, trạng thái..." />
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportCountsExcel">📥 Xuất Excel (@FilteredCounts.Count)</button>
-    </div>
-</div>
-@{ var pagedCounts = countPager.Slice(FilteredCounts, out var totalCounts); }
-<div class="table-wrap"><table data-custom-dblclick="1"><thead><tr><th>STT</th><th>Mã phiên</th><th>Kho</th><th>Vị trí</th><th>Ngày tạo</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
-@foreach(var (stt, x) in pagedCounts){<tr style="cursor:pointer" title="Nhấp đúp để xem chi tiết phiên @x.Code" @ondblclick="()=>SelectCount(x.Id)"><td><strong>@stt</strong></td><td><strong>@x.Code</strong></td><td>@x.Warehouse</td><td>@x.Location</td><td>@VnDateTimeHelper.FormatDisplay(x.Created)</td><td><span class="chip @(x.Status == "APPROVED" ? "green-chip" : "orange-chip")">@VnLabels.StockCountStatus(x.Status)</span></td><td @ondblclick:stopPropagation="true"><div style="display:flex;gap:4px;flex-wrap:wrap">
-<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>SelectCount(x.Id)">👁 Xem</button>
-@if(x.Status=="DRAFT"&&canCreate){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="()=>OpenLineModal(x.Id)">✏️ Ghi kiểm đếm</button>}
-@if(x.Status=="DRAFT"&&canApprove){<button type="button" class="btn btn-sm" data-confirm="edit" data-confirm-title="Xác nhận Duyệt kiểm kê" data-confirm-msg="@($"Bạn có chắc chắn muốn duyệt phiên kiểm kê {x.Code} và sinh giao dịch điều chỉnh tồn kho không?")" @onclick="()=>Approve(x.Id)">✅ Duyệt điều chỉnh</button>}
-</div></td></tr>}
-</tbody></table></div>
-<TablePager Pager="countPager" TotalCount="totalCounts" OnChange="StateHasChanged" />
-</section>
-@if(selectedCount>0){
-var curCountObj = counts.FirstOrDefault(c => c.Id == selectedCount);
-<div class="so-modal-overlay" @onclick="() => selectedCount = 0">
-  <div class="so-modal-dialog" style="max-width:860px" @onclick:stopPropagation="true">
-    <div class="so-modal-header">
-      <div>
-        <div class="eyebrow">CHI TIẾT KIỂM KÊ KHO</div>
-        <h2>👁 Chi tiết phiên @(curCountObj?.Code ?? $"#{selectedCount}") @(curCountObj is null ? "" : $"— {curCountObj.Warehouse} / {curCountObj.Location}")</h2>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        @if(curCountObj?.Status == "DRAFT" && canCreate)
-        {
-            <button type="button" class="btn btn-sm" data-confirm="none" @onclick="() => OpenLineModal(selectedCount)">✏️ Ghi kiểm đếm</button>
-        }
-        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportCountLinesExcel">📥 Xuất Excel (@countLines.Count)</button>
-        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => selectedCount = 0">✕ Đóng</button>
-      </div>
-    </div>
-    <div class="so-modal-body">
-      @{ var pagedLines = linePager.Slice(countLines, out var totalLines); }
-      <div class="table-wrap"><table><thead><tr><th>STT</th><th>Mã hàng</th><th>Sản phẩm</th><th>Tồn sổ lúc kiểm</th><th>Thực tế</th><th>Chênh lệch</th></tr></thead><tbody>
-      @foreach(var (stt, line) in pagedLines){<tr><td><strong>@stt</strong></td><td>@line.Sku</td><td class="wrap-cell">@line.Product</td><td>@line.Book</td><td>@line.Counted</td><td><strong>@(line.Counted-line.Book)</strong></td></tr>}
-      </tbody></table></div>
-      <TablePager Pager="linePager" TotalCount="totalLines" OnChange="StateHasChanged" />
-    </div>
-    <div class="so-modal-footer">
-      <button type="button" class="btn secondary" data-confirm="none" @onclick="() => selectedCount = 0">Đóng</button>
+      <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportCountsTwoSheetExcel">
+        📥 Xuất Excel 2 Sheet (@FilteredCounts.Count)
+      </button>
     </div>
   </div>
-</div>}
-@if(canViewLog)
-{
-    <SystemLogModal IsOpen="showLogModal"
-                    OnClose="() => showLogModal = false"
-                    Title="Lịch sử &amp; Lưu vết — Kiểm kê tồn kho"
-                    ScopedTables="@countLogTables"
-                    ScopedAuditEntities="@countAuditEntities" />
-}
-@code {
- private bool showCreate, showLine, canViewLog, showLogModal;
- private static readonly string[] countLogTables = ["quantity_counts", "quantity_count_lines", "quantity_movements"];
- private static readonly string[] countAuditEntities = ["QUANTITY_COUNT", "STOCK_COUNT"];
- private readonly PagerState countPager = new();
- private readonly PagerState linePager = new();
- private void OpenCreateModal()
- {
-  createMessage = "";
-  showLine = false;
-  showCreate = true;
- }
- private void OpenLineModal(long targetCountId)
- {
-  lineMessage = "";
-  if (targetCountId > 0) countId = targetCountId;
-  else if (countId <= 0) countId = counts.FirstOrDefault(x => x.Status == "DRAFT")?.Id ?? 0;
-  showCreate = false;
-  showLine = true;
- }
 
- private long actor,warehouseId,locationId,countId,selectedCount,productId,counted;
- private bool canCreate,canApprove;private string note="",createMessage="",lineMessage="",approveMessage="";
- private List<WarehousePick> warehouses=[];private List<LocationPick> locations=[];private List<Pick> products=[];
- private List<QuantityCount> counts=[];private List<QuantityCountLine> countLines=[];
- private string countSearch = "";
- private List<QuantityCount> FilteredCounts => counts.Where(x =>
-     string.IsNullOrWhiteSpace(countSearch) ||
-     ($"{x.Code} {x.Warehouse} {x.Location} {VnLabels.StockCountStatus(x.Status)} {x.Note} {x.Created}").Contains(countSearch.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
- private async Task ExportCountsExcel()
- {
-     var list = FilteredCounts;
-     var headers = new[] { "STT", "Mã phiên", "Kho", "Vị trí", "Ngày tạo", "Trạng thái", "Ghi chú" };
-     var rows = list.Select((x, idx) => new object?[] { idx + 1, x.Code, x.Warehouse, x.Location, VnDateTimeHelper.FormatDisplay(x.Created), VnLabels.StockCountStatus(x.Status), x.Note });
-     await ExcelExporter.DownloadAsync(JS, "phien-kiem-ke", "Phiên kiểm kê", headers, rows);
- }
- private async Task ExportCountLinesExcel()
- {
-     var headers = new[] { "STT", "Mã hàng", "Tên sản phẩm", "Tồn sổ lúc kiểm", "Thực tế kiểm đếm", "Chênh lệch", "Ghi chú" };
-     var rows = countLines.Select((l, idx) =>
-     {
-         var diff = l.Counted - l.Book;
-         var note = diff == 0 ? "Khớp tồn sổ" : diff > 0 ? $"Thừa +{diff} so với sổ" : $"Lệch thiếu {diff} so với sổ";
-         return new object?[] { idx + 1, l.Sku, l.Product, l.Book, l.Counted, diff, note };
-     });
-     await ExcelExporter.DownloadAsync(JS, $"chi-tiet-kiem-ke-{selectedCount}", $"Phiên #{selectedCount}", headers, rows);
- }
- protected override async Task OnInitializedAsync(){actor=await Gate.RequireAsync(Permissions.QuantityCountView);
-    canCreate=await Gate.CanAsync(Permissions.QuantityCountCreate);canApprove=await Gate.CanAsync(Permissions.QuantityCountApprove);
-    canViewLog=await Gate.CanViewSystemLogsAsync();
-    warehouses=Ops.Warehouses(actor);locations=Ops.Locations(actor);products=Ops.QuantityProducts();warehouseId=warehouses.FirstOrDefault()?.Id??0;
-    locationId=locations.FirstOrDefault(x=>x.WarehouseId==warehouseId)?.Id??0;productId=products.FirstOrDefault()?.Id??0;Reload();}
- private void Reload(){counts=Ops.Counts(actor);countId=counts.FirstOrDefault(x=>x.Status=="DRAFT")?.Id??0;
-    if(selectedCount>0)countLines=Ops.CountLines(actor,selectedCount);}
- private async Task Create(){try{actor=await Gate.RequireAsync(Permissions.QuantityCountCreate);
-    var loc=locations.FirstOrDefault(x=>x.WarehouseId==warehouseId&&x.Id==locationId)?.Id??locations.FirstOrDefault(x=>x.WarehouseId==warehouseId)?.Id??0;
-    selectedCount=Ops.StartCount(actor,warehouseId,loc,note);note="";createMessage="";showCreate=false;Reload();countId=selectedCount;approveMessage="Đã mở phiên kiểm kê mới thành công.";}catch(Exception ex){createMessage="Lỗi: "+ex.Message;}}
- private async Task SetLine(){try{actor=await Gate.RequireAsync(Permissions.QuantityCountCreate);Ops.SetCountLine(actor,countId,productId,counted);selectedCount=countId;lineMessage="";showLine=false;Reload();approveMessage="Đã lưu số kiểm thực tế thành công.";}catch(Exception ex){lineMessage="Lỗi: "+ex.Message;}}
- private void SelectCount(long id){selectedCount=id;countLines=Ops.CountLines(actor,id);}
- private async Task Approve(long id){try{actor=await Gate.RequireAsync(Permissions.QuantityCountApprove);Ops.ApproveCount(actor,id);selectedCount=id;Reload();approveMessage="Đã duyệt phiên kiểm kê và tạo giao dịch điều chỉnh.";}catch(Exception ex){approveMessage="Lỗi: "+ex.Message;}}
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:12px">
+    <div class="erp-segmented-tabs">
+      <button type="button" class="erp-seg-tab @(stageFilter == "ALL" ? "active" : "")" data-confirm="none" @onclick='() => SetStageFilter("ALL")'>
+        Tất cả <span class="erp-seg-badge">@counts.Count</span>
+      </button>
+      <button type="button" class="erp-seg-tab @(stageFilter == "DRAFT" ? "active" : "")" data-confirm="none" @onclick='() => SetStageFilter("DRAFT")'>
+        Đang kiểm đếm <span class="erp-seg-badge">@counts.Count(x => x.EffectiveStage == "DRAFT")</span>
+      </button>
+      <button type="button" class="erp-seg-tab @(stageFilter == "SUBMITTED" ? "active" : "")" data-confirm="none" @onclick='() => SetStageFilter("SUBMITTED")'>
+        Chờ phê duyệt <span class="erp-seg-badge">@counts.Count(x => x.EffectiveStage == "SUBMITTED")</span>
+      </button>
+      <button type="button" class="erp-seg-tab @(stageFilter == "APPROVED" ? "active" : "")" data-confirm="none" @onclick='() => SetStageFilter("APPROVED")'>
+        Đã duyệt &amp; Cân bằng <span class="erp-seg-badge">@counts.Count(x => x.EffectiveStage == "APPROVED")</span>
+      </button>
+      @if (counts.Any(x => x.EffectiveStage == "CANCELLED"))
+      {
+        <button type="button" class="erp-seg-tab @(stageFilter == "CANCELLED" ? "active" : "")" data-confirm="none" @onclick='() => SetStageFilter("CANCELLED")'>
+          Đã hủy <span class="erp-seg-badge">@counts.Count(x => x.EffectiveStage == "CANCELLED")</span>
+        </button>
+      }
+    </div>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <select class="search-input" style="min-width:190px;width:auto" @bind="warehouseFilter" @bind:after="() => countPager.Reset()">
+        <option value="0">— Tất cả Kho (@counts.Count) —</option>
+        @foreach (var w in warehouses)
+        {
+          <option value="@w.Id">@w.Name (@counts.Count(c => c.WarehouseId == w.Id))</option>
+        }
+      </select>
+      <input class="search-input" style="min-width:240px"
+             @bind="countSearch" @bind:event="oninput" @bind:after="() => countPager.Reset()"
+             placeholder="🔍 Tìm mã phiên, kho, vị trí, người lập, ghi chú..." />
+    </div>
+  </div>
+
+  @{ var pagedCounts = countPager.Slice(FilteredCounts, out var totalCounts); }
+  <div class="table-wrap">
+    <table data-custom-dblclick="1">
+      <thead>
+        <tr>
+          <th>STT</th>
+          <th>MÃ PHIÊN</th>
+          <th>KHO / VỊ TRÍ</th>
+          <th>PHẠM VI</th>
+          <th>TỔNG HỢP ĐỐI SOÁT</th>
+          <th>NGƯỜI LẬP / PHÊ DUYỆT</th>
+          <th>TRẠNG THÁI</th>
+          <th style="min-width:210px">THAO TÁC</th>
+        </tr>
+      </thead>
+      <tbody>
+        @if (pagedCounts.Count == 0)
+        {
+          <tr>
+            <td colspan="8" style="text-align:center;padding:22px;color:#64748b">Chưa có phiên kiểm kê tồn kho nào phù hợp với bộ lọc hiện tại.</td>
+          </tr>
+        }
+        else
+        {
+          @foreach (var (stt, x) in pagedCounts)
+          {
+            var stg = x.EffectiveStage;
+            <tr style="cursor:pointer" title="Nhấp đúp để mở biên bản kiểm kê @x.Code" @ondblclick="() => SelectCount(x.Id)">
+              <td><strong>@stt</strong></td>
+              <td>
+                <strong>@x.Code</strong>
+                <div style="font-size:11.5px;color:#64748b">@VnDateTimeHelper.FormatDisplay(x.Created)</div>
+                @if (x.ReopenCount > 0)
+                {
+                  <span class="chip" style="margin-top:3px;font-size:10.5px;background:#fef3c7;color:#92400e;border:1px solid #fcd34d"
+                        title="@($"Mở kiểm kê lại bởi {x.ReopenedByName}: {x.ReopenReason}")">
+                    🔁 Mở lại #@x.ReopenCount
+                  </span>
+                }
+              </td>
+              <td>
+                <strong>@x.Warehouse</strong>
+                <div style="font-size:12px;color:#475569">Vị trí: @x.Location</div>
+                @if (x.FreezeWarehouse && x.Status == "DRAFT")
+                {
+                  <span class="chip orange-chip" style="font-size:10.5px;margin-top:3px">🔒 Tạm khóa xuất/nhập</span>
+                }
+              </td>
+              <td>
+                <span class="chip">@VnLabels.StockCountScope(x.CountScope)</span>
+                @if (!string.IsNullOrWhiteSpace(x.Note))
+                {
+                  <div class="wrap-cell" style="font-size:11.5px;color:#64748b;margin-top:3px;max-width:220px">@x.Note</div>
+                }
+              </td>
+              <td style="font-size:12px">
+                @if (x.QtyLineCount > 0 || x.CountScope is "QUANTITY" or "ALL")
+                {
+                  <div>
+                    📦 SL: <strong>@x.QtyLineCount</strong> mã
+                    @if (x.QtyVarianceLineCount > 0)
+                    {
+                      <span style="color:#dc2626;font-weight:700"> (@x.QtyVarianceLineCount lệch)</span>
+                    }
+                    else if (x.QtyLineCount > 0)
+                    {
+                      <span style="color:#15803d;font-weight:600"> (Khớp sổ)</span>
+                    }
+                  </div>
+                }
+                @if (x.ImeiBookCount > 0 || x.ImeiSurplusCount > 0 || x.CountScope is "IMEI" or "ALL")
+                {
+                  <div style="margin-top:2px">
+                    📡 IMEI: <strong style="color:#15803d">@x.ImeiMatchedCount/@x.ImeiBookCount</strong> khớp
+                    @if (x.ImeiMissingCount > 0)
+                    {
+                      <span style="color:#dc2626;font-weight:700"> · -@x.ImeiMissingCount thiếu</span>
+                    }
+                    @if (x.ImeiSurplusCount > 0)
+                    {
+                      <span style="color:#d97706;font-weight:700"> · +@x.ImeiSurplusCount lệch/thừa</span>
+                    }
+                  </div>
+                }
+              </td>
+              <td style="font-size:12px">
+                @if (!string.IsNullOrWhiteSpace(x.CreatedByName))
+                {
+                  <div>Lập: <strong>@x.CreatedByName</strong></div>
+                }
+                @if (!string.IsNullOrWhiteSpace(x.SubmittedByName))
+                {
+                  <div style="color:#0369a1">Gửi: @x.SubmittedByName</div>
+                }
+                @if (!string.IsNullOrWhiteSpace(x.ApprovedByName))
+                {
+                  <div style="color:#15803d">Duyệt: <strong>@x.ApprovedByName</strong></div>
+                }
+              </td>
+              <td>
+                <span class="chip @StageChipCss(stg)">@VnLabels.StockCountStatus(stg)</span>
+                @if (x.IsSessionLocked)
+                {
+                  <div style="margin-top:4px"><span class="chip" style="background:#1e293b;color:#fff;font-size:10.5px">🔒 Đã chốt khóa</span></div>
+                }
+              </td>
+              <td @ondblclick:stopPropagation="true">
+                <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+                  <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => SelectCount(x.Id)">
+                    @(stg == "DRAFT" && canCreate && !featureState.IsLocked ? "✏️ Kiểm đếm" : "👁 Chi tiết")
+                  </button>
+                  @if (stg == "DRAFT" && !featureState.IsLocked)
+                  {
+                    @if (canCreate)
+                    {
+                      <button type="button" class="btn secondary btn-sm" style="color:#0369a1;border-color:#7dd3fc"
+                              data-confirm="edit"
+                              data-confirm-title="Xác nhận Gửi duyệt biên bản kiểm kê"
+                              data-confirm-msg="@($"Hoàn tất kiểm đếm phiên {x.Code} và gửi lên Quản lý phê duyệt?")"
+                              @onclick="() => SubmitSession(x.Id)">📤 Gửi duyệt</button>
+                    }
+                    @if (canApprove)
+                    {
+                      <button type="button" class="btn btn-sm"
+                              data-confirm="edit"
+                              data-confirm-title="Xác nhận Phê duyệt & Cân bằng tồn kho"
+                              data-confirm-msg="@($"Phê duyệt phiên {x.Code} và tự động sinh giao dịch cân bằng tồn kho (ADJUST)?")"
+                              @onclick="() => Approve(x.Id)">✅ Duyệt</button>
+                    }
+                  }
+                  else if (stg == "SUBMITTED" && !featureState.IsLocked)
+                  {
+                    @if (canApprove)
+                    {
+                      <button type="button" class="btn btn-sm"
+                              data-confirm="edit"
+                              data-confirm-title="Xác nhận Phê duyệt & Cân bằng tồn kho"
+                              data-confirm-msg="@($"Phê duyệt biên bản {x.Code} và ghi nhận bút toán điều chỉnh chênh lệch vào kho?")"
+                              @onclick="() => Approve(x.Id)">✅ Phê duyệt</button>
+                      <button type="button" class="btn secondary btn-sm" style="color:#b45309;border-color:#fcd34d"
+                              data-confirm="none"
+                              @onclick="() => OpenReasonActionModal(x.Id, x.Code, ActionModeReturn)">↩ Đếm lại</button>
+                    }
+                  }
+                  else if (stg == "APPROVED")
+                  {
+                    @if ((canLock || canReopen) && !x.IsSessionLocked)
+                    {
+                      <button type="button" class="btn secondary btn-sm"
+                              data-confirm="edit"
+                              data-confirm-title="Chốt khóa biên bản kiểm kê"
+                              data-confirm-msg="@($"Chốt khóa biên bản kiểm kê {x.Code}?")"
+                              @onclick="() => ToggleSessionLock(x.Id, true)">🔒 Khóa sổ</button>
+                    }
+                    else if (canReopen && x.IsSessionLocked)
+                    {
+                      <button type="button" class="btn secondary btn-sm"
+                              data-confirm="edit"
+                              data-confirm-title="Mở khóa biên bản kiểm kê"
+                              data-confirm-msg="@($"Mở chốt khóa biên bản kiểm kê {x.Code}?")"
+                              @onclick="() => ToggleSessionLock(x.Id, false)">🔓 Mở khóa</button>
+                    }
+                    @if (canReopen && !featureState.IsLocked)
+                    {
+                      <button type="button" class="btn secondary btn-sm" style="background:#fffbeb;color:#92400e;border-color:#f59e0b;font-weight:700"
+                              data-confirm="none"
+                              title="Kế toán mở kiểm kê lại: tự động đảo bút toán điều chỉnh cũ và mở lại bảng đếm"
+                              @onclick="() => OpenReopenModal(x)">🔓 Mở kiểm kê lại</button>
+                    }
+                  }
+                  else if (stg == "CANCELLED" && canReopen && !featureState.IsLocked)
+                  {
+                    <button type="button" class="btn secondary btn-sm" style="background:#fffbeb;color:#92400e;border-color:#f59e0b;font-weight:700"
+                            data-confirm="none"
+                            @onclick="() => OpenReopenModal(x)">🔓 Mở kiểm kê lại</button>
+                  }
+                </div>
+              </td>
+            </tr>
+          }
+        }
+      </tbody>
+    </table>
+  </div>
+  <TablePager Pager="countPager" TotalCount="totalCounts" OnChange="StateHasChanged" />
+</section>
+
+@* MODAL 1: MỞ PHIÊN KIỂM KÊ KHO MỚI *@
+@if (showCreate && canCreate && !featureState.IsLocked)
+{
+  <div class="so-modal-overlay" @onclick="() => showCreate = false">
+    <div class="so-modal-dialog" style="max-width:650px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">BƯỚC 1 · KHỞI TẠO PHIÊN KIỂM KÊ CHUẨN ERP</div>
+          <h2>+ Mở phiên kiểm kê kho mới</h2>
+          <p>Hệ thống tự động chụp nhanh (snapshot) tồn sổ sách hiện tại của Kho &amp; Vị trí để đối chiếu thực tế.</p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showCreate = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        @if (!string.IsNullOrWhiteSpace(createMessage))
+        {
+          <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@createMessage</div>
+        }
+        <div class="form-grid one">
+          <label>Kho kiểm kê *
+            <select @bind="warehouseId" @bind:after="OnCreateWarehouseChanged">
+              @foreach (var w in warehouses)
+              {
+                <option value="@w.Id">@w.Name</option>
+              }
+            </select>
+          </label>
+          <label>Vị trí lưu trữ *
+            <select @key="warehouseId" @bind="locationId">
+              @foreach (var l in locations.Where(l => l.WarehouseId == warehouseId))
+              {
+                <option value="@l.Id">@l.Code — @l.Name</option>
+              }
+            </select>
+          </label>
+          <label>Phạm vi kiểm kê *
+            <select @bind="createScope">
+              <option value="ALL">Tổng hợp cả Kho (Hàng Số lượng + Thiết bị IMEI)</option>
+              <option value="QUANTITY">Chỉ hàng hóa quản lý theo Số lượng</option>
+              <option value="IMEI">Chỉ thiết bị quản lý theo số IMEI / Sê-ri</option>
+            </select>
+          </label>
+          <label>Ghi chú / Nội dung đợt kiểm kê
+            <input @bind="note" placeholder="VD: Kiểm kê định kỳ cuối tháng 12/2026..." />
+          </label>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px;padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600">
+            <input type="checkbox" @bind="createAutoPopulate" style="width:auto" />
+            <span>Tự động nạp sẵn toàn bộ mặt hàng / thiết bị IMEI đang có tại Kho &amp; Vị trí này lên bảng đếm (Khuyên dùng)</span>
+          </label>
+          @if (createAutoPopulate && createScope is "ALL" or "QUANTITY")
+          {
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-left:22px;font-size:12.5px;color:#475569">
+              <input type="checkbox" @bind="createIncludeZeroProducts" style="width:auto" />
+              <span>Bao gồm cả các mặt hàng Số lượng trong danh mục chưa phát sinh tồn tại vị trí này (Tồn sổ = 0)</span>
+            </label>
+          }
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:#b45309">
+            <input type="checkbox" @bind="createFreezeWarehouse" style="width:auto" />
+            <span>🔒 Tạm khóa xuất / nhập tại Kho &amp; Vị trí này trong suốt thời gian đang đếm (tự động mở lại ngay khi Duyệt hoặc Hủy phiên)</span>
+          </label>
+        </div>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" data-confirm="add" data-confirm-title="Xác nhận Mở phiên kiểm kê" data-confirm-msg="Mở phiên kiểm kê mới cho Kho & Vị trí đã chọn?" @onclick="Create">+ Mở phiên &amp; Bắt đầu kiểm đếm</button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showCreate = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* MODAL 2: WORKSPACE CHI TIẾT & BẢNG KIỂM ĐẾM SỐ LƯỢNG + QUÉT ĐỐI SOÁT IMEI *@
+@if (selectedCount > 0 && SelectedCountObj is not null)
+{
+  var cur = SelectedCountObj;
+  var stg = cur.EffectiveStage;
+  var canEditLinesNow = IsCurrentSessionEditable;
+  var qtyStaleCount = editDrafts.Count(d => d.LiveCurrentBook != d.Book);
+
+  <div class="so-modal-overlay" @onclick="() => selectedCount = 0">
+    <div class="so-modal-dialog" style="max-width:1180px;width:96vw" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div style="flex:1;min-width:0">
+          <div class="eyebrow">BIÊN BẢN KIỂM KÊ TỒN KHO · @VnLabels.StockCountScope(cur.CountScope).ToUpperInvariant()</div>
+          <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+            <span>@cur.Code — @cur.Warehouse / @cur.Location</span>
+            <span class="chip @StageChipCss(stg)">@VnLabels.StockCountStatus(stg)</span>
+            @if (cur.IsSessionLocked)
+            {
+              <span class="chip" style="background:#1e293b;color:#fff">🔒 Đã chốt khóa biên bản</span>
+            }
+            @if (cur.FreezeWarehouse && cur.Status == "DRAFT")
+            {
+              <span class="chip orange-chip">🔒 Đang khóa tạm xuất/nhập kho</span>
+            }
+          </h2>
+          <p style="font-size:12.5px;color:#475569">
+            Ngày mở: <strong>@VnDateTimeHelper.FormatDisplay(cur.Created)</strong>
+            @if (!string.IsNullOrWhiteSpace(cur.CreatedByName)) { <span> · Người lập: <strong>@cur.CreatedByName</strong></span> }
+            @if (!string.IsNullOrWhiteSpace(cur.SubmittedByName)) { <span> · Gửi duyệt: <strong>@cur.SubmittedByName</strong> (@VnDateTimeHelper.FormatDisplay(cur.SubmittedAt))</span> }
+            @if (!string.IsNullOrWhiteSpace(cur.ApprovedByName)) { <span> · Phê duyệt: <strong style="color:#15803d">@cur.ApprovedByName</strong> (@VnDateTimeHelper.FormatDisplay(cur.ApprovedAt))</span> }
+          </p>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportSingleSessionTwoSheetExcel">
+            📥 Xuất Biên bản Excel (2 Sheet)
+          </button>
+          <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => selectedCount = 0">✕ Đóng</button>
+        </div>
+      </div>
+
+      <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+        @if (!string.IsNullOrWhiteSpace(detailNotice))
+        {
+          var isDetailErr = detailNotice.StartsWith("Lỗi", StringComparison.OrdinalIgnoreCase) || detailNotice.StartsWith("Không thể", StringComparison.OrdinalIgnoreCase);
+          <div style="padding:10px 14px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:@(isDetailErr ? "#fef2f2" : "#f0fdf4");border:1px solid @(isDetailErr ? "#fca5a5" : "#86efac");color:@(isDetailErr ? "#991b1b" : "#166534");font-weight:600;font-size:13px">
+            <span>@detailNotice</span>
+            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => detailNotice = ""'>✕</button>
+          </div>
+        }
+
+        @if (cur.ReopenCount > 0)
+        {
+          <div style="padding:9px 14px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:12.5px">
+            🔁 <strong>Phiên kiểm kê lại lần #@cur.ReopenCount</strong> — Mở lại bởi <strong>@(string.IsNullOrWhiteSpace(cur.ReopenedByName) ? "Kế toán" : cur.ReopenedByName)</strong> lúc <strong>@VnDateTimeHelper.FormatDisplay(cur.ReopenedAt)</strong> · Lý do: <strong>@cur.ReopenReason</strong>
+          </div>
+        }
+
+        @if (qtyStaleCount > 0 && cur.Status == "DRAFT")
+        {
+          <div style="padding:9px 14px;border-radius:8px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <span>⚠️ Phát hiện <strong>@qtyStaleCount mặt hàng</strong> có biến động xuất/nhập kho sau thời điểm mở phiên. Vui lòng bấm <strong>🔄 Cập nhật lại tồn sổ</strong> trước khi phê duyệt.</span>
+            @if (canEditLinesNow)
+            {
+              <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="RefreshBookSnapshot">🔄 Cập nhật lại tồn sổ ngay</button>
+            }
+          </div>
+        }
+
+        @* Tabs chuyển đổi giữa Hàng Số lượng & Thiết bị IMEI *@
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <div class="erp-segmented-tabs">
+            <button type="button" class="erp-seg-tab @(detailTab == "QUANTITY" ? "active" : "")" data-confirm="none" @onclick='() => detailTab = "QUANTITY"'>
+              📦 Bảng kiểm Hàng Số lượng <span class="erp-seg-badge">@editDrafts.Count</span>
+            </button>
+            <button type="button" class="erp-seg-tab @(detailTab == "IMEI" ? "active" : "")" data-confirm="none" @onclick='() => detailTab = "IMEI"'>
+              📡 Đối soát Thiết bị IMEI <span class="erp-seg-badge">@imeiLines.Count</span>
+            </button>
+          </div>
+
+          @if (detailTab == "QUANTITY")
+          {
+            <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12.5px">
+              <span class="chip">Tổng mã: <strong>@editDrafts.Count</strong></span>
+              <span class="chip green-chip">Khớp sổ: <strong>@editDrafts.Count(x => x.Counted == x.Book)</strong></span>
+              <span class="chip blue-chip">Thừa (+): <strong>@editDrafts.Count(x => x.Counted > x.Book)</strong></span>
+              <span class="chip orange-chip">Thiếu (-): <strong>@editDrafts.Count(x => x.Counted < x.Book)</strong></span>
+            </div>
+          }
+          else
+          {
+            <div style="display:flex;gap:8px;flex-wrap:wrap;font-size:12.5px">
+              <span class="chip">Tồn sổ IMEI: <strong>@imeiLines.Count(x => x.InBook)</strong></span>
+              <span class="chip green-chip">Khớp kệ: <strong>@imeiLines.Count(x => x.MatchStatus == "MATCHED")</strong></span>
+              <span class="chip orange-chip">Thiếu tại kệ: <strong>@imeiLines.Count(x => x.MatchStatus == "MISSING")</strong></span>
+              <span class="chip purple-chip">Thừa / Lệch sổ: <strong>@imeiLines.Count(x => x.MatchStatus == "SURPLUS")</strong></span>
+            </div>
+          }
+        </div>
+
+        @if (detailTab == "QUANTITY")
+        {
+          @if (canEditLinesNow)
+          {
+            <div style="padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+                <label style="font-size:12px;margin:0">Thêm / Cập nhật nhanh mã hàng
+                  <select class="search-input" style="min-width:240px;display:block;margin-top:3px" @bind="productId">
+                    @foreach (var p in products)
+                    {
+                      <option value="@p.Id">@p.Name</option>
+                    }
+                  </select>
+                </label>
+                <label style="font-size:12px;margin:0">SL thực kiểm
+                  <input type="number" min="0" class="search-input" style="width:110px;display:block;margin-top:3px" @bind="counted" />
+                </label>
+                <label style="font-size:12px;margin:0">Giải trình (nếu lệch)
+                  <input class="search-input" style="width:200px;display:block;margin-top:3px" @bind="quickLineNote" placeholder="Ghi chú dòng..." />
+                </label>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="SetLine">+ Ghi vào bảng</button>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" title="Điền Thực tế = Tồn sổ cho các dòng chưa nhập" @onclick="MarkUncountedMatched">
+                  ⚡ Điền khớp dòng chưa đếm
+                </button>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" title="Cập nhật lại cột Tồn sổ theo tồn kho mới nhất" @onclick="RefreshBookSnapshot">
+                  🔄 Cập nhật tồn sổ
+                </button>
+                <button type="button" class="btn btn-sm" data-confirm="none" @onclick="SaveAllDraftLines">
+                  💾 Lưu bảng thực kiểm
+                </button>
+              </div>
+            </div>
+          }
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn secondary btn-sm" style="@(qtyLineFilter == "ALL" ? "background:#e0f2fe;border-color:#38bdf8;color:#0369a1" : "")" data-confirm="none" @onclick='() => { qtyLineFilter = "ALL"; linePager.Reset(); }'>Tất cả (@editDrafts.Count)</button>
+              <button type="button" class="btn secondary btn-sm" style="@(qtyLineFilter == "VARIANCE" ? "background:#fef2f2;border-color:#f87171;color:#991b1b" : "")" data-confirm="none" @onclick='() => { qtyLineFilter = "VARIANCE"; linePager.Reset(); }'>Có chênh lệch (@editDrafts.Count(x => x.Counted != x.Book))</button>
+              <button type="button" class="btn secondary btn-sm" style="@(qtyLineFilter == "UNCOUNTED" ? "background:#fff7ed;border-color:#fb923c;color:#9a3412" : "")" data-confirm="none" @onclick='() => { qtyLineFilter = "UNCOUNTED"; linePager.Reset(); }'>Chưa tích đếm (@editDrafts.Count(x => !x.IsCounted))</button>
+            </div>
+            <input class="search-input" style="min-width:250px" @bind="qtyLineSearch" @bind:event="oninput" @bind:after="() => linePager.Reset()" placeholder="🔍 Tìm mã SP, tên sản phẩm, ghi chú..." />
+          </div>
+
+          var pagedLines = linePager.Slice(FilteredQtyDrafts, out var totalLines);
+          <div class="table-wrap" style="max-height:48vh;overflow:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>MÃ HÀNG</th>
+                  <th>TÊN SẢN PHẨM</th>
+                  <th>ĐVT</th>
+                  <th>TỒN SỔ</th>
+                  <th style="min-width:130px">THỰC TẾ ĐẾM</th>
+                  <th>CHÊNH LỆCH (±)</th>
+                  <th style="min-width:220px">GHI CHÚ / GIẢI TRÌNH</th>
+                </tr>
+              </thead>
+              <tbody>
+                @if (pagedLines.Count == 0)
+                {
+                  <tr>
+                    <td colspan="8" style="text-align:center;padding:20px;color:#64748b">Chưa có dòng hàng số lượng nào trong bộ lọc này.</td>
+                  </tr>
+                }
+                else
+                {
+                  @foreach (var (stt, line) in pagedLines)
+                  {
+                    var diff = line.Counted - line.Book;
+                    <tr>
+                      <td><strong>@stt</strong></td>
+                      <td><strong>@line.Sku</strong></td>
+                      <td class="wrap-cell">@line.Product</td>
+                      <td>@line.Unit</td>
+                      <td>
+                        <strong>@line.Book.ToString("N0")</strong>
+                        @if (cur.Status == "DRAFT" && line.LiveCurrentBook != line.Book)
+                        {
+                          <div style="font-size:11px;color:#d97706;font-weight:700">Hiện tại: @line.LiveCurrentBook.ToString("N0")</div>
+                        }
+                      </td>
+                      <td>
+                        @if (canEditLinesNow)
+                        {
+                          <input type="number" min="0" style="width:110px;padding:5px 8px;font-weight:700"
+                                 value="@line.Counted"
+                                 @onchange="e => OnInlineQtyChanged(line, e)" />
+                        }
+                        else
+                        {
+                          <strong>@line.Counted.ToString("N0")</strong>
+                        }
+                      </td>
+                      <td>
+                        <strong style="color:@(diff == 0 ? "#15803d" : diff > 0 ? "#1d4ed8" : "#dc2626")">
+                          @(diff > 0 ? $"+{diff:N0}" : diff.ToString("N0"))
+                        </strong>
+                      </td>
+                      <td>
+                        @if (canEditLinesNow)
+                        {
+                          <input style="width:100%;padding:5px 8px;font-size:12.5px"
+                                 @bind="line.LineNote"
+                                 placeholder="@(diff != 0 ? "Nhập nguyên nhân chênh lệch..." : "Ghi chú (nếu có)")" />
+                        }
+                        else
+                        {
+                          <span class="wrap-cell">@(string.IsNullOrWhiteSpace(line.LineNote) ? "—" : line.LineNote)</span>
+                        }
+                      </td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+          <TablePager Pager="linePager" TotalCount="totalLines" OnChange="StateHasChanged" />
+        }
+        else
+        {
+          @if (canEditLinesNow)
+          {
+            <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">
+              <div style="flex:1;min-width:280px">
+                <div style="font-size:12.5px;font-weight:700;color:#1e293b;margin-bottom:4px">📡 Quét súng mã vạch hoặc dán lô IMEI đếm thực tế tại kệ</div>
+                <textarea rows="2" style="width:100%;font-family:monospace;font-size:12.5px"
+                          @bind="imeiScanInput"
+                          placeholder="Quét hoặc dán danh sách mã IMEI thực tế (mỗi dòng 1 mã hoặc cách nhau dấu phẩy / khoảng trắng)..."></textarea>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:6px;min-width:220px">
+                <input class="search-input" @bind="imeiScanNote" placeholder="Ghi chú lượt quét (tùy chọn)..." />
+                <div style="display:flex;gap:6px">
+                  <button type="button" class="btn btn-sm" style="flex:1" data-confirm="none" @onclick="ScanImeisNow">📡 Đối chiếu IMEI</button>
+                  <button type="button" class="btn secondary btn-sm" data-confirm="none" title="Làm mới danh sách IMEI tồn sổ của kho" @onclick="RefreshBookSnapshot">🔄 Nạp sổ IMEI</button>
+                </div>
+              </div>
+            </div>
+          }
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn secondary btn-sm" style="@(imeiFilter == "ALL" ? "background:#e0f2fe;border-color:#38bdf8;color:#0369a1" : "")" data-confirm="none" @onclick='() => { imeiFilter = "ALL"; imeiPager.Reset(); }'>Tất cả (@imeiLines.Count)</button>
+              <button type="button" class="btn secondary btn-sm" style="@(imeiFilter == "MATCHED" ? "background:#dcfce7;border-color:#4ade80;color:#166534" : "")" data-confirm="none" @onclick='() => { imeiFilter = "MATCHED"; imeiPager.Reset(); }'>🟢 Khớp kệ (@imeiLines.Count(x => x.MatchStatus == "MATCHED"))</button>
+              <button type="button" class="btn secondary btn-sm" style="@(imeiFilter == "MISSING" ? "background:#fef2f2;border-color:#f87171;color:#991b1b" : "")" data-confirm="none" @onclick='() => { imeiFilter = "MISSING"; imeiPager.Reset(); }'>🔴 Thiếu tại kệ (@imeiLines.Count(x => x.MatchStatus == "MISSING"))</button>
+              <button type="button" class="btn secondary btn-sm" style="@(imeiFilter == "SURPLUS" ? "background:#fff7ed;border-color:#fb923c;color:#9a3412" : "")" data-confirm="none" @onclick='() => { imeiFilter = "SURPLUS"; imeiPager.Reset(); }'>🟠 Thừa / Lệch sổ (@imeiLines.Count(x => x.MatchStatus == "SURPLUS"))</button>
+            </div>
+            <input class="search-input" style="min-width:250px" @bind="imeiSearch" @bind:event="oninput" @bind:after="() => imeiPager.Reset()" placeholder="🔍 Tìm số IMEI, mã SP, trạng thái sổ..." />
+          </div>
+
+          var pagedImeis = imeiPager.Slice(FilteredImeiLines, out var totalImeis);
+          <div class="table-wrap" style="max-height:48vh;overflow:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>THỰC TẾ CÓ</th>
+                  <th>SỐ IMEI / SÊ-RI</th>
+                  <th>SẢN PHẨM</th>
+                  <th>KẾT QUẢ ĐỐI SOÁT</th>
+                  <th>TRẠNG THÁI TRÊN SỔ HỆ THỐNG</th>
+                  <th>GHI CHÚ</th>
+                </tr>
+              </thead>
+              <tbody>
+                @if (pagedImeis.Count == 0)
+                {
+                  <tr>
+                    <td colspan="7" style="text-align:center;padding:20px;color:#64748b">Chưa có dữ liệu đối soát IMEI trong bộ lọc này (bấm "🔄 Nạp sổ IMEI" hoặc quét mã IMEI thực tế).</td>
+                  </tr>
+                }
+                else
+                {
+                  @foreach (var (stt, im) in pagedImeis)
+                  {
+                    <tr>
+                      <td><strong>@stt</strong></td>
+                      <td style="text-align:center">
+                        @if (canEditLinesNow)
+                        {
+                          <input type="checkbox" checked="@im.IsScanned" style="width:17px;height:17px;cursor:pointer"
+                                 title="Tích xác nhận có thiết bị thực tế trên kệ"
+                                 @onchange="e => ToggleImeiRow(im, e)" />
+                        }
+                        else
+                        {
+                          <span>@(im.IsScanned ? "✅" : "—")</span>
+                        }
+                      </td>
+                      <td><strong style="font-family:monospace">@im.Imei</strong></td>
+                      <td class="wrap-cell"><strong>@im.Sku</strong> · @im.ProductName</td>
+                      <td>
+                        <span class="chip @(im.MatchStatus == "MATCHED" ? "green-chip" : im.MatchStatus == "MISSING" ? "orange-chip" : "purple-chip")">
+                          @VnLabels.StockCountImeiMatch(im.MatchStatus)
+                        </span>
+                      </td>
+                      <td class="wrap-cell" style="font-size:12px">@im.SystemStatusNote</td>
+                      <td class="wrap-cell" style="font-size:12px">@(string.IsNullOrWhiteSpace(im.LineNote) ? "—" : im.LineNote)</td>
+                    </tr>
+                  }
+                }
+              </tbody>
+            </table>
+          </div>
+          <TablePager Pager="imeiPager" TotalCount="totalImeis" OnChange="StateHasChanged" />
+        }
+      </div>
+
+      <div class="so-modal-footer" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          @if (cur.Status == "DRAFT" && !featureState.IsLocked && ((stg == "DRAFT" && canCreate) || canApprove))
+          {
+            <button type="button" class="btn secondary btn-sm" style="color:#dc2626;border-color:#fca5a5"
+                    data-confirm="none"
+                    @onclick="() => OpenReasonActionModal(cur.Id, cur.Code, ActionModeCancel)">
+              🚫 Hủy phiên nháp
+            </button>
+          }
+          @if (stg == "SUBMITTED" && canApprove && !featureState.IsLocked)
+          {
+            <button type="button" class="btn secondary btn-sm" style="color:#b45309;border-color:#fcd34d"
+                    data-confirm="none"
+                    @onclick="() => OpenReasonActionModal(cur.Id, cur.Code, ActionModeReturn)">
+              ↩ Trả về cho Kho đếm lại
+            </button>
+          }
+          @if (cur.Status is "APPROVED" or "CANCELLED" && canReopen && !featureState.IsLocked)
+          {
+            <button type="button" class="btn secondary btn-sm" style="background:#fffbeb;color:#92400e;border-color:#f59e0b;font-weight:700"
+                    data-confirm="none"
+                    @onclick="() => OpenReopenModal(cur)">
+              🔓 Mở kiểm kê lại (Kế toán)
+            </button>
+          }
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          @if (canEditLinesNow && detailTab == "QUANTITY")
+          {
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="SaveAllDraftLines">💾 Lưu bảng kiểm đếm</button>
+          }
+          @if (stg == "DRAFT" && canCreate && !featureState.IsLocked)
+          {
+            <button type="button" class="btn" style="background:#0284c7;border-color:#0369a1"
+                    data-confirm="edit"
+                    data-confirm-title="Xác nhận Hoàn tất đếm & Gửi duyệt"
+                    data-confirm-msg="@($"Lưu bảng đếm và gửi biên bản {cur.Code} lên Quản lý phê duyệt?")"
+                    @onclick="() => SaveAndSubmitCurrentSession()">
+              📤 Hoàn tất đếm &amp; Gửi duyệt
+            </button>
+          }
+          @if (cur.Status == "DRAFT" && canApprove && !featureState.IsLocked)
+          {
+            <button type="button" class="btn"
+                    data-confirm="edit"
+                    data-confirm-title="Xác nhận Phê duyệt & Cân bằng tồn kho"
+                    data-confirm-msg="@($"Phê duyệt biên bản {cur.Code} và sinh bút toán cân bằng tồn kho (ADJUST)?")"
+                    @onclick="() => SaveAndApproveCurrentSession()">
+              ✅ Phê duyệt &amp; Cân bằng kho
+            </button>
+          }
+          @if (cur.Status == "APPROVED" && (canLock || canReopen) && !cur.IsSessionLocked)
+          {
+            <button type="button" class="btn secondary" data-confirm="edit" data-confirm-title="Chốt khóa biên bản" data-confirm-msg="@($"Chốt khóa biên bản kiểm kê {cur.Code}?")" @onclick="() => ToggleSessionLock(cur.Id, true)">
+              🔒 Chốt khóa biên bản
+            </button>
+          }
+          <button type="button" class="btn secondary" data-confirm="none" @onclick="() => selectedCount = 0">Đóng</button>
+        </div>
+      </div>
+    </div>
+  </div>
+}
+
+@* MODAL 3: KHÓA / MỞ KHÓA TÍNH NĂNG KIỂM KÊ KHO *@
+@if (showFeatureLockModal && (canLock || canReopen))
+{
+  <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showFeatureLockModal = false">
+    <div class="so-modal-dialog" style="max-width:520px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">QUẢN TRỊ TÍNH NĂNG KIỂM KÊ KHO</div>
+          <h2>@(targetFeatureLockState ? "🔒 Khóa tính năng Kiểm kê kho" : "🔓 Mở khóa tính năng Kiểm kê kho")</h2>
+          <p>@(targetFeatureLockState ? "Tạm dừng mở phiên kiểm kê mới và khóa chỉnh sửa kiểm đếm ngoài kỳ." : "Cho phép Thủ kho & Quản lý thực hiện mở phiên và kiểm đếm trở lại.")</p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showFeatureLockModal = false">✕</button>
+      </div>
+      <div class="so-modal-body">
+        <label>Lý do / Ghi chú @(targetFeatureLockState ? "khóa tính năng *" : "mở khóa")
+          <input @bind="featureLockReasonInput" placeholder="@(targetFeatureLockState ? "VD: Đã chốt xong kỳ kiểm kê tháng 12..." : "VD: Mở đợt kiểm kê định kỳ...")" />
+        </label>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" style="@(targetFeatureLockState ? "background:#dc2626;border-color:#b91c1c" : "background:#15803d;border-color:#166534")"
+                data-confirm="none" @onclick="ConfirmFeatureLockChange">
+          @(targetFeatureLockState ? "🔒 Xác nhận Khóa tính năng" : "🔓 Xác nhận Mở tính năng")
+        </button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showFeatureLockModal = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* MODAL 4: MỞ KIỂM KÊ LẠI (ĐẶC QUYỀN KẾ TOÁN / ADMIN / OWNER) *@
+@if (showReopenModal && canReopen && reopenTarget is not null)
+{
+  <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showReopenModal = false">
+    <div class="so-modal-dialog" style="max-width:580px" @onclick:stopPropagation="true">
+      <div class="so-modal-header" style="background:#fffbeb;border-bottom:1px solid #fde68a">
+        <div>
+          <div class="eyebrow" style="color:#b45309;font-weight:800">NGHIỆP VỤ KẾ TOÁN · MỞ KIỂM KÊ LẠI</div>
+          <h2 style="color:#92400e">🔓 Mở kiểm kê lại phiên @reopenTarget.Code</h2>
+          <p style="color:#78350f">Kho: <strong>@reopenTarget.Warehouse / @reopenTarget.Location</strong></p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showReopenModal = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body" style="display:flex;flex-direction:column;gap:10px">
+        @if (!string.IsNullOrWhiteSpace(reopenError))
+        {
+          <div style="padding:10px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@reopenError</div>
+        }
+        <div style="padding:10px 13px;border-radius:8px;background:#f8fafc;border:1px solid #cbd5e1;font-size:12.5px;color:#334155">
+          <strong>Quy tắc bảo toàn hệ thống khi Mở kiểm kê lại:</strong>
+          <ul style="margin:6px 0 0 18px;padding:0">
+            <li>Hệ thống tự động ghi <strong>bút toán đảo đối ứng (<code>ADJUST</code>)</strong> để hoàn tác chính xác các chênh lệch đã duyệt trước đó của phiên <strong>@reopenTarget.Code</strong> (giữ nguyên vẹn lịch sử sổ cái).</li>
+            <li>Tự động cập nhật lại <strong>Tồn sổ mới nhất</strong> để Thủ kho kiểm đếm lại và Quản lý phê duyệt lại theo đúng quy trình chuẩn.</li>
+            <li>Tuyệt đối không ảnh hưởng các Đơn hàng hay Chứng từ công nợ hiện hành.</li>
+          </ul>
+        </div>
+        <label>Lý do mở kiểm kê lại (Bắt buộc lưu vết Kế toán) *
+          <input @bind="reopenReasonInput" placeholder="VD: Đối soát phát hiện sót kệ phụ kiện B2, yêu cầu kho đếm lại..." />
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#b45309">
+          <input type="checkbox" @bind="reopenFreezeWarehouse" style="width:auto" />
+          <span>🔒 Đồng thời khóa tạm xuất / nhập tại vị trí kho này trong khi đếm lại</span>
+        </label>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" style="background:#d97706;border-color:#b45309" data-confirm="none" @onclick="ConfirmReopenSession">
+          🔓 Xác nhận Mở kiểm kê lại
+        </button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showReopenModal = false">Hủy</button>
+      </div>
+    </div>
+  </div>
+}
+
+@* MODAL 5: TRẢ VỀ ĐẾM LẠI HOẶC HỦY PHIÊN NHÁP *@
+@if (showReasonActionModal)
+{
+  <div class="so-modal-overlay" style="z-index:1200" @onclick="() => showReasonActionModal = false">
+    <div class="so-modal-dialog" style="max-width:520px" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow">@(reasonActionMode == ActionModeReturn ? "QUẢN LÝ ĐỐI SOÁT" : "HỦY PHIÊN KIỂM KÊ NHÁP")</div>
+          <h2>@(reasonActionMode == ActionModeReturn ? $"↩ Trả biên bản {reasonActionCode} về đếm lại" : $"🚫 Hủy phiên kiểm kê {reasonActionCode}")</h2>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showReasonActionModal = false">✕</button>
+      </div>
+      <div class="so-modal-body">
+        @if (!string.IsNullOrWhiteSpace(reasonActionError))
+        {
+          <div style="margin-bottom:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">@reasonActionError</div>
+        }
+        <label>@(reasonActionMode == ActionModeReturn ? "Lý do yêu cầu Kho kiểm đếm lại *" : "Lý do hủy phiên nháp *")
+          <input @bind="reasonActionInput" placeholder="Nhập lý do cụ thể..." />
+        </label>
+      </div>
+      <div class="so-modal-footer">
+        <button type="button" class="btn" style="@(reasonActionMode == ActionModeCancel ? "background:#dc2626;border-color:#b91c1c" : "")"
+                data-confirm="none" @onclick="ConfirmReasonAction">
+          Xác nhận
+        </button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showReasonActionModal = false">Đóng</button>
+      </div>
+    </div>
+  </div>
+}
+
+@if (canViewLog)
+{
+  <SystemLogModal IsOpen="showLogModal"
+                  OnClose="() => showLogModal = false"
+                  Title="Lịch sử &amp; Lưu vết — Kiểm kê tồn kho"
+                  ScopedTables="@countLogTables"
+                  ScopedAuditEntities="@countAuditEntities" />
+}
+
+@code {
+  private const string ActionModeReturn = "RETURN";
+  private const string ActionModeCancel = "CANCEL";
+
+  private sealed class QtyLineEditDraft
+  {
+    public long Id { get; set; }
+    public long ProductId { get; set; }
+    public string Sku { get; set; } = "";
+    public string Product { get; set; } = "";
+    public string Unit { get; set; } = "Cái";
+    public long Book { get; set; }
+    public long LiveCurrentBook { get; set; }
+    public long Counted { get; set; }
+    public string LineNote { get; set; } = "";
+    public bool IsCounted { get; set; }
+  }
+
+  private static readonly string[] countLogTables = ["quantity_counts", "quantity_count_lines", "stock_count_imei_lines", "stock_count_settings", "quantity_movements"];
+  private static readonly string[] countAuditEntities = ["COUNT", "QUANTITY_COUNT", "STOCK_COUNT"];
+
+  private readonly PagerState countPager = new();
+  private readonly PagerState linePager = new();
+  private readonly PagerState imeiPager = new();
+
+  private long actor, warehouseId, locationId, selectedCount, productId, counted, warehouseFilter;
+  private bool canCreate, canApprove, canReopen, canLock, canViewLog, showLogModal;
+  private StockCountFeatureState featureState = new(false, "", "", "");
+
+  private bool showCreate;
+  private string createScope = "ALL", note = "", createMessage = "", pageNotice = "", detailNotice = "";
+  private bool createAutoPopulate = true, createIncludeZeroProducts, createFreezeWarehouse;
+
+  private string stageFilter = "ALL", countSearch = "", detailTab = "QUANTITY";
+  private string qtyLineFilter = "ALL", qtyLineSearch = "", quickLineNote = "";
+  private string imeiFilter = "ALL", imeiSearch = "", imeiScanInput = "", imeiScanNote = "";
+
+  private List<WarehousePick> warehouses = [];
+  private List<LocationPick> locations = [];
+  private List<Pick> products = [];
+  private List<QuantityCount> counts = [];
+  private List<QtyLineEditDraft> editDrafts = [];
+  private List<StockCountImeiLine> imeiLines = [];
+
+  // Feature lock modal
+  private bool showFeatureLockModal, targetFeatureLockState;
+  private string featureLockReasonInput = "";
+
+  // Reopen modal (Kế toán)
+  private bool showReopenModal, reopenFreezeWarehouse;
+  private QuantityCount? reopenTarget;
+  private string reopenReasonInput = "", reopenError = "";
+
+  // Return / Cancel modal
+  private bool showReasonActionModal;
+  private long reasonActionCountId;
+  private string reasonActionCode = "", reasonActionMode = "", reasonActionInput = "", reasonActionError = "";
+
+  private QuantityCount? SelectedCountObj => counts.FirstOrDefault(c => c.Id == selectedCount);
+
+  private bool IsCurrentSessionEditable
+  {
+    get
+    {
+      var cur = SelectedCountObj;
+      if (cur is null || featureState.IsLocked || cur.Status != "DRAFT") return false;
+      if (cur.EffectiveStage == "SUBMITTED") return canApprove;
+      return canCreate || canApprove;
+    }
+  }
+
+  private List<QuantityCount> FilteredCounts => counts.Where(x =>
+    (stageFilter == "ALL" || x.EffectiveStage == stageFilter) &&
+    (warehouseFilter == 0 || x.WarehouseId == warehouseFilter) &&
+    (string.IsNullOrWhiteSpace(countSearch) ||
+     ($"{x.Code} {x.Warehouse} {x.Location} {VnLabels.StockCountStatus(x.EffectiveStage)} {VnLabels.StockCountScope(x.CountScope)} {x.CreatedByName} {x.ApprovedByName} {x.Note} {x.ReopenReason}")
+     .Contains(countSearch.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+
+  private List<QtyLineEditDraft> FilteredQtyDrafts => editDrafts.Where(x =>
+    (qtyLineFilter == "ALL"
+      || (qtyLineFilter == "VARIANCE" && x.Counted != x.Book)
+      || (qtyLineFilter == "UNCOUNTED" && !x.IsCounted)) &&
+    (string.IsNullOrWhiteSpace(qtyLineSearch) ||
+     ($"{x.Sku} {x.Product} {x.LineNote}").Contains(qtyLineSearch.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+
+  private List<StockCountImeiLine> FilteredImeiLines => imeiLines.Where(x =>
+    (imeiFilter == "ALL" || x.MatchStatus == imeiFilter) &&
+    (string.IsNullOrWhiteSpace(imeiSearch) ||
+     ($"{x.Imei} {x.Sku} {x.ProductName} {x.SystemStatusNote} {x.LineNote}").Contains(imeiSearch.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+
+  protected override async Task OnInitializedAsync()
+  {
+    actor = await Gate.RequireAsync(Permissions.QuantityCountView);
+    canCreate = await Gate.CanAsync(Permissions.QuantityCountCreate);
+    canApprove = await Gate.CanAsync(Permissions.QuantityCountApprove);
+    canReopen = await Gate.CanAsync(Permissions.QuantityCountReopen);
+    canLock = await Gate.CanAsync(Permissions.QuantityCountLock);
+    canViewLog = await Gate.CanViewSystemLogsAsync();
+
+    warehouses = Ops.Warehouses(actor);
+    locations = Ops.Locations(actor);
+    products = Ops.QuantityProducts();
+    warehouseId = warehouses.FirstOrDefault()?.Id ?? 0;
+    locationId = locations.FirstOrDefault(x => x.WarehouseId == warehouseId)?.Id ?? 0;
+    productId = products.FirstOrDefault()?.Id ?? 0;
+    Reload();
+  }
+
+  private void Reload()
+  {
+    featureState = Ops.GetStockCountFeatureState();
+    counts = Ops.Counts(actor);
+    if (selectedCount > 0)
+      LoadSelectedSessionDetails(selectedCount);
+  }
+
+  private void LoadSelectedSessionDetails(long id)
+  {
+    var lines = Ops.CountLines(actor, id);
+    editDrafts = lines.Select(l => new QtyLineEditDraft
+    {
+      Id = l.Id,
+      ProductId = l.ProductId,
+      Sku = l.Sku,
+      Product = l.Product,
+      Unit = l.Unit,
+      Book = l.Book,
+      LiveCurrentBook = l.LiveCurrentBook,
+      Counted = l.Counted,
+      LineNote = l.LineNote,
+      IsCounted = l.IsCounted
+    }).ToList();
+    imeiLines = Ops.CountImeiLines(actor, id);
+  }
+
+  private void SetStageFilter(string stg)
+  {
+    stageFilter = stg;
+    countPager.Reset();
+  }
+
+  private void OnCreateWarehouseChanged()
+  {
+    locationId = locations.FirstOrDefault(l => l.WarehouseId == warehouseId)?.Id ?? 0;
+  }
+
+  private void OpenCreateModal()
+  {
+    if (featureState.IsLocked) return;
+    createMessage = "";
+    note = "";
+    createScope = "ALL";
+    createAutoPopulate = true;
+    createIncludeZeroProducts = false;
+    createFreezeWarehouse = false;
+    showCreate = true;
+  }
+
+  private async Task Create()
+  {
+    try
+    {
+      actor = await Gate.RequireAsync(Permissions.QuantityCountCreate);
+      var loc = locations.FirstOrDefault(x => x.WarehouseId == warehouseId && x.Id == locationId)?.Id
+        ?? locations.FirstOrDefault(x => x.WarehouseId == warehouseId)?.Id ?? 0;
+      var newId = Ops.StartCount(actor, warehouseId, loc, note, createScope, createAutoPopulate, createFreezeWarehouse, createIncludeZeroProducts);
+      showCreate = false;
+      selectedCount = newId;
+      detailTab = createScope == "IMEI" ? "IMEI" : "QUANTITY";
+      detailNotice = "Đã mở phiên kiểm kê mới và chụp tồn sổ thành công. Vui lòng nhập số đếm thực tế hoặc quét mã IMEI.";
+      pageNotice = "Đã mở phiên kiểm kê mới thành công.";
+      Reload();
+    }
+    catch (Exception ex)
+    {
+      createMessage = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private void SelectCount(long id)
+  {
+    selectedCount = id;
+    detailNotice = "";
+    qtyLineFilter = "ALL";
+    qtyLineSearch = "";
+    imeiFilter = "ALL";
+    imeiSearch = "";
+    linePager.Reset();
+    imeiPager.Reset();
+    LoadSelectedSessionDetails(id);
+    var cur = SelectedCountObj;
+    if (cur is not null)
+      detailTab = cur.CountScope == "IMEI" || (editDrafts.Count == 0 && imeiLines.Count > 0) ? "IMEI" : "QUANTITY";
+  }
+
+  private void OnInlineQtyChanged(QtyLineEditDraft line, ChangeEventArgs e)
+  {
+    if (long.TryParse(e.Value?.ToString(), out var val) && val >= 0)
+    {
+      line.Counted = val;
+      line.IsCounted = true;
+    }
+  }
+
+  private async Task SetLine()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      Ops.SetCountLine(actor, selectedCount, productId, counted, quickLineNote);
+      quickLineNote = "";
+      Reload();
+      detailNotice = "Đã cập nhật dòng thực kiểm thành công.";
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task SaveAllDraftLines()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      var payload = editDrafts.Select(d => (d.Id, d.ProductId, d.Counted, d.LineNote, true)).ToList();
+      Ops.SaveCountLinesBatch(actor, selectedCount, payload);
+      Reload();
+      detailNotice = $"Đã lưu bảng thực kiểm ({payload.Count} mặt hàng) thành công.";
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task MarkUncountedMatched()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      Ops.MarkAllUncountedMatched(actor, selectedCount);
+      Reload();
+      detailNotice = "Đã điền khớp tồn sổ cho các dòng chưa đếm.";
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task RefreshBookSnapshot()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      Ops.RefreshCountBookSnapshot(actor, selectedCount);
+      Reload();
+      detailNotice = "Đã làm mới dữ liệu Tồn sổ theo số dư thực tế mới nhất tại kho.";
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ScanImeisNow()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      var (matched, surplus) = Ops.ScanCountImeis(actor, selectedCount, imeiScanInput, imeiScanNote);
+      imeiScanInput = "";
+      imeiScanNote = "";
+      Reload();
+      detailNotice = $"Đã đối chiếu lô IMEI: Khớp tồn kho {matched:N0} mã · Phát hiện lệch/thừa {surplus:N0} mã.";
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ToggleImeiRow(StockCountImeiLine im, ChangeEventArgs e)
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      var isChecked = e.Value is bool b && b;
+      Ops.ToggleCountImeiScanned(actor, selectedCount, im.Id, isChecked);
+      Reload();
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task SubmitSession(long id)
+  {
+    try
+    {
+      actor = await Gate.RequireAsync(Permissions.QuantityCountCreate);
+      Ops.SubmitCountForApproval(actor, id);
+      Reload();
+      var msg = "Đã hoàn tất kiểm đếm và gửi biên bản lên Quản lý chờ phê duyệt.";
+      pageNotice = msg;
+      if (selectedCount == id) detailNotice = msg;
+    }
+    catch (Exception ex)
+    {
+      var err = "Lỗi: " + ex.Message;
+      pageNotice = err;
+      if (selectedCount == id) detailNotice = err;
+    }
+  }
+
+  private async Task SaveAndSubmitCurrentSession()
+  {
+    if (selectedCount <= 0) return;
+    try
+    {
+      actor = await Gate.RequireAsync(Permissions.QuantityCountCreate);
+      if (editDrafts.Count > 0)
+      {
+        var payload = editDrafts.Select(d => (d.Id, d.ProductId, d.Counted, d.LineNote, true)).ToList();
+        Ops.SaveCountLinesBatch(actor, selectedCount, payload);
+      }
+      Ops.SubmitCountForApproval(actor, selectedCount);
+      Reload();
+      detailNotice = "Đã lưu bảng đếm và gửi biên bản lên Quản lý chờ phê duyệt.";
+      pageNotice = detailNotice;
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task Approve(long id)
+  {
+    try
+    {
+      actor = await Gate.RequireAsync(Permissions.QuantityCountApprove);
+      Ops.ApproveCount(actor, id);
+      Reload();
+      var msg = "Đã phê duyệt biên bản kiểm kê và sinh giao dịch cân bằng tồn kho (ADJUST) thành công.";
+      pageNotice = msg;
+      if (selectedCount == id) detailNotice = msg;
+    }
+    catch (Exception ex)
+    {
+      var err = "Lỗi: " + ex.Message;
+      pageNotice = err;
+      if (selectedCount == id) detailNotice = err;
+    }
+  }
+
+  private async Task SaveAndApproveCurrentSession()
+  {
+    if (selectedCount <= 0) return;
+    try
+    {
+      actor = await Gate.RequireAsync(Permissions.QuantityCountApprove);
+      if (IsCurrentSessionEditable && editDrafts.Count > 0)
+      {
+        var payload = editDrafts.Select(d => (d.Id, d.ProductId, d.Counted, d.LineNote, true)).ToList();
+        Ops.SaveCountLinesBatch(actor, selectedCount, payload);
+      }
+      Ops.ApproveCount(actor, selectedCount);
+      Reload();
+      detailNotice = "Đã phê duyệt biên bản kiểm kê và cân bằng tồn kho thành công.";
+      pageNotice = detailNotice;
+    }
+    catch (Exception ex)
+    {
+      detailNotice = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ToggleSessionLock(long id, bool lockSession)
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      Ops.SetCountSessionLock(actor, id, lockSession);
+      Reload();
+      var msg = lockSession ? "Đã chốt khóa biên bản kiểm kê." : "Đã mở chốt khóa biên bản kiểm kê.";
+      pageNotice = msg;
+      if (selectedCount == id) detailNotice = msg;
+    }
+    catch (Exception ex)
+    {
+      var err = "Lỗi: " + ex.Message;
+      pageNotice = err;
+      if (selectedCount == id) detailNotice = err;
+    }
+  }
+
+  private void OpenFeatureLockModal(bool lockState)
+  {
+    targetFeatureLockState = lockState;
+    featureLockReasonInput = "";
+    showFeatureLockModal = true;
+  }
+
+  private async Task ConfirmFeatureLockChange()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      Ops.SetStockCountFeatureLock(actor, targetFeatureLockState, featureLockReasonInput);
+      showFeatureLockModal = false;
+      Reload();
+      pageNotice = targetFeatureLockState
+        ? "Đã KHÓA tính năng Kiểm kê kho trên toàn hệ thống."
+        : "Đã MỞ KHÓA tính năng Kiểm kê kho — các bộ phận có thể thao tác bình thường.";
+    }
+    catch (Exception ex)
+    {
+      pageNotice = "Lỗi: " + ex.Message;
+      showFeatureLockModal = false;
+    }
+  }
+
+  private void OpenReopenModal(QuantityCount item)
+  {
+    reopenTarget = item;
+    reopenReasonInput = "";
+    reopenFreezeWarehouse = false;
+    reopenError = "";
+    showReopenModal = true;
+  }
+
+  private async Task ConfirmReopenSession()
+  {
+    if (reopenTarget is null) return;
+    try
+    {
+      actor = await Gate.RequireAsync(Permissions.QuantityCountReopen);
+      var msg = Ops.ReopenCount(actor, reopenTarget.Id, reopenReasonInput, reopenFreezeWarehouse);
+      var reopenedId = reopenTarget.Id;
+      showReopenModal = false;
+      selectedCount = reopenedId;
+      Reload();
+      pageNotice = msg;
+      detailNotice = msg;
+    }
+    catch (Exception ex)
+    {
+      reopenError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private void OpenReasonActionModal(long id, string code, string mode)
+  {
+    reasonActionCountId = id;
+    reasonActionCode = code;
+    reasonActionMode = mode;
+    reasonActionInput = "";
+    reasonActionError = "";
+    showReasonActionModal = true;
+  }
+
+  private async Task ConfirmReasonAction()
+  {
+    try
+    {
+      actor = await Gate.CurrentUserIdAsync();
+      if (reasonActionMode == ActionModeReturn)
+      {
+        Ops.ReturnCountToDraft(actor, reasonActionCountId, reasonActionInput);
+        var msg = $"Đã trả biên bản {reasonActionCode} về trạng thái Đang kiểm đếm để Kho đếm lại.";
+        pageNotice = msg;
+        if (selectedCount == reasonActionCountId) detailNotice = msg;
+      }
+      else
+      {
+        Ops.CancelDraftCount(actor, reasonActionCountId, reasonActionInput);
+        var msg = $"Đã hủy phiên kiểm kê {reasonActionCode}.";
+        pageNotice = msg;
+        if (selectedCount == reasonActionCountId) detailNotice = msg;
+      }
+      showReasonActionModal = false;
+      Reload();
+    }
+    catch (Exception ex)
+    {
+      reasonActionError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private static string StageChipCss(string stage) => stage switch
+  {
+    "APPROVED" => "green-chip",
+    "SUBMITTED" => "blue-chip",
+    "CANCELLED" => "orange-chip",
+    _ => "purple-chip"
+  };
+
+  private async Task ExportCountsTwoSheetExcel()
+  {
+    var list = FilteredCounts;
+    var sumHeaders = new[] { "Chỉ tiêu thống kê", "Số lượng phiên", "Tổng mã SL kiểm", "Số mã SL lệch", "Tổng IMEI sổ", "IMEI khớp kệ", "IMEI thiếu / thừa", "Ghi chú" };
+    var stages = new[] { "DRAFT", "SUBMITTED", "APPROVED", "CANCELLED" };
+    var sumRows = new List<object?[]>();
+    foreach (var st in stages)
+    {
+      var grp = list.Where(x => x.EffectiveStage == st).ToList();
+      sumRows.Add([
+        VnLabels.StockCountStatus(st),
+        grp.Count,
+        grp.Sum(x => x.QtyLineCount),
+        grp.Sum(x => x.QtyVarianceLineCount),
+        grp.Sum(x => x.ImeiBookCount),
+        grp.Sum(x => x.ImeiMatchedCount),
+        $"Thiếu {grp.Sum(x => x.ImeiMissingCount)} / Thừa {grp.Sum(x => x.ImeiSurplusCount)}",
+        ""
+      ]);
+    }
+    sumRows.Add([
+      "TỔNG CỘNG",
+      list.Count,
+      list.Sum(x => x.QtyLineCount),
+      list.Sum(x => x.QtyVarianceLineCount),
+      list.Sum(x => x.ImeiBookCount),
+      list.Sum(x => x.ImeiMatchedCount),
+      $"Thiếu {list.Sum(x => x.ImeiMissingCount)} / Thừa {list.Sum(x => x.ImeiSurplusCount)}",
+      featureState.IsLocked ? $"Tính năng đang khóa: {featureState.LockReason}" : "Tính năng đang mở"
+    ]);
+
+    var detHeaders = new[] { "STT", "Mã phiên", "Kho", "Vị trí", "Phạm vi", "Ngày mở", "Trạng thái", "Chốt khóa", "Số lần mở lại", "Người lập", "Người duyệt", "SL Mã hàng (Lệch)", "IMEI Khớp / Sổ", "Ghi chú" };
+    var detRows = list.Select((x, idx) => new object?[]
+    {
+      idx + 1,
+      x.Code,
+      x.Warehouse,
+      x.Location,
+      VnLabels.StockCountScope(x.CountScope),
+      VnDateTimeHelper.FormatDisplay(x.Created),
+      VnLabels.StockCountStatus(x.EffectiveStage),
+      x.IsSessionLocked ? "Đã chốt khóa" : "Chưa khóa",
+      x.ReopenCount,
+      x.CreatedByName,
+      x.ApprovedByName,
+      $"{x.QtyLineCount} ({x.QtyVarianceLineCount} lệch)",
+      $"{x.ImeiMatchedCount}/{x.ImeiBookCount} (Thiếu {x.ImeiMissingCount}, Thừa {x.ImeiSurplusCount})",
+      string.IsNullOrWhiteSpace(x.ReopenReason) ? x.Note : $"{x.Note} [Mở lại: {x.ReopenReason}]"
+    });
+
+    await ExcelExporter.DownloadTwoSheetAsync(
+      JS,
+      "bao-cao-kiem-ke-ton-kho",
+      "BÁO CÁO TỔNG HỢP KIỂM KÊ TỒN KHO",
+      $"Ngày xuất: {VnDateTimeHelper.NowVn:dd/MM/yyyy HH:mm} · Tổng {list.Count} phiên",
+      sumHeaders,
+      sumRows,
+      detHeaders,
+      detRows);
+  }
+
+  private async Task ExportSingleSessionTwoSheetExcel()
+  {
+    var cur = SelectedCountObj;
+    if (cur is null) return;
+
+    var sumHeaders = new[] { "Hạng mục đối soát", "Tổng dòng / Mã", "Khớp tồn sổ", "Lệch thừa (+)", "Lệch thiếu (-)", "Người lập / Duyệt", "Ghi chú" };
+    var sumRows = new List<object?[]>
+    {
+      new object?[]
+      {
+        "1. Hàng hóa quản lý theo Số lượng",
+        editDrafts.Count,
+        editDrafts.Count(x => x.Counted == x.Book),
+        editDrafts.Where(x => x.Counted > x.Book).Sum(x => x.Counted - x.Book),
+        editDrafts.Where(x => x.Counted < x.Book).Sum(x => x.Counted - x.Book),
+        $"Lập: {cur.CreatedByName} · Duyệt: {cur.ApprovedByName}",
+        VnLabels.StockCountStatus(cur.EffectiveStage)
+      },
+      new object?[]
+      {
+        "2. Thiết bị quản lý theo IMEI",
+        imeiLines.Count,
+        imeiLines.Count(x => x.MatchStatus == "MATCHED"),
+        imeiLines.Count(x => x.MatchStatus == "SURPLUS"),
+        -imeiLines.Count(x => x.MatchStatus == "MISSING"),
+        cur.ReopenCount > 0 ? $"Mở lại #{cur.ReopenCount} ({cur.ReopenedByName})" : "Chưa mở lại",
+        cur.ReopenReason
+      }
+    };
+
+    var detHeaders = new[] { "STT", "Nhóm quản lý", "Mã SP", "Tên sản phẩm / Thiết bị", "Số IMEI / ĐVT", "Tồn sổ", "Thực tế kiểm", "Chênh lệch (±)", "Kết quả đối soát", "Ghi chú" };
+    var detRows = new List<object?[]>();
+    int idx = 1;
+    foreach (var q in editDrafts)
+    {
+      var diff = q.Counted - q.Book;
+      detRows.Add([
+        idx++,
+        "Theo Số lượng",
+        q.Sku,
+        q.Product,
+        q.Unit,
+        q.Book,
+        q.Counted,
+        diff,
+        diff == 0 ? "Khớp tồn sổ" : diff > 0 ? $"Thừa +{diff}" : $"Thiếu {diff}",
+        q.LineNote
+      ]);
+    }
+    foreach (var im in imeiLines)
+    {
+      detRows.Add([
+        idx++,
+        "Theo IMEI",
+        im.Sku,
+        im.ProductName,
+        im.Imei,
+        im.InBook ? 1 : 0,
+        im.IsScanned ? 1 : 0,
+        (im.IsScanned ? 1 : 0) - (im.InBook ? 1 : 0),
+        VnLabels.StockCountImeiMatch(im.MatchStatus),
+        string.IsNullOrWhiteSpace(im.LineNote) ? im.SystemStatusNote : $"{im.SystemStatusNote} · {im.LineNote}"
+      ]);
+    }
+
+    await ExcelExporter.DownloadTwoSheetAsync(
+      JS,
+      $"bien-ban-kiem-ke-{cur.Code}",
+      $"BIÊN BẢN KIỂM KÊ KHO — {cur.Code}",
+      $"Kho: {cur.Warehouse} / {cur.Location} · Trạng thái: {VnLabels.StockCountStatus(cur.EffectiveStage)} · Ngày mở: {VnDateTimeHelper.FormatDisplay(cur.Created)}",
+      sumHeaders,
+      sumRows,
+      detHeaders,
+      detRows);
+  }
 }

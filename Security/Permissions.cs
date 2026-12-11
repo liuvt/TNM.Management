@@ -79,6 +79,8 @@ public static class Permissions
     public const string QuantityCountView = "stock_count.quantity.view";
     public const string QuantityCountCreate = "stock_count.quantity.create";
     public const string QuantityCountApprove = "stock_count.quantity.approve";
+    public const string QuantityCountReopen = "stock_count.quantity.reopen";
+    public const string QuantityCountLock = "stock_count.quantity.lock";
     public const string WarehouseScopeManage = "users.warehouse_scope.manage";
     public const string MasterDataManage = "system.master_data.manage";
 
@@ -158,9 +160,11 @@ public static class Permissions
         new(QuantityMove,"Quản lý kho","Kho số lượng","Nhập, xuất và điều chuyển số lượng",18,true),
         new(InventoryManageStock,"Quản lý kho","Điều chỉnh & xóa mềm tồn kho","Chỉnh sửa số lượng/vị trí kho và xóa mềm giao dịch chưa có đơn hoàn thành (Các Role Quản lý)",18,true),
         new(WarehouseLocationManage,"Quản lý kho","Vị trí","Tạo vị trí kho",35,true),
-        new(QuantityCountView,"Quản lý kho","Kiểm kê số lượng","Xem các phiên kiểm kê số lượng",35,true),
-        new(QuantityCountCreate,"Quản lý kho","Kiểm kê số lượng","Mở phiên, ghi số thực kiểm",35,true),
-        new(QuantityCountApprove,"Quản lý kho","Kiểm kê số lượng","Phê duyệt và ghi điều chỉnh tồn",35,true),
+        new(QuantityCountView,"Quản lý kho","Kiểm kê tồn kho","Xem biên bản kiểm kê kho (Số lượng & IMEI) và xuất Excel",35,true),
+        new(QuantityCountCreate,"Quản lý kho","Kiểm kê tồn kho","Mở phiên kiểm kê, ghi số thực kiểm / quét IMEI & gửi duyệt (Thủ kho / Quản lý)",35,true),
+        new(QuantityCountApprove,"Quản lý kho","Kiểm kê tồn kho","Đối soát chênh lệch, trả về đếm lại hoặc phê duyệt cân bằng tồn kho (Quản lý)",35,true),
+        new(QuantityCountReopen,"Quản lý kho","Kiểm kê tồn kho","Mở kiểm kê lại phiên đã duyệt/đã hủy & đảo bút toán điều chỉnh (Kế toán / Owner / Admin)",35,true),
+        new(QuantityCountLock,"Quản lý kho","Kiểm kê tồn kho","Khóa / Mở khóa tính năng Kiểm kê kho & chốt khóa biên bản kiểm kê",35,true),
         new(WarehouseScopeManage,"Hệ thống","Phân quyền kho","Giới hạn các kho tài khoản được thao tác",1,true),
         new(MasterDataManage,"Hệ thống","Danh mục nền","Tạo NCC, nhân sự, kho và vị trí chính",1,true),
     ];
@@ -241,6 +245,8 @@ public static class Permissions
         [WarehouseLocationManage] = QuantityStockView,
         [QuantityCountCreate] = QuantityCountView,
         [QuantityCountApprove] = QuantityCountView,
+        [QuantityCountReopen] = QuantityCountView,
+        [QuantityCountLock] = QuantityCountView,
         [WarehouseScopeManage] = UsersView,
         [MasterDataManage] = UsersView,
     };
@@ -259,8 +265,8 @@ public static class Permissions
     public static readonly Dictionary<string, string[]> Defaults = new()
     {
         ["ADMIN"] = Definitions.Select(x => x.Key).ToArray(),
-        ["MANAGER"] = [QuantityStockView, QuantityMove, InventoryManageStock, WarehouseLocationManage, QuantityCountView, QuantityCountCreate, QuantityCountApprove, CustomersUpdate, OrdersUpdate, InventoryWarranty, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsCreate, ProductsUpdate, ProductsExport, StockCountView, StockCountReview, CustomersView, CustomersCreate, PricesView, PricesUpdate, InventoryView, InventoryReceive, InventoryMove, InventoryConsignOut, InventoryConsignReturn, InventoryTechOut, InventoryTechReturn, OrdersView, OrdersCreate, OrdersActivate, OrdersCancel, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinanceExport, ReportsView, ReportsExport, ArchitectureView],
-        ["ACCOUNTANT"] = [QuantityStockView, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsExport, StockCountView, CustomersView, PricesView, InventoryView, OrdersView, OrdersAdjustCompleted, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinancePaymentCancel, FinanceExport, ReportsView, ReportsExport],
+        ["MANAGER"] = [QuantityStockView, QuantityMove, InventoryManageStock, WarehouseLocationManage, QuantityCountView, QuantityCountCreate, QuantityCountApprove, QuantityCountLock, CustomersUpdate, OrdersUpdate, InventoryWarranty, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsCreate, ProductsUpdate, ProductsExport, StockCountView, StockCountReview, CustomersView, CustomersCreate, PricesView, PricesUpdate, InventoryView, InventoryReceive, InventoryMove, InventoryConsignOut, InventoryConsignReturn, InventoryTechOut, InventoryTechReturn, OrdersView, OrdersCreate, OrdersActivate, OrdersCancel, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinanceExport, ReportsView, ReportsExport, ArchitectureView],
+        ["ACCOUNTANT"] = [QuantityStockView, QuantityCountView, QuantityCountReopen, QuantityCountLock, DashboardView, DashboardRevenue, DashboardProfit, DashboardStock, DashboardDebt, DashboardOrders, DashboardDevices, DashboardRenewals, ProductsView, ProductsExport, StockCountView, CustomersView, PricesView, InventoryView, OrdersView, OrdersAdjustCompleted, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, FinanceView, FinanceSupplierView, FinanceCustomerView, FinanceRenewView, FinanceOtherView, FinancePay, FinancePaymentCancel, FinanceExport, ReportsView, ReportsExport],
         ["WAREHOUSE"] = [QuantityStockView, QuantityMove, QuantityCountView, QuantityCountCreate, InventoryWarranty, DashboardView, ProductsView, StockCountView, StockCountReview, InventoryView, InventoryReceive, InventoryMove, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesUpdate, ReportsView, ReportsExport],
         ["CSKH"] = [CustomersUpdate, OrdersUpdate, InventoryWarranty, DashboardView, ProductsView, CustomersView, CustomersCreate, PricesView, PricesUpdate, OrdersView, OrdersCreate, OrdersCancel, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesRenew, DevicesUpdate, ReportsView],
         ["TECH"] = [QuantityStockView, InventoryWarranty, DashboardView, ProductsView, StockCountView, InventoryView, OrdersView, OrdersActivate, DevicesView, DevicesActiveView, DevicesOverdueView, DevicesDue10View, DevicesDue30View, DevicesDue60View, DevicesUpdate]

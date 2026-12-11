@@ -1698,6 +1698,102 @@ public static class FlowTester
                 // Dọn sạch SP giữ lại testKeepProdId bằng chính hàm HardPurgeProductCascade của Main để không ảnh hưởng số liệu bước 8!
                 db.HardPurgeProductCascade(testKeepProdId, deleteProductMaster: true, actorId: mainUserId);
 
+                // 8) Kiểm thử Quy trình Kiểm kê kho chuẩn ERP lớn (4 bước · Khóa tính năng · Đóng băng kho · Quét IMEI · Kế toán Mở kiểm kê lại):
+                var whPerms = auth.AllowedPermissions(staffUserId);
+                var mgrPerms = auth.AllowedPermissions(mgrUserId);
+                var accPerms = auth.AllowedPermissions(keToanUserId);
+                var cskhPerms = auth.AllowedPermissions(cskhUserId);
+
+                Assert(whPerms.Contains(Permissions.QuantityCountView) && whPerms.Contains(Permissions.QuantityCountCreate)
+                       && !whPerms.Contains(Permissions.QuantityCountApprove) && !whPerms.Contains(Permissions.QuantityCountReopen) && !whPerms.Contains(Permissions.QuantityCountLock),
+                    "Vai trò Thủ kho (WAREHOUSE) chỉ được Xem & Thực kiểm/Gửi duyệt, không được tự Phê duyệt hay Mở kiểm kê lại.");
+                Assert(mgrPerms.Contains(Permissions.QuantityCountView) && mgrPerms.Contains(Permissions.QuantityCountCreate)
+                       && mgrPerms.Contains(Permissions.QuantityCountApprove) && mgrPerms.Contains(Permissions.QuantityCountLock)
+                       && !mgrPerms.Contains(Permissions.QuantityCountReopen),
+                    "Vai trò Quản lý (MANAGER) được Mở, Đếm, Phê duyệt & Khóa nhưng không mặc định có đặc quyền Kế toán Mở kiểm kê lại.");
+                Assert(accPerms.Contains(Permissions.QuantityCountView) && accPerms.Contains(Permissions.QuantityCountReopen) && accPerms.Contains(Permissions.QuantityCountLock)
+                       && !accPerms.Contains(Permissions.QuantityCountApprove),
+                    "Vai trò Kế toán (ACCOUNTANT) được Xem, Khóa tính năng/chốt khóa biên bản và Đặc quyền Mở kiểm kê lại (stock_count.quantity.reopen).");
+                Assert(!cskhPerms.Contains(Permissions.QuantityCountView),
+                    "Vai trò CSKH không mặc định can thiệp vào Kiểm kê tồn kho.");
+
+                // 8a. Khóa / Mở khóa tính năng Kiểm kê kho
+                AssertThrows(() => ops.SetStockCountFeatureLock(staffUserId, true, "Thủ kho cố khóa"),
+                    "Chặn Thủ kho khóa tính năng Kiểm kê");
+                ops.SetStockCountFeatureLock(keToanUserId, true, "Đã chốt sổ kiểm kê kỳ trước");
+                Assert(ops.GetStockCountFeatureState().IsLocked, "Trạng thái Khóa tính năng Kiểm kê phải bật.");
+                AssertThrows(() => ops.StartCount(staffUserId, wh2Id, loc2Id, "Cố mở khi đang khóa tính năng", "ALL", true, false),
+                    "Chặn mở phiên kiểm kê mới khi tính năng Kiểm kê đang bị Khóa");
+                ops.SetStockCountFeatureLock(keToanUserId, false, "Mở đợt kiểm kê định kỳ mới");
+                Assert(!ops.GetStockCountFeatureState().IsLocked, "Trạng thái Khóa tính năng Kiểm kê phải tắt sau khi mở lại.");
+
+                // 8b. Thủ kho mở phiên tổng hợp (ALL: Số lượng + IMEI) có bật Đóng băng kho (freezeWarehouse = true)
+                var preBookWh2 = ops.Balances(ownerId).Where(b => b.ProductId == qtyProdId && b.WarehouseId == wh2Id && b.LocationId == loc2Id).Sum(b => b.Quantity);
+                var entCountId = ops.StartCount(staffUserId, wh2Id, loc2Id, "Kiểm kê chuẩn ERP Kho 2", countScope: "ALL", autoPopulate: true, freezeWarehouse: true);
+
+                // Đóng băng xuất/nhập kho vị trí đang đếm
+                AssertThrows(() => ops.MoveQuantity(ownerId, qtyProdId, wh2Id, loc2Id, 1, false, "Cố xuất khi kho đang đóng băng kiểm kê"),
+                    "Chặn xuất/nhập kho tại vị trí đang bật Đóng băng kiểm kê");
+
+                // Quét đối soát IMEI (1 mã hợp lệ nếu có + 1 mã lạ ngoài sổ -> SURPLUS)
+                var anyWh2Imei = db.Stock().FirstOrDefault(s => s.Status == "IN_STOCK" && s.WarehouseId == wh2Id)?.Imei ?? "";
+                var scanPayload = string.IsNullOrWhiteSpace(anyWh2Imei) ? "IMEI-LA-999888777" : $"{anyWh2Imei}\nIMEI-LA-999888777";
+                var (matchedImeiCnt, surplusImeiCnt) = ops.ScanCountImeis(staffUserId, entCountId, scanPayload, "Quét súng mã vạch kệ A");
+                Assert(surplusImeiCnt == 1 && (string.IsNullOrWhiteSpace(anyWh2Imei) ? matchedImeiCnt == 0 : matchedImeiCnt == 1),
+                    $"Kết quả quét đối soát IMEI không khớp: Matched={matchedImeiCnt}, Surplus={surplusImeiCnt}");
+
+                // Thủ kho ghi thực kiểm thừa +4 so với tồn sổ rồi bấm Gửi duyệt (SUBMITTED)
+                ops.SetCountLine(staffUserId, entCountId, qtyProdId, preBookWh2 + 4, "Đếm thừa +4 tại kệ phụ");
+                ops.SubmitCountForApproval(staffUserId, entCountId, "Thủ kho hoàn tất đếm lần 1");
+                Assert(ops.Counts(ownerId).First(c => c.Id == entCountId).EffectiveStage == "SUBMITTED",
+                    "Sau khi Thủ kho gửi duyệt, trạng thái phiên phải là SUBMITTED.");
+
+                // Khi đã gửi duyệt (SUBMITTED), Thủ kho bị khóa sửa dòng và bị chặn tự phê duyệt!
+                AssertThrows(() => ops.SetCountLine(staffUserId, entCountId, qtyProdId, preBookWh2 + 10, "Cố sửa sau khi gửi"),
+                    "Chặn Thủ kho tự sửa số đếm khi biên bản đang chờ Quản lý phê duyệt");
+                AssertThrows(() => ops.ApproveCount(staffUserId, entCountId),
+                    "Chặn Thủ kho tự phê duyệt chênh lệch kiểm kê");
+
+                // Quản lý trả về đếm lại -> Thủ kho chỉnh về +3 & gửi duyệt lại -> Quản lý Phê duyệt (APPROVED)
+                ops.ReturnCountToDraft(mgrUserId, entCountId, "Đề nghị đếm lại kệ phụ chính xác");
+                Assert(ops.Counts(ownerId).First(c => c.Id == entCountId).EffectiveStage == "DRAFT",
+                    "Sau khi Quản lý trả về đếm lại, trạng thái phiên phải quay về DRAFT.");
+                ops.SetCountLine(staffUserId, entCountId, qtyProdId, preBookWh2 + 3, "Đã đếm lại chuẩn +3");
+                ops.SubmitCountForApproval(staffUserId, entCountId, "Gửi duyệt lần 2");
+                ops.ApproveCount(mgrUserId, entCountId);
+
+                var postApproveWh2 = ops.Balances(ownerId).Where(b => b.ProductId == qtyProdId && b.WarehouseId == wh2Id && b.LocationId == loc2Id).Sum(b => b.Quantity);
+                Assert(postApproveWh2 == preBookWh2 + 3,
+                    $"Sau khi Quản lý duyệt kiểm kê thừa +3, tồn Kho 2 phải tăng từ {preBookWh2} lên {preBookWh2 + 3} (thực tế: {postApproveWh2}).");
+
+                // Kiểm tra ReconcileAccountingData tuyệt đối KHÔNG sinh công nợ NCC ảo cho bút toán kiểm kê thừa (+ADJUST)!
+                db.ActorId = 0;
+                var (chkPur1, chkSale1, chkRen1, chkSrv1) = db.ReconcileAccountingData();
+                Assert(chkPur1 == 0 && chkSale1 == 0 && chkRen1 == 0 && chkSrv1 == 0,
+                    $"Kiểm kê thừa (+ADJUST) tuyệt đối không được sinh công nợ NCC ảo (thực tế: {chkPur1},{chkSale1},{chkRen1},{chkSrv1}).");
+                db.ActorId = ownerId;
+
+                // 8c. Quản lý chốt khóa biên bản -> Chặn Thủ kho & Quản lý Mở kiểm kê lại -> Cho phép Kế toán Mở kiểm kê lại (đảo bút toán +3 về nguyên trạng!)
+                ops.SetCountSessionLock(mgrUserId, entCountId, true);
+                Assert(ops.Counts(ownerId).First(c => c.Id == entCountId).IsSessionLocked, "Biên bản phải ở trạng thái Đã chốt khóa.");
+
+                AssertThrows(() => ops.ReopenCount(staffUserId, entCountId, "Thủ kho cố mở lại"),
+                    "Chặn Thủ kho mở kiểm kê lại phiên đã duyệt");
+                AssertThrows(() => ops.ReopenCount(mgrUserId, entCountId, "Quản lý không có quyền mở lại của Kế toán"),
+                    "Chặn Quản lý chưa được cấp quyền stock_count.quantity.reopen mở kiểm kê lại");
+
+                ops.ReopenCount(keToanUserId, entCountId, "Kế toán đối soát cuối kỳ yêu cầu kiểm kê lại chuẩn số gốc");
+                var reopenedHdr = ops.Counts(ownerId).First(c => c.Id == entCountId);
+                var afterReopenWh2 = ops.Balances(ownerId).Where(b => b.ProductId == qtyProdId && b.WarehouseId == wh2Id && b.LocationId == loc2Id).Sum(b => b.Quantity);
+                Assert(reopenedHdr.EffectiveStage == "DRAFT" && !reopenedHdr.IsSessionLocked && reopenedHdr.ReopenCount == 1 && afterReopenWh2 == preBookWh2,
+                    $"Sau khi Kế toán Mở kiểm kê lại, phiên phải về DRAFT (ReopenCount=1) và tồn kho đảo về đúng {preBookWh2} (thực tế: Stage={reopenedHdr.EffectiveStage}, Reopen={reopenedHdr.ReopenCount}, Stock={afterReopenWh2}).");
+
+                // Chốt lại đúng số gốc (0 lệch) để khép kín biên bản sạch sẽ
+                ops.SetCountLine(staffUserId, entCountId, qtyProdId, preBookWh2, "Đếm lại khớp 100% sổ gốc");
+                ops.SubmitCountForApproval(staffUserId, entCountId);
+                ops.ApproveCount(mgrUserId, entCountId);
+                ops.SetCountSessionLock(keToanUserId, entCountId, true);
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

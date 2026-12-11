@@ -850,28 +850,30 @@
             Title: "Kiểm kê tồn kho",
             RouteLabel: "/quantity-counts",
             PrimaryHref: "/quantity-counts",
-            TabBadge: "Kiểm đếm & Duyệt lệch",
-            Actor: "Thủ kho / Kế toán kho / Quản lý",
-            Summary: "Mở phiên kiểm kê theo kho/vị trí, ghi nhận số lượng thực kiểm và phê duyệt tạo bút toán điều chỉnh chênh lệch tự động.",
-            Purpose: "Đảm bảo tồn kho sổ sách khớp 100% với thực tế thông qua quy trình 2 bước tách biệt: Kiểm đếm (DRAFT) → Phê duyệt chốt điều chỉnh (APPROVED).",
+            TabBadge: "Đối soát SL & IMEI",
+            Actor: "Thủ kho / Quản lý / Kế toán",
+            Summary: "Quy trình kiểm kê chuẩn ERP 4 bước (Số lượng + IMEI): Mở phiên & chụp tồn sổ → Thủ kho đếm / quét IMEI & gửi duyệt → Quản lý phê duyệt cân bằng kho → Kế toán chốt khóa hoặc mở kiểm kê lại.",
+            Purpose: "Kiểm soát chéo độc lập giữa Thủ kho (người đếm), Quản lý (người phê duyệt chênh lệch) và Kế toán (người đối soát, khóa tính năng / chốt khóa biên bản và mở kiểm kê lại khi cần).",
             RequiredAnyPermissions: [Permissions.QuantityCountView],
-            DetailPermissionKeys: [Permissions.QuantityCountView, Permissions.QuantityCountCreate, Permissions.QuantityCountApprove],
+            DetailPermissionKeys: [Permissions.QuantityCountView, Permissions.QuantityCountCreate, Permissions.QuantityCountApprove, Permissions.QuantityCountReopen, Permissions.QuantityCountLock],
             Tabs:
             [
-                new("Mở kỳ kiểm kê & Ghi thực kiểm", "Chốt tồn sổ tại thời điểm mở phiên và ghi nhận số thực tế đếm được cho từng mã hàng."),
-                new("Hộp thoại Chi tiết phiên kiểm kê", "Bấm 'Chi tiết' trên dòng phiên để mở hộp thoại đối chiếu Tồn sổ vs Thực tế và Chênh lệch (+/-), hỗ trợ xuất Excel.")
+                new("Bảng kiểm Hàng Số lượng", "Tự động nạp tồn sổ, nhập thực kiểm hàng loạt ngay trên bảng, điền khớp nhanh dòng chưa đếm và giải trình nguyên nhân lệch."),
+                new("Đối soát Thiết bị IMEI", "Quét súng mã vạch hoặc dán lô IMEI thực tế tại kệ để phân loại tự động: Khớp kệ (MATCHED), Thiếu tại kệ (MISSING) và Thừa / Lệch trạng thái sổ (SURPLUS)."),
+                new("Khóa tính năng & Kế toán Mở kiểm kê lại", "Cho phép khóa/mở khóa tính năng Kiểm kê kho ngoài đợt kiểm kê và cho phép Kế toán mở kiểm kê lại (tự động đảo bút toán ADJUST cũ an toàn).")
             ],
             Steps:
             [
-                "Bấm '+ Mở kiểm kê' → chọn Kho & Vị trí → mở phiên mới.",
-                "Bấm '+ Ghi thực kiểm' → chọn phiên đang kiểm đếm, chọn sản phẩm và nhập số lượng thực tế.",
-                "Quản lý kiểm tra hộp thoại 'Chi tiết' và bấm 'Duyệt điều chỉnh' để hệ thống tự động sinh giao dịch cân bằng kho (ADJUST) một lần duy nhất."
+                "Bước 1 (Thủ kho / Quản lý): Mở phiên kiểm kê theo Kho & Vị trí, tự động chụp tồn sổ Số lượng + IMEI (tùy chọn đóng băng tạm xuất/nhập kho).",
+                "Bước 2 (Thủ kho): Nhập số đếm thực tế hàng loạt & quét mã IMEI tại kệ → bấm 'Hoàn tất đếm & Gửi duyệt' (SUBMITTED).",
+                "Bước 3 (Quản lý): Đối soát chênh lệch → 'Trả về đếm lại' hoặc 'Phê duyệt & Cân bằng kho' (APPROVED — tự sinh bút toán ADJUST, 0 công nợ ảo).",
+                "Bước 4 (Kế toán): Xuất biên bản Excel 2 Sheet (Tổng & Chi tiết), 'Chốt khóa biên bản' hoặc bấm 'Mở kiểm kê lại' để đảo điều chỉnh cũ và đếm lại."
             ],
             Notes:
             [
-                "Phiên kiểm kê đã duyệt (APPROVED) được khóa cố định, không thể duyệt trùng lần 2."
+                "Thủ kho không được tự phê duyệt chênh lệch và không được mở lại phiên đã duyệt; Kế toán được phân quyền mở kiểm kê lại chuẩn kiểm soát nội bộ."
             ],
-            DataFlow: "Lưu tại quantity_counts & quantity_count_lines → Khi duyệt tự động ghi bút toán ADJUST vào quantity_movements."),
+            DataFlow: "Lưu tại stock_count_settings, quantity_counts, quantity_count_lines & stock_count_imei_lines → Khi duyệt / mở lại ghi bút toán ADJUST (COUNT / COUNT_REOPEN) minh bạch vào quantity_movements."),
 
         ["devices"] = new(
             Key: "devices",

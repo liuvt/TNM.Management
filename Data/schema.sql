@@ -258,17 +258,41 @@ CREATE TABLE IF NOT EXISTS quantity_movements(
 CREATE INDEX IF NOT EXISTS idx_qmov_balance ON quantity_movements(product_id, warehouse_id, location_id);
 CREATE INDEX IF NOT EXISTS idx_qmov_time ON quantity_movements(occurred_at);
 
+CREATE TABLE IF NOT EXISTS stock_count_settings(
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  is_feature_locked INTEGER NOT NULL DEFAULT 0,
+  lock_reason TEXT NOT NULL DEFAULT '',
+  locked_by INTEGER REFERENCES app_users(id),
+  locked_at TEXT
+);
+INSERT OR IGNORE INTO stock_count_settings(id, is_feature_locked, lock_reason) VALUES(1, 0, '');
+
 CREATE TABLE IF NOT EXISTS quantity_counts(
   id INTEGER PRIMARY KEY,
   count_no TEXT NOT NULL UNIQUE,
   warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
   location_id INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','APPROVED','CANCELLED')),
+  workflow_stage TEXT NOT NULL DEFAULT 'DRAFT',
+  count_scope TEXT NOT NULL DEFAULT 'QUANTITY',
+  freeze_warehouse INTEGER NOT NULL DEFAULT 0,
   note TEXT NOT NULL DEFAULT '',
   created_by INTEGER REFERENCES app_users(id),
+  submitted_by INTEGER REFERENCES app_users(id),
+  submitted_at TEXT,
   approved_by INTEGER REFERENCES app_users(id),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   approved_at TEXT,
+  is_session_locked INTEGER NOT NULL DEFAULT 0,
+  session_locked_by INTEGER REFERENCES app_users(id),
+  session_locked_at TEXT,
+  reopen_count INTEGER NOT NULL DEFAULT 0,
+  reopened_by INTEGER REFERENCES app_users(id),
+  reopened_at TEXT,
+  reopen_reason TEXT NOT NULL DEFAULT '',
+  cancel_reason TEXT NOT NULL DEFAULT '',
+  cancelled_by INTEGER REFERENCES app_users(id),
+  cancelled_at TEXT,
   FOREIGN KEY(location_id, warehouse_id) REFERENCES warehouse_locations(id, warehouse_id)
 );
 
@@ -278,7 +302,23 @@ CREATE TABLE IF NOT EXISTS quantity_count_lines(
   product_id INTEGER NOT NULL REFERENCES products(id),
   book_qty INTEGER NOT NULL CHECK(book_qty>=0),
   counted_qty INTEGER NOT NULL CHECK(counted_qty>=0),
+  line_note TEXT NOT NULL DEFAULT '',
+  is_counted INTEGER NOT NULL DEFAULT 1,
   UNIQUE(count_id, product_id)
+);
+
+CREATE TABLE IF NOT EXISTS stock_count_imei_lines(
+  id INTEGER PRIMARY KEY,
+  count_id INTEGER NOT NULL REFERENCES quantity_counts(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id),
+  stock_unit_id INTEGER REFERENCES stock_units(id),
+  imei TEXT NOT NULL,
+  in_book INTEGER NOT NULL DEFAULT 1,
+  is_scanned INTEGER NOT NULL DEFAULT 0,
+  match_status TEXT NOT NULL DEFAULT 'MISSING',
+  system_status_note TEXT NOT NULL DEFAULT '',
+  line_note TEXT NOT NULL DEFAULT '',
+  UNIQUE(count_id, imei)
 );
 
 CREATE TABLE IF NOT EXISTS purchase_orders(
