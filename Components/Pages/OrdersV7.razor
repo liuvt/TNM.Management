@@ -883,17 +883,17 @@
                             }
                             else if(createSource == "PARTNER")
                             {
-                                <label>Chọn nhanh Nhà cung cấp / Hãng
-                                    <select @onchange="OnCreateManufacturerPick">
-                                        <option value="">— Chọn NCC / Hãng hoặc nhập tên bên cạnh —</option>
-                                        @foreach(var s in suppliers)
+                                <label>Chọn Nhà cung cấp / Hãng cấp máy &amp; đi lắp
+                                    <select value="@createPartnerSupplierId" @onchange="OnCreatePartnerSupplierPick">
+                                        <option value="0">— Chọn NCC trong danh mục (hoặc nhập tên bên cạnh) —</option>
+                                        @foreach(var s in ExternalSuppliers)
                                         {
-                                            <option value="@s.Name">Hãng/NCC: @s.Name</option>
+                                            <option value="@s.Id">NCC: @s.Name</option>
                                         }
                                     </select>
                                 </label>
                                 <label>Tên Nhà cung cấp / Hãng *
-                                    <input @bind="createInstallerName" placeholder="Nhập tên NCC / Hãng..." />
+                                    <input @bind="createInstallerName" @bind:after="OnCreateInstallerNameEdited" placeholder="Nhập tên NCC / Hãng..." />
                                 </label>
                             }
 
@@ -915,21 +915,47 @@
                                     </strong>
                                     <small style="display:block;color:#475569">
                                         @(createNoDeductStock
-                                            ? "Đơn này SẼ KHÔNG TRỪ TỒN KHO TNM (áp dụng cho thiết bị Hãng/NCC, hàng ký gửi đã xuất trước, hoặc lắp lại thiết bị cũ — giữ nguyên ĐV lắp đặt đã chọn)."
+                                            ? "Đơn này SẼ KHÔNG TRỪ TỒN KHO TNM (áp dụng cho thiết bị Hãng/NCC mang máy đi lắp thẳng, hàng ký gửi đã xuất trước, hoặc lắp lại thiết bị cũ)."
                                             : "Mặc định: SẼ TỰ ĐỘNG TRỪ TỒN KHO khi Hoàn thành đơn.")
                                     </small>
                                 </span>
                             </label>
+
+                            @if(IsCreatePartnerDirectSupply)
+                            {
+                                <label class="checkbox-row" style="grid-column:1 / -1;padding:0.55rem 0.85rem;background:@(createRecordSupplierDebt ? "#f0f9ff" : "#fff7ed");border:1.5px solid @(createRecordSupplierDebt ? "#38bdf8" : "#fdba74");border-radius:8px">
+                                    <input type="checkbox" @bind="createRecordSupplierDebt" />
+                                    <span>
+                                        <strong style="color:@(createRecordSupplierDebt ? "#0369a1" : "#c2410c")">
+                                            @(createRecordSupplierDebt ? "✅ Tự động treo Công nợ Phải trả NCC bên Kế toán (LNCC-...)" : "⚠️ Không treo công nợ Phải trả NCC cho đơn Hãng lắp này")
+                                        </strong>
+                                        <small style="display:block;color:#475569">
+                                            Chế độ <strong>Hãng / NCC đi lắp &amp; Không trừ tồn kho TNM</strong>: Khi CSKH hoàn thành đơn, hệ thống tự động lấy <em>Đơn giá nhập NCC</em> tại <code>/catalog/buy-prices</code> (hoặc mức giá vốn chỉnh tay bên dưới) để sinh chứng từ Phải trả NCC (<code>LNCC-...</code>) ở mục <strong>1. Công nợ Nhà cung cấp</strong>, Kế toán không cần nhập kho bù.
+                                        </small>
+                                    </span>
+                                </label>
+                            }
                         </div>
                     </div>
 
                     <div style="margin-top:1rem;border-top:1px solid #e2e8f0;padding-top:0.85rem">
                         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:0.5rem">
                             <h3 style="font-size:0.95rem;margin:0">Danh sách sản phẩm &amp; Đơn giá bán linh hoạt</h3>
-                            @if(CurrentDraftTotalVnd > 0)
+                            @if(CurrentDraftTotalVnd > 0 || (IsCreatePartnerDirectSupply && createRecordSupplierDebt && CurrentDraftTotalCostVnd > 0))
                             {
-                                <div style="padding:5px 12px;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;font-weight:800;color:#1d4ed8">
-                                    Giá Tổng Đơn hàng: @CurrentDraftTotalVnd.ToString("N0") ₫
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                                    <div style="padding:5px 12px;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;font-weight:800;color:#1d4ed8">
+                                        Thu KH: @CurrentDraftTotalVnd.ToString("N0") ₫
+                                    </div>
+                                    @if(IsCreatePartnerDirectSupply)
+                                    {
+                                        <div style="padding:5px 12px;background:@(createRecordSupplierDebt ? "#f0f9ff" : "#f8fafc");border:1px solid @(createRecordSupplierDebt ? "#7dd3fc" : "#cbd5e1");border-radius:8px;font-weight:800;color:@(createRecordSupplierDebt ? "#0369a1" : "#64748b")">
+                                            Trả NCC: @(createRecordSupplierDebt ? $"{CurrentDraftTotalCostVnd:N0} ₫" : "0 ₫ (Tắt)")
+                                        </div>
+                                        <div style="padding:5px 12px;background:#fefce8;border:1px solid #fde047;border-radius:8px;font-weight:800;color:#854d0e">
+                                            Lãi gộp: @((CurrentDraftTotalVnd - (createRecordSupplierDebt ? CurrentDraftTotalCostVnd : 0)).ToString("N0")) ₫
+                                        </div>
+                                    }
                                 </div>
                             }
                         </div>
@@ -949,6 +975,12 @@
                             <label>Đơn giá bán (VND · Có thể sửa)
                                 <input type="number" min="0" step="1000" value="@EffectivePendingDraftPrice" @onchange="e => OnPendingDraftPriceEdited(e.Value?.ToString())" style="font-weight:700" />
                             </label>
+                            @if(IsCreatePartnerDirectSupply && createRecordSupplierDebt)
+                            {
+                                <label>Đơn giá trả NCC (VND · Có thể sửa)
+                                    <input type="number" min="0" step="1000" value="@EffectivePendingDraftCost" @onchange="e => OnPendingDraftCostEdited(e.Value?.ToString())" style="font-weight:700;color:#0369a1;border-color:#7dd3fc" />
+                                </label>
+                            }
                             <div style="display:flex;align-items:flex-end">
                                 <button type="button" class="btn secondary" data-confirm="none" @onclick="AddDraftLine">+ Thêm SP vào đơn</button>
                             </div>
@@ -959,7 +991,23 @@
                             var pagedDrafts = draftPager.Slice(draftLines.Select((item, idx) => (Idx: idx, Item: item)), out var totalDrafts);
                             <div class="table-wrap" style="margin-top:0.75rem">
                                 <table>
-                                    <thead><tr><th>STT</th><th>Mã SP</th><th>Tên sản phẩm</th><th>Tồn kho</th><th>Xe liên kết / Biển số</th><th>Đơn giá bán (Cho phép chỉnh)</th><th>Số lượng</th><th>Thành tiền</th><th>Thao tác</th></tr></thead>
+                                    <thead>
+                                        <tr>
+                                            <th>STT</th>
+                                            <th>Mã SP</th>
+                                            <th>Tên sản phẩm</th>
+                                            <th>Tồn kho</th>
+                                            <th>Xe liên kết / Biển số</th>
+                                            <th>Đơn giá bán (Cho phép chỉnh)</th>
+                                            @if(IsCreatePartnerDirectSupply)
+                                            {
+                                                <th>NCC &amp; Giá vốn trả NCC</th>
+                                            }
+                                            <th>Số lượng</th>
+                                            <th>Thành tiền</th>
+                                            <th>Thao tác</th>
+                                        </tr>
+                                    </thead>
                                     <tbody>
                                         @foreach(var (stt, entry) in pagedDrafts)
                                         {
@@ -968,6 +1016,9 @@
                                             var p = products.FirstOrDefault(x => x.Id == item.ProductId);
                                             var autoPrice = Orders.PreviewUnitPrice(customer, item.ProductId, includeInstallPrice: !EffectiveCreateNoInstallFee, durationMonths: EffectiveCreateNoInstallFee ? 12 : durationMonths);
                                             var unitPrice = item.CustomUnitPrice ?? autoPrice;
+                                            var supQuote = IsCreatePartnerDirectSupply ? QuoteCreateDraftSupplierCost(item.ProductId, item.SupplierId) : new GroupPriceResolver.PartnerOrderSupplierCostQuote(null, "", 0);
+                                            var curSupId = item.SupplierId ?? (createPartnerSupplierId > 0 ? createPartnerSupplierId : (supQuote.SupplierId ?? 0));
+                                            var curCost = item.CustomCostVnd ?? supQuote.UnitCostVnd;
                                             <tr>
                                                 <td><strong>@stt</strong></td>
                                                 <td><strong>@(p?.Sku ?? "—")</strong></td>
@@ -1002,6 +1053,28 @@
                                                     </div>
                                                     <small style="color:#64748b">Chuẩn nhóm KH: @autoPrice.ToString("N0") ₫</small>
                                                 </td>
+                                                @if(IsCreatePartnerDirectSupply)
+                                                {
+                                                    <td style="min-width:195px">
+                                                        <select value="@curSupId" disabled="@(!createRecordSupplierDebt)" @onchange="e => UpdateDraftSupplier(idx, e.Value?.ToString())" style="font-size:12px;padding:3px 6px;margin-bottom:4px;max-width:185px">
+                                                            <option value="0">— Tự động theo SP —</option>
+                                                            @foreach(var sp in ExternalSuppliers)
+                                                            {
+                                                                <option value="@sp.Id">@sp.Name</option>
+                                                            }
+                                                        </select>
+                                                        <div style="display:flex;gap:4px;align-items:center">
+                                                            <input type="number" min="0" step="1000" disabled="@(!createRecordSupplierDebt)" value="@(createRecordSupplierDebt ? curCost : 0)" @onchange="e => UpdateDraftCustomCost(idx, e.Value?.ToString())" style="font-weight:700;max-width:130px;color:#0369a1" />
+                                                            @if(item.IsCustomCost || (item.CustomCostVnd.HasValue && item.CustomCostVnd.Value != supQuote.UnitCostVnd))
+                                                            {
+                                                                <button type="button" class="btn secondary btn-sm" title="Khôi phục giá nhập chuẩn Bảng giá NCC" data-confirm="none" @onclick="() => ResetDraftCustomCost(idx)">↺</button>
+                                                            }
+                                                        </div>
+                                                        <small style="color:@(item.IsCustomCost ? "#0f766e" : "#0369a1")">
+                                                            @(item.IsCustomCost ? $"🔒 Giá chỉnh riêng (Chuẩn NCC: {supQuote.UnitCostVnd:N0} ₫)" : $"Chuẩn NCC: {supQuote.UnitCostVnd:N0} ₫")
+                                                        </small>
+                                                    </td>
+                                                }
                                                 <td style="max-width:95px">
                                                     <input type="number" min="1" max="100" value="@item.Quantity" disabled="@(item.TargetActivationId is > 0)" @onchange="e => UpdateDraftQty(idx, e.Value)" />
                                                 </td>
@@ -1337,7 +1410,18 @@
                         <td>
                             <div><strong>@o.Price.ToString("N0") ₫</strong></div>
                             <span class="chip @(o.OrderKind == "RENEWAL" ? "green-chip" : o.NoInstallFee || o.OrderKind == "COMMERCIAL" ? "orange-chip" : "blue-chip")" style="margin-top:2px">@o.InstallPriceModeDisplay</span>
-                            @if(o.CostSnapshot > 0)
+                            @if(o.OrderKind is not ("RENEWAL" or "CONSIGNMENT") && o.Source == "PARTNER" && !o.DeductStock)
+                            {
+                                @if(!o.RecordSupplierDebt)
+                                {
+                                    <div><small style="color:#c2410c;font-weight:600">Không treo CN NCC</small></div>
+                                }
+                                else if(o.CostSnapshot > 0)
+                                {
+                                    <div><small style="color:#0369a1;font-weight:600">Trả NCC: @o.CostSnapshot.ToString("N0") ₫</small></div>
+                                }
+                            }
+                            else if(o.CostSnapshot > 0)
                             {
                                 <div><small style="color:#64748b">Giá vốn: @o.CostSnapshot.ToString("N0") ₫</small></div>
                             }
@@ -1979,7 +2063,7 @@
                         @if(CanAdjustCompletedOrder)
                         {
                             <div style="margin-bottom:0.85rem;padding:0.75rem 1rem;background:#eff6ff;border:1px solid #93c5fd;border-left:4px solid #2563eb;border-radius:8px;color:#1e3a8a;font-weight:600">
-                                ⚙ <strong>Chế độ điều chỉnh đơn đã hoàn thành (Kế toán / Chủ sở hữu / Vai trò chỉ định):</strong> Cho phép điều chỉnh lại Đơn giá bán từng dòng, Chế độ công lắp, Khách hàng, NV bán hàng, ĐV lắp đặt, Thời hạn và Ngày kích hoạt / Ngày hết hạn thiết bị. Khi lưu, toàn bộ luồng phía sau (Công nợ <strong>SALE / SERVICE</strong>, Hoa hồng và Ngày hết hạn Thiết bị) sẽ tự động cập nhật đồng bộ.
+                                ⚙ <strong>Chế độ điều chỉnh đơn đã hoàn thành (Kế toán / Chủ sở hữu / Vai trò chỉ định):</strong> Cho phép điều chỉnh lại Đơn giá bán từng dòng, Nhà cung cấp &amp; Giá vốn trả NCC (với đơn Hãng đi lắp không trừ kho), Chế độ công lắp, Khách hàng, NV bán hàng, ĐV lắp đặt, Thời hạn và Ngày kích hoạt / Ngày hết hạn thiết bị. Khi lưu, toàn bộ luồng phía sau (Công nợ <strong>SALE / SERVICE / LNCC</strong>, Hoa hồng và Ngày hết hạn Thiết bị) sẽ tự động cập nhật đồng bộ.
                             </div>
                         }
                         else if((canAdjustCompletedOrder || isMainDev) && SelectedOrder.IsAccountingLocked)
@@ -2059,10 +2143,10 @@
                         }
                         else
                         {
-                            <label>Chọn nhanh Hãng / NCC
+                            <label>Chọn nhanh Nhà cung cấp / Hãng
                                 <select @onchange="OnEditManufacturerPick" disabled="@IsOrderFieldsLocked">
                                     <option value="">— Chọn Hãng / NCC hoặc nhập tên bên cạnh —</option>
-                                    @foreach(var s in suppliers)
+                                    @foreach(var s in ExternalSuppliers)
                                     {
                                         <option value="@s.Name">Hãng/NCC: @s.Name</option>
                                     }
@@ -2073,7 +2157,7 @@
                                 </select>
                             </label>
                             <label>Tên Hãng lắp đặt *
-                                <input @bind="installer" disabled="@IsOrderFieldsLocked" placeholder="Bắt buộc nhập tên Hãng lắp đặt" />
+                                <input @bind="installer" @bind:after="OnEditInstallerTextChanged" disabled="@IsOrderFieldsLocked" placeholder="Bắt buộc nhập tên Hãng lắp đặt" />
                             </label>
                         }
 
@@ -2096,6 +2180,21 @@
                                 </small>
                             </span>
                         </label>
+
+                        @if(IsEditPartnerDirectSupply)
+                        {
+                            <label class="checkbox-row" style="grid-column:1 / -1;padding:0.5rem 0.85rem;background:@(editRecordSupplierDebt ? "#f0f9ff" : "#fff7ed");border:1.5px solid @(editRecordSupplierDebt ? "#38bdf8" : "#fdba74");border-radius:8px">
+                                <input type="checkbox" @bind="editRecordSupplierDebt" disabled="@IsOrderFieldsLocked" />
+                                <span>
+                                    <strong style="color:@(editRecordSupplierDebt ? "#0369a1" : "#c2410c")">
+                                        @(editRecordSupplierDebt ? "✅ Tự động treo / đồng bộ Công nợ Phải trả NCC (LNCC-...) bên Kế toán" : "⚠️ Tắt treo Công nợ Phải trả NCC trên đơn Hãng đi lắp này")
+                                    </strong>
+                                    <small style="display:block;color:#475569">
+                                        Áp dụng riêng cho đơn <strong>Hãng / NCC lắp đặt &amp; Không trừ tồn kho</strong>: Tự sinh hoặc cập nhật chứng từ Phải trả NCC (<code>LNCC-...</code>) ở mục <strong>1. Công nợ Nhà cung cấp</strong> ngay khi Hoàn thành / Lưu điều chỉnh đơn.
+                                    </small>
+                                </span>
+                            </label>
+                        }
                     </div>
 
                     <div style="margin-top:0.85rem;padding:0.75rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
@@ -2194,6 +2293,9 @@
                                 var displayOrderTotal = canEditLinePrices
                                     ? SelectedOrder.Lines.Sum(l => GetLinePriceInput(l) * l.Quantity)
                                     : SelectedOrder.Price;
+                                var displayOrderSupTotal = IsEditPartnerDirectSupply && editRecordSupplierDebt
+                                    ? SelectedOrder.Lines.Sum(l => (canEditLinePrices ? GetLineCostInput(l) : l.UnitCost) * l.Quantity)
+                                    : 0L;
                             }
                             <div class="tnm-mt-summary-banner" style="margin-bottom:10px">
                                 <div class="tnm-mt-sum-primary">
@@ -2211,12 +2313,32 @@
                                     {
                                         <span>Đã nhập IMEI: <strong style="color:#0f766e">@imeiEnteredInOrder / @serializedTotalInOrder xe</strong> · </span>
                                     }
-                                    <span>Giá Tổng Đơn: <strong style="color:#0284c7">@displayOrderTotal.ToString("N0") ₫</strong>@(displayOrderTotal != SelectedOrder.Price ? $" (Trước đó: {SelectedOrder.Price:N0} ₫)" : "")</span>
+                                    <span>Thu KH: <strong style="color:#0284c7">@displayOrderTotal.ToString("N0") ₫</strong>@(displayOrderTotal != SelectedOrder.Price ? $" (Trước đó: {SelectedOrder.Price:N0} ₫)" : "")</span>
+                                    @if (IsEditPartnerDirectSupply)
+                                    {
+                                        <span> · Phải trả NCC: <strong style="color:@(editRecordSupplierDebt ? "#0369a1" : "#64748b")">@(editRecordSupplierDebt ? $"{displayOrderSupTotal:N0} ₫" : "0 ₫ (Tắt)")</strong></span>
+                                    }
                                 </div>
                             </div>
                             <div class="table-wrap">
                                 <table>
-                                    <thead><tr><th>STT</th><th>Sản phẩm</th><th>Tồn kho</th><th>SL</th><th>Đơn giá bán</th><th>Công lắp</th><th>Số IMEI</th><th>Biển số xe</th><th>Thông tin phụ / Số khung</th></tr></thead>
+                                    <thead>
+                                        <tr>
+                                            <th>STT</th>
+                                            <th>Sản phẩm</th>
+                                            <th>Tồn kho</th>
+                                            <th>SL</th>
+                                            <th>Đơn giá bán</th>
+                                            @if(IsEditPartnerDirectSupply)
+                                            {
+                                                <th>NCC &amp; Giá vốn trả NCC</th>
+                                            }
+                                            <th>Công lắp</th>
+                                            <th>Số IMEI</th>
+                                            <th>Biển số xe</th>
+                                            <th>Thông tin phụ / Số khung</th>
+                                        </tr>
+                                    </thead>
                                     <tbody>
                                         @foreach(var (stt, ln) in pagedOrderLines)
                                         {
@@ -2227,6 +2349,11 @@
                                                 ? 0L
                                                 : (installerEmployeeId > 0 ? Catalog.QuoteInstallerRate(installerEmployeeId, ln.ProductId) : ln.InstallerFee);
                                             var sameProdCount = SelectedOrder.Lines.Count(x => x.ProductId == ln.ProductId);
+                                            var lineSupId = GetLineSupplierInput(ln);
+                                            var lineSupQuote = IsEditPartnerDirectSupply
+                                                ? Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, lineSupId > 0 ? lineSupId : null, installer)
+                                                : new GroupPriceResolver.PartnerOrderSupplierCostQuote(null, "", 0);
+                                            var displayLineCost = canEditLinePrices ? GetLineCostInput(ln) : ln.UnitCost;
                                             <tr>
                                                 <td><span class="tnm-mt-stt-badge">@stt</span></td>
                                                 <td><strong>@ln.ProductSku</strong> — @ln.ProductName</td>
@@ -2259,6 +2386,42 @@
                                                         <strong>@displayLinePrice.ToString("N0") ₫</strong>
                                                     }
                                                 </td>
+                                                @if(IsEditPartnerDirectSupply)
+                                                {
+                                                    <td style="min-width:190px">
+                                                        @if(canEditLinePrices && SelectedOrder.Status != "CANCELLED")
+                                                        {
+                                                            <select value="@(lineSupId > 0 ? lineSupId : (lineSupQuote.SupplierId ?? 0))" disabled="@(!editRecordSupplierDebt)" @onchange="e => SetPartnerLineSupplierInput(ln, e.Value?.ToString())" style="font-size:12px;padding:3px 6px;margin-bottom:4px;max-width:182px">
+                                                                <option value="0">— Tự động theo Hãng/SP —</option>
+                                                                @foreach(var sp in ExternalSuppliers)
+                                                                {
+                                                                    <option value="@sp.Id">@sp.Name</option>
+                                                                }
+                                                            </select>
+                                                            <div style="display:flex;gap:4px;align-items:center">
+                                                                <input type="number" min="0" step="1000" disabled="@(!editRecordSupplierDebt)" value="@(editRecordSupplierDebt ? displayLineCost : 0)" @onchange="e => SetPartnerLineCostInput(ln, e.Value?.ToString())" style="font-weight:700;padding:4px 7px;max-width:130px;color:#0369a1" />
+                                                                @if(manuallyEditedLineCosts.Contains(ln.Id) || displayLineCost != lineSupQuote.UnitCostVnd)
+                                                                {
+                                                                    <button type="button" class="btn secondary btn-sm" title="Khôi phục giá nhập chuẩn Bảng giá NCC" data-confirm="none" @onclick="() => ResetPartnerLineCostInput(ln)">↺</button>
+                                                                }
+                                                            </div>
+                                                            <small style="display:block;color:@(manuallyEditedLineCosts.Contains(ln.Id) ? "#0f766e" : "#0369a1")">
+                                                                @(manuallyEditedLineCosts.Contains(ln.Id) ? $"🔒 Giá chỉnh riêng (Chuẩn: {lineSupQuote.UnitCostVnd:N0} ₫)" : $"Chuẩn NCC: {lineSupQuote.UnitCostVnd:N0} ₫")
+                                                            </small>
+                                                            @if(sameProdCount > 1 && editRecordSupplierDebt)
+                                                            {
+                                                                <button type="button" class="btn secondary btn-sm" style="font-size:11px;padding:2px 6px;margin-top:2px" data-confirm="none" @onclick="() => ApplyPartnerCostToSameProduct(ln.ProductId, lineSupId > 0 ? lineSupId : (lineSupQuote.SupplierId ?? 0), displayLineCost)">
+                                                                    Áp NCC cho @sameProdCount dòng
+                                                                </button>
+                                                            }
+                                                        }
+                                                        else
+                                                        {
+                                                            <div><small style="color:#475569">@(!string.IsNullOrWhiteSpace(ln.SupplierName) ? ln.SupplierName : lineSupQuote.SupplierName)</small></div>
+                                                            <strong style="color:#0369a1">@(editRecordSupplierDebt ? $"{displayLineCost:N0} ₫" : "0 ₫ (Tắt)")</strong>
+                                                        }
+                                                    </td>
+                                                }
                                                 <td>@displayLineFee.ToString("N0") ₫</td>
                                                 @if(ln.IsSerialized)
                                                 {
@@ -2557,7 +2720,7 @@
                                     <td class="wrap-cell">Trừ <code>1</code> lần khi Hoàn thành (hoặc trừ từ hàng Đang ký gửi <code>KG7</code>; giữ nguyên nếu Hãng lắp không trừ kho).</td>
                                     <td class="wrap-cell">Tạo mới hoặc khớp xe <em>Chờ lắp</em> → chuyển sang <strong>Đang hoạt động</strong>, tính hạn theo gói lắp.</td>
                                     <td class="wrap-cell">Tự sinh Hóa đơn <code>SALE</code> (Công nợ hoặc thu COD).</td>
-                                    <td class="wrap-cell">Đã ghi nhận ở bước Nhập kho lô hàng đầu vào.</td>
+                                    <td class="wrap-cell">Trừ kho TNM → ghi nhận ở bước Nhập kho (<code>NK-...</code>).<br/>Hãng/NCC đi lắp không trừ kho → tự sinh <code>LNCC-...</code> khi Hoàn thành.</td>
                                     <td class="wrap-cell">Tự tính <strong>Công lắp KT</strong> theo SP + <strong>Hoa hồng bán mới</strong> cho NVBH.</td>
                                 </tr>
                                 <tr>
@@ -2565,7 +2728,7 @@
                                     <td class="wrap-cell">Trừ tồn Kho IMEI hoặc Kho số lượng ngay khi Hoàn thành.</td>
                                     <td class="wrap-cell">Ghi nhận thiết bị xuất thương mại theo ngày bàn giao.</td>
                                     <td class="wrap-cell">Tự sinh Hóa đơn <code>SALE</code> theo Giá chưa lắp.</td>
-                                    <td class="wrap-cell">Đã ghi nhận ở bước Nhập kho lô hàng đầu vào.</td>
+                                    <td class="wrap-cell">Trừ kho TNM → ghi nhận ở bước Nhập kho (<code>NK-...</code>).<br/>NCC giao thẳng không trừ kho → tự sinh <code>LNCC-...</code>.</td>
                                     <td class="wrap-cell">Khóa <code>0 ₫</code> công KT · Cộng doanh số &amp; HH bán mới cho NVBH.</td>
                                 </tr>
                                 <tr>
@@ -2662,10 +2825,10 @@
     private long soWarehouseFilter = 0;
 
     // Create form state (INSTALL & COMMERCIAL)
-    private long customer, product, draftQty = 1, durationMonths = 12, createWarehouse, createInstallerEmpId, createSellerId;
-    private long? pendingDraftCustomPrice;
+    private long customer, product, draftQty = 1, durationMonths = 12, createWarehouse, createInstallerEmpId, createSellerId, createPartnerSupplierId;
+    private long? pendingDraftCustomPrice, pendingDraftCustomCost;
     private long pickedPreDeclaredActivationId, pickedConsignedLineId, createParentConsignmentId;
-    private bool cod, createNoDeductStock, createNoInstallFee;
+    private bool cod, createNoDeductStock, createNoInstallFee, createRecordSupplierDebt = true;
     private string contactName = "", customerPhone = "", saleSource = "", address = "", notes = "";
     private string installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
     private DateTime commercialActivatedDate = DateTime.Today;
@@ -2718,11 +2881,20 @@
     private readonly Dictionary<long, long> linePriceInputs = [];
     private readonly Dictionary<long, long> lineCostInputs = [];
     private readonly Dictionary<long, long> lineSupplierInputs = [];
+    private readonly HashSet<long> manuallyEditedLineCosts = [];
     private readonly Dictionary<long, DateTime> renewalLinePrevDates = [];
     private readonly Dictionary<long, DateTime> renewalLineNewDates = [];
 
     private List<(long Id, string Name)> ExternalSuppliers =>
         suppliers.Where(s => !s.Name.Contains("hoàn trả", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private bool IsCreatePartnerDirectSupply => createSource == "PARTNER" && createNoDeductStock && createParentConsignmentId == 0;
+    private bool IsEditPartnerDirectSupply =>
+        SelectedOrder is not null &&
+        SelectedOrder.OrderKind is not ("RENEWAL" or "CONSIGNMENT") &&
+        source == "PARTNER" &&
+        noDeductStock &&
+        string.IsNullOrWhiteSpace(SelectedOrder.ParentConsignmentOrderCode);
 
     private bool EffectiveCreateNoInstallFee => createOrderKind == "COMMERCIAL" || createNoInstallFee;
     private CustomerVm? SelectedCustomer => customers.FirstOrDefault(x => x.Id == customer);
@@ -2776,6 +2948,24 @@
         }
     }
 
+    private GroupPriceResolver.PartnerOrderSupplierCostQuote QuoteCreateDraftSupplierCost(long prodId, long? explicitSupId = null)
+    {
+        if (prodId <= 0) return new GroupPriceResolver.PartnerOrderSupplierCostQuote(null, "", 0);
+        var effSup = explicitSupId is > 0 ? explicitSupId : (createPartnerSupplierId > 0 ? createPartnerSupplierId : (long?)null);
+        var atDt = createOrderKind == "COMMERCIAL" ? commercialActivatedDate : DateTime.Today;
+        return Orders.PreviewPartnerOrderSupplierQuote(prodId, atDt, effSup, createInstallerName);
+    }
+
+    private long EffectivePendingDraftCost
+    {
+        get
+        {
+            if (pendingDraftCustomCost.HasValue) return pendingDraftCustomCost.Value;
+            if (product <= 0 || !IsCreatePartnerDirectSupply || !createRecordSupplierDebt) return 0;
+            return QuoteCreateDraftSupplierCost(product).UnitCostVnd;
+        }
+    }
+
     private long CurrentDraftTotalVnd
     {
         get
@@ -2789,6 +2979,25 @@
             if (product > 0 && draftQty > 0)
             {
                 sum += EffectivePendingDraftPrice * Math.Max(1, draftQty);
+            }
+            return sum;
+        }
+    }
+
+    private long CurrentDraftTotalCostVnd
+    {
+        get
+        {
+            if (!IsCreatePartnerDirectSupply || !createRecordSupplierDebt) return 0;
+            long sum = 0;
+            foreach (var item in draftLines)
+            {
+                var sq = QuoteCreateDraftSupplierCost(item.ProductId, item.SupplierId);
+                sum += (item.CustomCostVnd ?? sq.UnitCostVnd) * item.Quantity;
+            }
+            if (product > 0 && draftQty > 0)
+            {
+                sum += EffectivePendingDraftCost * Math.Max(1, draftQty);
             }
             return sum;
         }
@@ -2866,8 +3075,10 @@
     {
         message = "";
         createNoDeductStock = false;
+        createRecordSupplierDebt = true;
         createSource = "INTERNAL";
         createInstallerEmpId = 0;
+        createPartnerSupplierId = 0;
         createInstallerName = "";
         contactName = "";
         customerPhone = "";
@@ -2878,6 +3089,7 @@
         product = 0;
         draftQty = 1;
         pendingDraftCustomPrice = null;
+        pendingDraftCustomCost = null;
         pickedPreDeclaredActivationId = 0;
         pickedConsignedLineId = 0;
         createParentConsignmentId = 0;
@@ -3349,12 +3561,19 @@
     private void OnDraftProductPickChanged()
     {
         pendingDraftCustomPrice = null;
+        pendingDraftCustomCost = null;
     }
 
     private void OnPendingDraftPriceEdited(string? raw)
     {
         if (long.TryParse((raw ?? "").Trim(), out var val) && val >= 0)
             pendingDraftCustomPrice = val;
+    }
+
+    private void OnPendingDraftCostEdited(string? raw)
+    {
+        if (long.TryParse((raw ?? "").Trim(), out var val) && val >= 0)
+            pendingDraftCustomCost = val;
     }
 
     private void OnInstallDurationChanged()
@@ -3401,7 +3620,13 @@
         if (createSource == "PARTNER")
         {
             createInstallerEmpId = 0;
+            createRecordSupplierDebt = true;
         }
+        else
+        {
+            createPartnerSupplierId = 0;
+        }
+        pendingDraftCustomCost = null;
     }
 
     private void OnCreateInstallerEmpChanged()
@@ -3410,15 +3635,45 @@
         if (emp is not null) createInstallerName = emp.Name;
     }
 
-    private void OnCreateManufacturerPick(ChangeEventArgs e)
+    private void OnCreatePartnerSupplierPick(ChangeEventArgs e)
     {
-        var val = e.Value?.ToString() ?? "";
-        if (!string.IsNullOrWhiteSpace(val)) createInstallerName = val;
+        if (long.TryParse(e.Value?.ToString(), out var supId) && supId > 0)
+        {
+            createPartnerSupplierId = supId;
+            var sup = ExternalSuppliers.FirstOrDefault(s => s.Id == supId);
+            if (sup.Id > 0)
+                createInstallerName = sup.Name;
+            for (int i = 0; i < draftLines.Count; i++)
+            {
+                var d = draftLines[i];
+                var nextCost = d.IsCustomCost ? d.CustomCostVnd : QuoteCreateDraftSupplierCost(d.ProductId, supId).UnitCostVnd;
+                draftLines[i] = d with { SupplierId = supId, CustomCostVnd = nextCost };
+            }
+        }
+        else
+        {
+            createPartnerSupplierId = 0;
+        }
+        pendingDraftCustomCost = null;
+    }
+
+    private void OnCreateInstallerNameEdited()
+    {
+        if (createSource == "PARTNER" && !string.IsNullOrWhiteSpace(createInstallerName))
+        {
+            var matched = ExternalSuppliers.FirstOrDefault(s =>
+                string.Equals(s.Name, createInstallerName.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                createInstallerName.Contains(s.Name, StringComparison.OrdinalIgnoreCase));
+            if (matched.Id > 0)
+                createPartnerSupplierId = matched.Id;
+        }
+        pendingDraftCustomCost = null;
     }
 
     private void OnCreateNoDeductChanged(ChangeEventArgs e)
     {
         createNoDeductStock = e.Value is bool b && b;
+        pendingDraftCustomCost = null;
     }
 
     private void OnEditSourceChanged(ChangeEventArgs e)
@@ -3427,6 +3682,7 @@
         if (source == "PARTNER")
         {
             installerEmployeeId = 0;
+            RefreshPartnerLineQuotesIfNeeded();
         }
     }
 
@@ -3437,12 +3693,39 @@
         {
             installerEmployeeId = 0;
             installer = val;
+            var matchedSup = ExternalSuppliers.FirstOrDefault(s => string.Equals(s.Name, val, StringComparison.OrdinalIgnoreCase));
+            if (matchedSup.Id > 0 && SelectedOrder is not null)
+            {
+                foreach (var ln in SelectedOrder.Lines)
+                    lineSupplierInputs[ln.Id] = matchedSup.Id;
+            }
+            RefreshPartnerLineQuotesIfNeeded();
         }
+    }
+
+    private void OnEditInstallerTextChanged()
+    {
+        RefreshPartnerLineQuotesIfNeeded();
     }
 
     private void OnEditNoDeductChanged(ChangeEventArgs e)
     {
         noDeductStock = e.Value is bool b && b;
+        RefreshPartnerLineQuotesIfNeeded();
+    }
+
+    private void RefreshPartnerLineQuotesIfNeeded()
+    {
+        if (!IsEditPartnerDirectSupply || SelectedOrder is null) return;
+        foreach (var ln in SelectedOrder.Lines)
+        {
+            var curSup = GetLineSupplierInput(ln);
+            var sq = Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, curSup > 0 ? curSup : null, installer);
+            if (curSup <= 0 && sq.SupplierId is > 0)
+                lineSupplierInputs[ln.Id] = sq.SupplierId.Value;
+            if (!manuallyEditedLineCosts.Contains(ln.Id))
+                lineCostInputs[ln.Id] = sq.UnitCostVnd;
+        }
     }
 
     private void SetInstallAtNow() => installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
@@ -3458,14 +3741,37 @@
     private void AddDraftLine()
     {
         if (product <= 0 || draftQty <= 0) { message = "Hãy chọn sản phẩm và số lượng hợp lệ."; return; }
-        var existingIdx = draftLines.FindIndex(x => x.ProductId == product && x.TargetActivationId is null && x.CustomUnitPrice == pendingDraftCustomPrice);
+        long? draftSupId = null;
+        long? draftCost = null;
+        bool isCustCost = false;
+        if (IsCreatePartnerDirectSupply)
+        {
+            var sq = QuoteCreateDraftSupplierCost(product);
+            draftSupId = createPartnerSupplierId > 0 ? createPartnerSupplierId : sq.SupplierId;
+            if (pendingDraftCustomCost.HasValue)
+            {
+                draftCost = pendingDraftCustomCost.Value;
+                isCustCost = pendingDraftCustomCost.Value != sq.UnitCostVnd;
+            }
+            else
+            {
+                draftCost = sq.UnitCostVnd;
+            }
+        }
+        var existingIdx = draftLines.FindIndex(x =>
+            x.ProductId == product &&
+            x.TargetActivationId is null &&
+            x.CustomUnitPrice == pendingDraftCustomPrice &&
+            x.SupplierId == draftSupId &&
+            x.CustomCostVnd == draftCost);
         if (existingIdx >= 0)
             draftLines[existingIdx] = draftLines[existingIdx] with { Quantity = draftLines[existingIdx].Quantity + draftQty };
         else
-            draftLines.Add(new V7OrderLineDraft(product, draftQty, CustomUnitPrice: pendingDraftCustomPrice));
+            draftLines.Add(new V7OrderLineDraft(product, draftQty, CustomUnitPrice: pendingDraftCustomPrice, CustomCostVnd: draftCost, SupplierId: draftSupId, IsCustomCost: isCustCost));
         product = 0;
         draftQty = 1;
         pendingDraftCustomPrice = null;
+        pendingDraftCustomCost = null;
         message = "";
     }
 
@@ -3491,6 +3797,38 @@
     {
         if (index >= 0 && index < draftLines.Count)
             draftLines[index] = draftLines[index] with { CustomUnitPrice = null };
+    }
+
+    private void UpdateDraftSupplier(int index, string? raw)
+    {
+        if (index >= 0 && index < draftLines.Count && long.TryParse((raw ?? "").Trim(), out var supId) && supId >= 0)
+        {
+            var cur = draftLines[index];
+            long? nextSup = supId > 0 ? supId : null;
+            var sq = QuoteCreateDraftSupplierCost(cur.ProductId, nextSup);
+            var nextCost = cur.IsCustomCost ? cur.CustomCostVnd : sq.UnitCostVnd;
+            draftLines[index] = cur with { SupplierId = nextSup, CustomCostVnd = nextCost };
+        }
+    }
+
+    private void UpdateDraftCustomCost(int index, string? raw)
+    {
+        if (index >= 0 && index < draftLines.Count && long.TryParse((raw ?? "").Trim(), out var cVal) && cVal >= 0)
+        {
+            var cur = draftLines[index];
+            var sq = QuoteCreateDraftSupplierCost(cur.ProductId, cur.SupplierId);
+            draftLines[index] = cur with { CustomCostVnd = cVal, IsCustomCost = cVal != sq.UnitCostVnd };
+        }
+    }
+
+    private void ResetDraftCustomCost(int index)
+    {
+        if (index >= 0 && index < draftLines.Count)
+        {
+            var cur = draftLines[index];
+            var sq = QuoteCreateDraftSupplierCost(cur.ProductId, cur.SupplierId);
+            draftLines[index] = cur with { CustomCostVnd = sq.UnitCostVnd, IsCustomCost = false };
+        }
     }
 
     private void RemoveDraftLine(int index)
@@ -3741,6 +4079,7 @@
     {
         completedOrderExpiresInput = activationDateInput.AddMonths((int)(editDurationMonths > 0 ? editDurationMonths : 12));
         completedExpiryManuallyChanged = true;
+        RefreshPartnerLineQuotesIfNeeded();
     }
 
     private void OnCompletedExpiresInputChanged()
@@ -3764,17 +4103,36 @@
         linePriceInputs.Clear();
         lineCostInputs.Clear();
         lineSupplierInputs.Clear();
+        manuallyEditedLineCosts.Clear();
         renewalLinePrevDates.Clear();
         renewalLineNewDates.Clear();
         var o = SelectedOrder;
         if (o is null) return;
+        var isPartnerDirect = o.OrderKind is not ("RENEWAL" or "CONSIGNMENT") && o.Source == "PARTNER" && !o.DeductStock && string.IsNullOrWhiteSpace(o.ParentConsignmentOrderCode);
         foreach (var ln in o.Lines)
         {
             var defaultVin = !string.IsNullOrWhiteSpace(ln.VinNo) ? ln.VinNo : o.ContactName;
             lineReports[ln.Id] = new LineReportInput { Imei = ln.Imei ?? "", PlateNo = ln.PlateNo ?? "", VinNo = defaultVin ?? "" };
             linePriceInputs[ln.Id] = ln.UnitPrice;
-            lineCostInputs[ln.Id] = ln.UnitCost;
-            lineSupplierInputs[ln.Id] = ln.SupplierId ?? 0;
+            if (isPartnerDirect)
+            {
+                var sq = Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, ln.SupplierId, o.Installer);
+                lineSupplierInputs[ln.Id] = ln.SupplierId ?? (sq.SupplierId ?? 0);
+                if (ln.IsCustomCost)
+                {
+                    lineCostInputs[ln.Id] = ln.UnitCost;
+                    manuallyEditedLineCosts.Add(ln.Id);
+                }
+                else
+                {
+                    lineCostInputs[ln.Id] = ln.UnitCost > 0 ? ln.UnitCost : sq.UnitCostVnd;
+                }
+            }
+            else
+            {
+                lineCostInputs[ln.Id] = ln.UnitCost;
+                lineSupplierInputs[ln.Id] = ln.SupplierId ?? 0;
+            }
             if (DateTime.TryParse(ln.PrevExpiry, out var pDt))
                 renewalLinePrevDates[ln.Id] = pDt.Date;
             if (DateTime.TryParse(ln.NewExpiry, out var nDt))
@@ -3868,6 +4226,57 @@
     {
         if (long.TryParse((rawVal ?? "").Trim(), out var supId) && supId >= 0)
             lineSupplierInputs[ln.Id] = supId;
+    }
+
+    private void SetPartnerLineSupplierInput(V7OrderLine ln, string? rawVal)
+    {
+        if (long.TryParse((rawVal ?? "").Trim(), out var supId) && supId >= 0)
+        {
+            lineSupplierInputs[ln.Id] = supId;
+            if (!manuallyEditedLineCosts.Contains(ln.Id))
+            {
+                var sq = Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, supId > 0 ? supId : null, installer);
+                if (sq.UnitCostVnd > 0)
+                    lineCostInputs[ln.Id] = sq.UnitCostVnd;
+            }
+        }
+    }
+
+    private void SetPartnerLineCostInput(V7OrderLine ln, string? rawVal)
+    {
+        if (long.TryParse((rawVal ?? "").Trim(), out var parsed) && parsed >= 0)
+        {
+            lineCostInputs[ln.Id] = parsed;
+            var curSup = GetLineSupplierInput(ln);
+            var sq = Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, curSup > 0 ? curSup : null, installer);
+            if (parsed != sq.UnitCostVnd)
+                manuallyEditedLineCosts.Add(ln.Id);
+            else
+                manuallyEditedLineCosts.Remove(ln.Id);
+        }
+    }
+
+    private void ResetPartnerLineCostInput(V7OrderLine ln)
+    {
+        manuallyEditedLineCosts.Remove(ln.Id);
+        var curSup = GetLineSupplierInput(ln);
+        var sq = Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, curSup > 0 ? curSup : null, installer);
+        lineCostInputs[ln.Id] = sq.UnitCostVnd;
+    }
+
+    private void ApplyPartnerCostToSameProduct(long productId, long supId, long unitCost)
+    {
+        if (SelectedOrder is null) return;
+        foreach (var ln in SelectedOrder.Lines.Where(x => x.ProductId == productId))
+        {
+            if (supId > 0) lineSupplierInputs[ln.Id] = supId;
+            lineCostInputs[ln.Id] = Math.Max(0, unitCost);
+            var sq = Orders.PreviewPartnerOrderSupplierQuote(ln.ProductId, activationDateInput, supId > 0 ? supId : null, installer);
+            if (unitCost != sq.UnitCostVnd)
+                manuallyEditedLineCosts.Add(ln.Id);
+            else
+                manuallyEditedLineCosts.Remove(ln.Id);
+        }
     }
 
     private void SetLinePriceInput(V7OrderLine ln, string? rawVal, bool applySameProduct)
@@ -3985,11 +4394,33 @@
         var items = draftLines.ToList();
         if (product > 0 && draftQty > 0)
         {
-            var existingIdx = items.FindIndex(x => x.ProductId == product && x.TargetActivationId is null && x.CustomUnitPrice == pendingDraftCustomPrice);
+            long? draftSupId = null;
+            long? draftCost = null;
+            bool isCustCost = false;
+            if (IsCreatePartnerDirectSupply)
+            {
+                var sq = QuoteCreateDraftSupplierCost(product);
+                draftSupId = createPartnerSupplierId > 0 ? createPartnerSupplierId : sq.SupplierId;
+                if (pendingDraftCustomCost.HasValue)
+                {
+                    draftCost = pendingDraftCustomCost.Value;
+                    isCustCost = pendingDraftCustomCost.Value != sq.UnitCostVnd;
+                }
+                else
+                {
+                    draftCost = sq.UnitCostVnd;
+                }
+            }
+            var existingIdx = items.FindIndex(x =>
+                x.ProductId == product &&
+                x.TargetActivationId is null &&
+                x.CustomUnitPrice == pendingDraftCustomPrice &&
+                x.SupplierId == draftSupId &&
+                x.CustomCostVnd == draftCost);
             if (existingIdx >= 0)
                 items[existingIdx] = items[existingIdx] with { Quantity = items[existingIdx].Quantity + Math.Max(1, draftQty) };
             else
-                items.Add(new V7OrderLineDraft(product, Math.Max(1, draftQty), CustomUnitPrice: pendingDraftCustomPrice));
+                items.Add(new V7OrderLineDraft(product, Math.Max(1, draftQty), CustomUnitPrice: pendingDraftCustomPrice, CustomCostVnd: draftCost, SupplierId: draftSupId, IsCustomCost: isCustCost));
         }
 
         var isComm = createOrderKind == "COMMERCIAL";
@@ -4002,6 +4433,19 @@
         var deduct = !createNoDeductStock;
         var noInst = EffectiveCreateNoInstallFee;
         var effWh = createWarehouse > 0 ? createWarehouse : (completeImmediately ? warehouses.FirstOrDefault()?.Id : null);
+        var effCreateInstaller = createInstallerName;
+        if (isPartner && string.IsNullOrWhiteSpace(effCreateInstaller) && createPartnerSupplierId > 0)
+        {
+            effCreateInstaller = ExternalSuppliers.FirstOrDefault(s => s.Id == createPartnerSupplierId).Name ?? "";
+        }
+        if (isPartner && !deduct && createPartnerSupplierId > 0)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i].SupplierId is null or <= 0)
+                    items[i] = items[i] with { SupplierId = createPartnerSupplierId };
+            }
+        }
 
         var createdId = Orders.CreateMulti(
             actor,
@@ -4017,7 +4461,7 @@
             durationMonths,
             effWh,
             isPartner,
-            createInstallerName,
+            effCreateInstaller,
             isComm ? null : (createInstallerEmpId > 0 ? createInstallerEmpId : null),
             deduct,
             createSellerId > 0 ? createSellerId : null,
@@ -4025,12 +4469,14 @@
             orderKind: isComm ? "COMMERCIAL" : "INSTALL",
             completeImmediately: completeImmediately,
             activatedDate: isComm ? commercialActivatedDate.ToString("yyyy-MM-dd") : DateTime.Today.ToString("yyyy-MM-dd"),
-            parentConsignmentOrderId: createParentConsignmentId > 0 ? createParentConsignmentId : null);
+            parentConsignmentOrderId: createParentConsignmentId > 0 ? createParentConsignmentId : null,
+            recordSupplierDebt: !isPartner || deduct || createRecordSupplierDebt);
 
         draftLines.Clear();
         product = 0;
         draftQty = 1;
         pendingDraftCustomPrice = null;
+        pendingDraftCustomCost = null;
         pickedPreDeclaredActivationId = 0;
         pickedConsignedLineId = 0;
         createParentConsignmentId = 0;
@@ -4267,11 +4713,24 @@
         return $"Đã thu hồi {res.ReturnedCount} thiết bị về lại Kho khả dụng (0 ₫ phát sinh công nợ · Đơn ký gửi {o.Code} còn đang giữ: {res.RemainingHeldCount} SP).";
     });
 
+    private List<(long LineId, long? SupplierId, long? CustomCostVnd, bool? IsCustomCost)>? BuildPartnerLineCostUpdates(V7Order o)
+    {
+        if (!IsEditPartnerDirectSupply) return null;
+        return o.Lines.Select(ln =>
+        {
+            var supId = GetLineSupplierInput(ln);
+            var cost = GetLineCostInput(ln);
+            var isCust = manuallyEditedLineCosts.Contains(ln.Id);
+            return (ln.Id, supId > 0 ? (long?)supId : null, (long?)cost, (bool?)isCust);
+        }).ToList();
+    }
+
     private Task SaveOrderAndDispatch() => Act(actor =>
     {
         if (selected <= 0) throw new InvalidOperationException("Vui lòng chọn đơn hàng.");
         var o = SelectedOrder ?? throw new InvalidOperationException("Không tìm thấy đơn hàng.");
         var customPrices = o.Lines.Select(ln => (ln.Id, GetLinePriceInput(ln))).ToList();
+        var partnerCosts = BuildPartnerLineCostUpdates(o);
         Orders.UpdateOrderInfo(
             actor,
             selected,
@@ -4290,7 +4749,9 @@
             editSellerId > 0 ? editSellerId : null,
             editSaleSource,
             editNoInstallFee,
-            customPrices);
+            customPrices,
+            recordSupplierDebt: IsEditPartnerDirectSupply ? editRecordSupplierDebt : true,
+            customLineSupplierCosts: partnerCosts);
         return $"Đã lưu thông tin, điều phối & đơn giá cho đơn {o.Code}.";
     });
 
@@ -4301,6 +4762,7 @@
         if (!o.IsImmutable)
         {
             var customPrices = o.Lines.Select(ln => (ln.Id, GetLinePriceInput(ln))).ToList();
+            var partnerCosts = BuildPartnerLineCostUpdates(o);
             Orders.UpdateOrderInfo(
                 actor,
                 selected,
@@ -4319,7 +4781,9 @@
                 editSellerId > 0 ? editSellerId : null,
                 editSaleSource,
                 editNoInstallFee,
-                customPrices);
+                customPrices,
+                recordSupplierDebt: IsEditPartnerDirectSupply ? editRecordSupplierDebt : true,
+                customLineSupplierCosts: partnerCosts);
         }
         if (o.Status is "PENDING" or "APPROVED")
         {
@@ -4345,11 +4809,15 @@
         var effCustId = editCustomerId > 0 ? editCustomerId : o.CustomerId;
         var actDateStr = activationDateInput.ToString("yyyy-MM-dd");
         var customExpStr = completedOrderExpiresInput.ToString("yyyy-MM-dd");
+        var isPartnerDirect = IsEditPartnerDirectSupply;
         var lineEdits = o.Lines.Select(ln =>
         {
             var rep = GetOrCreateLineReport(ln);
             var priceVal = GetLinePriceInput(ln);
-            return new V7OrderLineEdit(ln.Id, priceVal, rep.Imei, rep.PlateNo, rep.VinNo);
+            long? supId = isPartnerDirect && GetLineSupplierInput(ln) > 0 ? GetLineSupplierInput(ln) : null;
+            long? costVal = isPartnerDirect ? GetLineCostInput(ln) : null;
+            bool? isCustCost = isPartnerDirect ? manuallyEditedLineCosts.Contains(ln.Id) : null;
+            return new V7OrderLineEdit(ln.Id, priceVal, rep.Imei, rep.PlateNo, rep.VinNo, CustomCostVnd: costVal, SupplierId: supId, IsCustomCost: isCustCost);
         }).ToList();
 
         Orders.UpdateCompletedOrderMain(
@@ -4374,11 +4842,17 @@
             actDateStr,
             lineEdits,
             customExpiresDate: customExpStr,
-            forceSyncDeviceExpiry: completedExpiryManuallyChanged);
+            forceSyncDeviceExpiry: completedExpiryManuallyChanged,
+            recordSupplierDebt: isPartnerDirect ? editRecordSupplierDebt : true);
 
         showOrderModal = false;
         var newTotal = lineEdits.Sum(le => (le.UnitPriceOverride ?? 0) * (o.Lines.FirstOrDefault(x => x.Id == le.LineId)?.Quantity ?? 1));
-        return $"Đã điều chỉnh đơn hoàn thành {o.Code} (Tổng tiền: {newTotal:N0} ₫ · Hạn TB: {completedOrderExpiresInput:dd/MM/yyyy}) và đồng bộ Công nợ, Hoa hồng & Thiết bị!";
+        var supMsg = isPartnerDirect
+            ? (editRecordSupplierDebt
+                ? $" · CN NCC: {lineEdits.Sum(le => (le.CustomCostVnd ?? 0) * (o.Lines.FirstOrDefault(x => x.Id == le.LineId)?.Quantity ?? 1)):N0} ₫"
+                : " · Đã tắt CN NCC")
+            : "";
+        return $"Đã điều chỉnh đơn hoàn thành {o.Code} (Thu KH: {newTotal:N0} ₫{supMsg} · Hạn TB: {completedOrderExpiresInput:dd/MM/yyyy}) và đồng bộ Công nợ, Hoa hồng & Thiết bị!";
     });
 
     private Task SaveRenewalOrderChanges() => Act(actor =>
@@ -4448,6 +4922,7 @@
             ? installer
             : (source == "PARTNER" ? "Nhà cung cấp / Hãng lắp đặt" : (editNoInstallFee ? "Bán thương mại (Không lắp đặt)" : "ĐV lắp đặt nội bộ"));
         var customPrices = o.Lines.Select(ln => (ln.Id, GetLinePriceInput(ln))).ToList();
+        var partnerCosts = BuildPartnerLineCostUpdates(o);
         Orders.UpdateOrderInfo(
             actor,
             selected,
@@ -4466,7 +4941,9 @@
             editSellerId > 0 ? editSellerId : null,
             editSaleSource,
             editNoInstallFee,
-            customPrices);
+            customPrices,
+            recordSupplierDebt: IsEditPartnerDirectSupply ? editRecordSupplierDebt : true,
+            customLineSupplierCosts: partnerCosts);
 
         var payload = o.Lines.Select(ln =>
         {
@@ -4485,7 +4962,10 @@
         var missingCount = payload.Count(p => o.Lines.Any(l => l.Id == p.LineId && l.IsSerialized) && string.IsNullOrWhiteSpace(p.Imei));
         var updatedOrd = Orders.List().FirstOrDefault(x => x.Id == selected);
         var finalDeduct = updatedOrd?.DeductStock ?? !noDeductStock;
-        var stockMsg = finalDeduct ? "Đã đối khớp & trừ tồn kho" : "Không trừ tồn kho";
+        var supDebtMsg = !finalDeduct && updatedOrd is { Source: "PARTNER", RecordSupplierDebt: true, CostSnapshot: > 0 }
+            ? $" · Đã tự động treo Công nợ NCC {updatedOrd.CostSnapshot:N0} ₫"
+            : "";
+        var stockMsg = finalDeduct ? "Đã đối khớp & trừ tồn kho" : $"Không trừ tồn kho{supDebtMsg}";
         if (missingCount > 0)
             return $"Hoàn thành đơn {o.Code}! {stockMsg} · Hiện còn {missingCount} thiết bị chờ bổ sung IMEI.";
         return $"Hoàn thành đơn {o.Code}! {stockMsg} · Đã kích hoạt IMEI (Hết hạn: {expDateStr}).";

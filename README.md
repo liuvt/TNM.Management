@@ -124,3 +124,52 @@ Lưu ý: mô hình dữ liệu đã chuẩn bị một số bảng mà **chưa c
 **Tình trạng kiểm chứng:** test SQL/schema đã chạy trong môi trường tạo source; môi trường đó không có .NET SDK nên **chưa xác nhận được C# / Razor biên dịch và ứng dụng chạy end-to-end**. Không đưa thẳng vào production.
 
 Chi tiết init sản phẩm và kiểm kho: [`docs/09-excel-stocktake-bootstrap.md`](docs/09-excel-stocktake-bootstrap.md).
+
+---
+
+## 7. Hướng dẫn Backup Dữ liệu từ VPS về Máy Local (Thủ công & Script)
+
+### Chuẩn bị trước khi thực hiện
+1. Bật **Tailscale** trên máy tính Local và đảm bảo trạng thái **Connected** (VPS kết nối bảo mật qua IP nội bộ Tailscale `100.72.199.68`).
+2. Mở **PowerShell** trên máy tính Local.
+
+### Cách 1: Chạy 1 lệnh tự động bằng Script có sẵn (Khuyên dùng)
+Script `scripts/Backup-VpsDbToLocal.ps1` tự động tạo bản sao lưu dự phòng cho DB Local hiện tại, tạo snapshot nóng (`.backup`) trên VPS, tải về `App_Data/backups/` và đồng bộ sang `App_Data/tnm-local.db`:
+
+```powershell
+cd "D:\DI XANH\QL THIẾT BỊ\TNM.Management"
+powershell -ExecutionPolicy Bypass -File .\scripts\Backup-VpsDbToLocal.ps1
+```
+
+### Cách 2: Tự thao tác tay từng bước (SSH & SCP thuần)
+> **Lưu ý quan trọng:** Không copy trực tiếp file `/var/www/tnm-datas/tnm-local.db` bằng công cụ chép file thông thường khi web trên VPS đang chạy vì SQLite hoạt động ở chế độ WAL (`-wal`, `-shm`). Bắt buộc dùng lệnh `sqlite3 ... '.backup ...'` ở **Bước 1** để gộp an toàn toàn bộ dữ liệu vào 1 file duy nhất.
+
+**Bước 1 — Tạo file snapshot sạch trên VPS:**
+```powershell
+ssh root@100.72.199.68 "sqlite3 /var/www/tnm-datas/tnm-local.db '.backup /tmp/tnm-backup.db' && ls -lh /tmp/tnm-backup.db"
+```
+
+**Bước 2 — Tải file backup từ VPS về thư mục `App_Data\backups` trên máy Local:**
+```powershell
+$ts = Get-Date -Format "yyyyMMdd-HHmmss"
+New-Item -ItemType Directory -Force -Path "D:\DI XANH\QL THIẾT BỊ\TNM.Management\App_Data\backups" | Out-Null
+scp root@100.72.199.68:/tmp/tnm-backup.db "D:\DI XANH\QL THIẾT BỊ\TNM.Management\App_Data\backups\tnm-vps-$ts.db"
+```
+
+**Bước 3 — Xóa file tạm trên VPS sau khi tải xong:**
+```powershell
+ssh root@100.72.199.68 "rm -f /tmp/tnm-backup.db"
+```
+
+**Bước 4 — (Tùy chọn) Chép đè làm DB chạy thử tại Local:**
+*(Tắt ứng dụng đang chạy ở Local trước khi chép, đồng thời xóa 2 file tạm `-wal` / `-shm` cũ để tránh lệch dữ liệu)*
+```powershell
+Remove-Item "D:\DI XANH\QL THIẾT BỊ\TNM.Management\App_Data\tnm-local.db-wal" -ErrorAction SilentlyContinue
+Remove-Item "D:\DI XANH\QL THIẾT BỊ\TNM.Management\App_Data\tnm-local.db-shm" -ErrorAction SilentlyContinue
+Copy-Item "D:\DI XANH\QL THIẾT BỊ\TNM.Management\App_Data\backups\tnm-vps-$ts.db" "D:\DI XANH\QL THIẾT BỊ\TNM.Management\App_Data\tnm-local.db" -Force
+```
+
+**Bước 5 — (Tùy chọn) Kiểm tra nhanh tính toàn vẹn file SQLite vừa tải về:**
+```powershell
+python -c "import sqlite3; c=sqlite3.connect(r'App_Data\tnm-local.db'); print('Integrity:', c.execute('PRAGMA integrity_check').fetchone()[0])"
+```

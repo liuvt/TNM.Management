@@ -9,7 +9,10 @@ public record V7OrderLineDraft(
     long? TargetActivationId = null,
     string? Imei = null,
     string? PlateNo = null,
-    string? VinNo = null);
+    string? VinNo = null,
+    long? CustomCostVnd = null,
+    long? SupplierId = null,
+    bool IsCustomCost = false);
 
 public record V7RenewalLineDraft(
     long ActivationId,
@@ -23,7 +26,15 @@ public record V7RenewalLineDraft(
     bool IsCustomCost = false);
 
 public record V7OrderLineReport(long LineId, string Imei, string PlateNo = "", string VinNo = "");
-public record V7OrderLineEdit(long LineId, long? UnitPriceOverride = null, string Imei = "", string PlateNo = "", string VinNo = "");
+public record V7OrderLineEdit(
+    long LineId,
+    long? UnitPriceOverride = null,
+    string Imei = "",
+    string PlateNo = "",
+    string VinNo = "",
+    long? CustomCostVnd = null,
+    long? SupplierId = null,
+    bool? IsCustomCost = null);
 public record V7RenewalOrderLineUpdate(long LineId, string PrevExpiry, string NewExpiry, long UnitPriceVnd, string PlateNo = "", string VinNo = "", long? CustomCostVnd = null, long? SupplierId = null, bool? IsCustomCost = null);
 public record V7ConsignmentConsumeDraft(long ConsignmentLineId, long Quantity = 1, string Imei = "", string PlateNo = "", string VinNo = "", long? CustomUnitPrice = null);
 public record V7ConsignedStockChoice(
@@ -70,7 +81,8 @@ public record V7OrderLine(
     string ConsumedByOrderCode = "",
     string ReturnedAt = "",
     long? SupplierId = null,
-    string SupplierName = "")
+    string SupplierName = "",
+    bool IsCustomCost = false)
 {
     public string ConsignmentLineStatusDisplay => ConsignmentLineStatus switch
     {
@@ -344,7 +356,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 Run(c, "ALTER TABLE v7_order_lines ADD COLUMN returned_warehouse_id INTEGER REFERENCES warehouses(id)");
             if (!lineCols.Contains("supplier_id"))
                 Run(c, "ALTER TABLE v7_order_lines ADD COLUMN supplier_id INTEGER REFERENCES suppliers(id)");
+            if (!lineCols.Contains("is_custom_cost"))
+                Run(c, "ALTER TABLE v7_order_lines ADD COLUMN is_custom_cost INTEGER NOT NULL DEFAULT 0");
         }
+        GroupPriceResolver.EnsureRenewalSupplierSchema(c);
 
         Run(c, """
             INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,installer_fee_vnd,imei,plate_no,vin_no)
@@ -1119,6 +1134,17 @@ public sealed class V7Orders(IWebHostEnvironment env)
         return (std, inst);
     }
 
+    public GroupPriceResolver.PartnerOrderSupplierCostQuote PreviewPartnerOrderSupplierQuote(
+        long productId,
+        DateTime? atVn = null,
+        long? explicitSupplierId = null,
+        string? installerHint = null)
+    {
+        if (productId <= 0) return new GroupPriceResolver.PartnerOrderSupplierCostQuote(null, "", 0);
+        using var c = Open();
+        return GroupPriceResolver.ResolvePartnerOrderSupplierAndCost(c, null, productId, atVn, explicitSupplierId, installerHint);
+    }
+
     public List<V7Order> List()
     {
         using var c = Open();
@@ -1129,7 +1155,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
             COALESCE((SELECT oc.code FROM v7_orders oc WHERE oc.id=l.consumed_by_order_id LIMIT 1),''),
             COALESCE(l.returned_at,''),
             l.supplier_id,
-            COALESCE((SELECT sp.name FROM suppliers sp WHERE sp.id=l.supplier_id LIMIT 1),'')
+            COALESCE((SELECT sp.name FROM suppliers sp WHERE sp.id=l.supplier_id LIMIT 1),''),
+            COALESCE(l.is_custom_cost, 0)
             FROM v7_order_lines l JOIN products p ON p.id=l.product_id
             LEFT JOIN activations a ON a.id=l.activation_id AND a.deleted_at IS NULL
             WHERE l.deleted_at IS NULL ORDER BY l.order_id DESC, l.id ASC"))
@@ -1162,7 +1189,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     lr.GetString(21),
                     lr.GetString(22),
                     lr.IsDBNull(23) ? null : lr.GetInt64(23),
-                    lr.GetString(24));
+                    lr.GetString(24),
+                    lr.GetInt64(25) == 1);
                 if (!linesByOrder.TryGetValue(line.OrderId, out var bucket))
                 {
                     bucket = [];
@@ -1361,7 +1389,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
         string orderKind = "INSTALL",
         bool completeImmediately = false,
         string? activatedDate = null,
-        long? parentConsignmentOrderId = null)
+        long? parentConsignmentOrderId = null,
+        bool recordSupplierDebt = true)
     {
         var normKind = (orderKind ?? "").Trim().ToUpperInvariant() switch
         {
@@ -1374,16 +1403,24 @@ public sealed class V7Orders(IWebHostEnvironment env)
         var validItems = (items ?? []).Where(x => x.ProductId > 0 && x.Quantity > 0).ToList();
         if (customer < 1 || validItems.Count == 0)
             throw new InvalidOperationException("Chọn khách hàng và ít nhất 1 sản phẩm cho đơn hàng.");
-        if (partner && normKind != "COMMERCIAL" && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0))
+        if (partner && normKind != "COMMERCIAL" && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0) && !validItems.Any(x => x.SupplierId is > 0))
             throw new InvalidOperationException("Khi chọn nguồn 'Nhà cung cấp / Hãng lắp đặt', vui lòng chọn hoặc nhập tên Hãng / Nhà cung cấp.");
 
         var createdOrderId = Tx(actor, c => {
             Role(c, actor, "SELLER", "CSKH", "MANAGER", "ADMIN", "ACCOUNTANT", "WAREHOUSE");
+            GroupPriceResolver.EnsureRenewalSupplierSchema(c);
             if (Scalar(c, "SELECT COUNT(*) FROM customers WHERE id=$id AND is_active=1 AND deleted_at IS NULL", ("$id", customer)) == 0)
                 throw new InvalidOperationException("Khách hàng không hợp lệ.");
 
+            DateTime quoteAtDate = VnDateTimeHelper.TodayVn;
+            if (!string.IsNullOrWhiteSpace(activatedDate) &&
+                DateTime.TryParseExact(activatedDate.Trim(), ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedQuoteAt))
+            {
+                quoteAtDate = parsedQuoteAt.Date;
+            }
+
             var dur = durationMonths > 0 ? durationMonths : 12;
-            var expandedLines = new List<(long ProductId, long Qty, long UnitPrice, long UnitCost, long? TargetActId, string Imei, string PlateNo, string VinNo)>();
+            var expandedLines = new List<(long ProductId, long Qty, long UnitPrice, long UnitCost, long? TargetActId, string Imei, string PlateNo, string VinNo, long? SupplierId, bool IsCustomCost)>();
             foreach (var item in validItems)
             {
                 if (item.Quantity > 100) throw new InvalidOperationException("Số lượng mỗi dòng tối đa 100.");
@@ -1392,6 +1429,31 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var isSerialized = Scalar(c, "SELECT is_serialized FROM products WHERE id=$id", ("$id", item.ProductId)) == 1;
                 var (autoPrice, unitCost) = QuoteOrderPrice(c, customer, item.ProductId, includeInstallPrice: !noInstallFee, durationMonths: dur);
                 var effUnitPrice = item.CustomUnitPrice is >= 0 ? item.CustomUnitPrice.Value : autoPrice;
+                long? effSupId = null;
+                bool isCustCost = false;
+                if (partner && !deductStock)
+                {
+                    var supQuote = GroupPriceResolver.ResolvePartnerOrderSupplierAndCost(c, null, item.ProductId, quoteAtDate, item.SupplierId, installer);
+                    effSupId = item.SupplierId is > 0 ? item.SupplierId : supQuote.SupplierId;
+                    if (!recordSupplierDebt)
+                    {
+                        unitCost = 0;
+                    }
+                    else if (item.CustomCostVnd is >= 0)
+                    {
+                        unitCost = item.CustomCostVnd.Value;
+                        isCustCost = item.IsCustomCost || item.CustomCostVnd.Value != supQuote.UnitCostVnd;
+                    }
+                    else
+                    {
+                        unitCost = supQuote.UnitCostVnd;
+                    }
+                }
+                else if (!deductStock)
+                {
+                    unitCost = 0;
+                }
+
                 var cleanImei = (item.Imei ?? "").Trim().ToUpperInvariant();
                 if (!string.IsNullOrWhiteSpace(cleanImei))
                     ValidateImeiNotActiveOrPendingOnOtherOrder(c, cleanImei, 0);
@@ -1411,12 +1473,14 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             i == 0 ? item.TargetActivationId : null,
                             i == 0 ? cleanImei : "",
                             i == 0 ? cleanPlate : "",
-                            i == 0 ? cleanVin : ""));
+                            i == 0 ? cleanVin : "",
+                            effSupId,
+                            isCustCost));
                     }
                 }
                 else
                 {
-                    expandedLines.Add((item.ProductId, item.Quantity, effUnitPrice, unitCost, null, "", "", ""));
+                    expandedLines.Add((item.ProductId, item.Quantity, effUnitPrice, unitCost, null, "", "", "", effSupId, isCustCost));
                 }
             }
 
@@ -1435,13 +1499,19 @@ public sealed class V7Orders(IWebHostEnvironment env)
             var headerVins = expandedLines.Where(x => !string.IsNullOrWhiteSpace(x.VinNo)).Select(x => x.VinNo).Distinct().ToList();
 
             var effInstaller = (installer ?? "").Trim();
+            if (partner && string.IsNullOrWhiteSpace(effInstaller))
+            {
+                var firstSupId = expandedLines.Select(x => x.SupplierId).FirstOrDefault(s => s is > 0);
+                if (firstSupId is > 0)
+                    effInstaller = Str(c, "SELECT COALESCE(name,'') FROM suppliers WHERE id=$s", ("$s", firstSupId.Value));
+            }
             if (normKind == "COMMERCIAL" && string.IsNullOrWhiteSpace(effInstaller) && !(installerEmployeeId is > 0))
             {
                 effInstaller = partner ? "Nhà cung cấp / Hãng đi lắp" : "Bán thương mại (Không lắp đặt)";
             }
 
-            Run(c, @"INSERT INTO v7_orders(code,order_kind,customer_id,seller_id,seller_record_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,contact_name,customer_phone,sale_source,duration_months,deduct_stock,no_install_fee,source,install_address,install_at,plate_no,vin_no,imei,notes,collect_on_delivery,parent_consignment_order_id)
-                VALUES(lower(hex(randomblob(16))),$kind,$c,$s,$sellerRec,$p,$qty,$price,$cost,$contact,$phone,$src,$dur,$deduct,$noInst,$source,$a,$at,$plate,$vin,$imei,$n,$cod,$parentKg)",
+            Run(c, @"INSERT INTO v7_orders(code,order_kind,customer_id,seller_id,seller_record_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,contact_name,customer_phone,sale_source,duration_months,deduct_stock,no_install_fee,source,install_address,install_at,plate_no,vin_no,imei,notes,collect_on_delivery,parent_consignment_order_id,record_supplier_debt)
+                VALUES(lower(hex(randomblob(16))),$kind,$c,$s,$sellerRec,$p,$qty,$price,$cost,$contact,$phone,$src,$dur,$deduct,$noInst,$source,$a,$at,$plate,$vin,$imei,$n,$cod,$parentKg,$recSupDebt)",
                 ("$kind", normKind), ("$c", customer), ("$s", actor), ("$sellerRec", resolvedSellerId), ("$p", primaryProduct), ("$qty", totalQty), ("$price", totalPrice), ("$cost", totalCost),
                 ("$contact", contact), ("$phone", phone), ("$src", src), ("$dur", dur), ("$deduct", deductStock ? 1 : 0),
                 ("$noInst", noInstallFee ? 1 : 0),
@@ -1451,18 +1521,21 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ("$vin", string.Join(", ", headerVins)),
                 ("$imei", headerImeis.Count > 0 ? string.Join(", ", headerImeis) : null),
                 ("$n", notes ?? ""), ("$cod", cod ? 1 : 0),
-                ("$parentKg", parentConsignmentOrderId is > 0 ? parentConsignmentOrderId.Value : null));
+                ("$parentKg", parentConsignmentOrderId is > 0 ? parentConsignmentOrderId.Value : null),
+                ("$recSupDebt", recordSupplierDebt ? 1 : 0));
             var id = Scalar(c, "SELECT last_insert_rowid()");
             var codePrefix = normKind == "COMMERCIAL" ? "TM7" : "SO7";
             Run(c, "UPDATE v7_orders SET code=$code WHERE id=$id", ("$code", $"{codePrefix}-{id:000000}"), ("$id", id));
 
             foreach (var line in expandedLines)
             {
-                Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,imei,plate_no,vin_no,activation_id)
-                    VALUES($o,$p,$q,$price,$cost,$imei,$plate,$vin,$actId)",
+                Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,imei,plate_no,vin_no,activation_id,supplier_id,is_custom_cost)
+                    VALUES($o,$p,$q,$price,$cost,$imei,$plate,$vin,$actId,$supId,$isCustCost)",
                     ("$o", id), ("$p", line.ProductId), ("$q", line.Qty), ("$price", line.UnitPrice), ("$cost", line.UnitCost),
                     ("$imei", string.IsNullOrWhiteSpace(line.Imei) ? null : line.Imei),
-                    ("$plate", line.PlateNo), ("$vin", line.VinNo), ("$actId", line.TargetActId));
+                    ("$plate", line.PlateNo), ("$vin", line.VinNo), ("$actId", line.TargetActId),
+                    ("$supId", line.SupplierId is > 0 ? line.SupplierId.Value : null),
+                    ("$isCustCost", line.IsCustomCost ? 1 : 0));
             }
 
             Event(c, id, actor, "CREATED");
@@ -3338,21 +3411,34 @@ public sealed class V7Orders(IWebHostEnvironment env)
         long? sellerRecordId = null,
         string? saleSource = null,
         bool? noInstallFee = null,
-        IReadOnlyList<(long LineId, long UnitPrice)>? customLinePrices = null)
+        IReadOnlyList<(long LineId, long UnitPrice)>? customLinePrices = null,
+        bool? recordSupplierDebt = null,
+        IReadOnlyList<(long LineId, long? SupplierId, long? CustomCostVnd, bool? IsCustomCost)>? customLineSupplierCosts = null)
     {
         Tx(actor, c => {
             Role(c, actor, "ADMIN", "MANAGER", "CSKH", "WAREHOUSE", "ACCOUNTANT", "SELLER");
+            GroupPriceResolver.EnsureRenewalSupplierSchema(c);
             var st = Status(c, id);
             if (st is "COMPLETED" or "CANCELLED") throw new InvalidOperationException("Đơn hàng đã hoàn thành hoặc đã hủy, không thể thay đổi.");
-            if (partner && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0))
+            if (partner && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0) && !(customLineSupplierCosts?.Any(x => x.SupplierId is > 0) == true))
                 throw new InvalidOperationException("Khi chọn nguồn 'Nhà cung cấp / Hãng lắp đặt', vui lòng nhập tên Hãng / Nhà cung cấp.");
 
             var custId = Scalar(c, "SELECT customer_id FROM v7_orders WHERE id=$id", ("$id", id));
             var oldNoInstall = Scalar(c, "SELECT COALESCE(no_install_fee, 0) FROM v7_orders WHERE id=$id", ("$id", id)) == 1;
             var oldDur = Scalar(c, "SELECT COALESCE(duration_months, 12) FROM v7_orders WHERE id=$id", ("$id", id));
+            var oldRecSupDebt = Scalar(c, "SELECT COALESCE(record_supplier_debt, 1) FROM v7_orders WHERE id=$id", ("$id", id)) == 1;
+            var effRecSupDebt = recordSupplierDebt ?? oldRecSupDebt;
             var effDur = durationMonths > 0 ? durationMonths : 12;
             var effectiveNoInstall = noInstallFee ?? oldNoInstall;
             var (resolvedSellerId, resolvedSrc) = ResolveOrderSeller(c, custId, actor, sellerRecordId, saleSource);
+
+            var effInstallerText = (installer ?? "").Trim();
+            if (partner && string.IsNullOrWhiteSpace(effInstallerText) && customLineSupplierCosts is { Count: > 0 })
+            {
+                var firstSup = customLineSupplierCosts.Select(x => x.SupplierId).FirstOrDefault(s => s is > 0);
+                if (firstSup is > 0)
+                    effInstallerText = Str(c, "SELECT COALESCE(name,'') FROM suppliers WHERE id=$s", ("$s", firstSup.Value));
+            }
 
             Run(c, @"UPDATE v7_orders SET
                 contact_name=$contact,
@@ -3365,6 +3451,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 deduct_stock=$deduct,
                 no_install_fee=$noInst,
                 source=$source,
+                record_supplier_debt=$recSup,
                 seller_record_id=COALESCE($sellerRec, seller_record_id),
                 sale_source=CASE WHEN $src<>'' THEN $src ELSE sale_source END
                 WHERE id=$id",
@@ -3378,6 +3465,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ("$deduct", deductStock ? 1 : 0),
                 ("$noInst", effectiveNoInstall ? 1 : 0),
                 ("$source", partner ? "PARTNER" : "INTERNAL"),
+                ("$recSup", effRecSupDebt ? 1 : 0),
                 ("$sellerRec", resolvedSellerId),
                 ("$src", resolvedSrc),
                 ("$id", id));
@@ -3423,14 +3511,67 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 Run(c, "UPDATE v7_orders SET installer_fee_vnd=0 WHERE id=$id", ("$id", id));
             }
 
+            if (partner && !deductStock)
+            {
+                var supCostMap = (customLineSupplierCosts ?? []).Where(x => x.LineId > 0).ToDictionary(x => x.LineId, x => x);
+                var dbLinesForCost = new List<(long LineId, long ProdId, long Qty, long CurCost, long CurSupId, bool CurCustom)>();
+                using (var lqC = Cmd(c, "SELECT id, product_id, quantity, COALESCE(unit_cost_snapshot_vnd,0), COALESCE(supplier_id,0), COALESCE(is_custom_cost,0) FROM v7_order_lines WHERE order_id=$o AND deleted_at IS NULL", ("$o", id)))
+                using (var lrC = lqC.ExecuteReader())
+                {
+                    while (lrC.Read())
+                        dbLinesForCost.Add((lrC.GetInt64(0), lrC.GetInt64(1), lrC.GetInt64(2), lrC.GetInt64(3), lrC.GetInt64(4), lrC.GetInt64(5) == 1));
+                }
+                long newTotalCost = 0;
+                foreach (var lnC in dbLinesForCost)
+                {
+                    supCostMap.TryGetValue(lnC.LineId, out var sc);
+                    var explicitSup = sc.LineId > 0 && sc.SupplierId.HasValue
+                        ? (sc.SupplierId.Value > 0 ? sc.SupplierId : null)
+                        : (lnC.CurSupId > 0 ? lnC.CurSupId : (long?)null);
+                    var sq = GroupPriceResolver.ResolvePartnerOrderSupplierAndCost(c, null, lnC.ProdId, VnDateTimeHelper.TodayVn, explicitSup, effInstallerText);
+                    var nextSupId = explicitSup is > 0 ? explicitSup.Value : (sq.SupplierId ?? 0);
+                    long nextCost;
+                    bool nextIsCust;
+                    if (!effRecSupDebt)
+                    {
+                        nextCost = 0;
+                        nextIsCust = false;
+                    }
+                    else if (sc.LineId > 0 && sc.CustomCostVnd is >= 0)
+                    {
+                        nextCost = sc.CustomCostVnd.Value;
+                        nextIsCust = sc.IsCustomCost ?? (nextCost != sq.UnitCostVnd);
+                    }
+                    else if (lnC.CurCustom)
+                    {
+                        nextCost = lnC.CurCost;
+                        nextIsCust = true;
+                    }
+                    else
+                    {
+                        nextCost = sq.UnitCostVnd;
+                        nextIsCust = false;
+                    }
+                    Run(c, "UPDATE v7_order_lines SET supplier_id=$sup, unit_cost_snapshot_vnd=$cost, is_custom_cost=$cust WHERE id=$lid",
+                        ("$sup", nextSupId > 0 ? nextSupId : null), ("$cost", nextCost), ("$cust", nextIsCust ? 1 : 0), ("$lid", lnC.LineId));
+                    newTotalCost += nextCost * lnC.Qty;
+                }
+                Run(c, "UPDATE v7_orders SET unit_cost_snapshot_vnd=$cost WHERE id=$id", ("$cost", newTotalCost), ("$id", id));
+            }
+            else if (!deductStock)
+            {
+                Run(c, "UPDATE v7_order_lines SET supplier_id=NULL, unit_cost_snapshot_vnd=0, is_custom_cost=0 WHERE order_id=$o AND deleted_at IS NULL", ("$o", id));
+                Run(c, "UPDATE v7_orders SET unit_cost_snapshot_vnd=0 WHERE id=$id", ("$id", id));
+            }
+
             if (warehouseId is > 0 && Scalar(c, "SELECT COUNT(*) FROM warehouses WHERE id=$w AND deleted_at IS NULL", ("$w", warehouseId.Value)) > 0)
             {
                 var nextSt = st == "PENDING" ? "APPROVED" : st;
                 Run(c, "UPDATE v7_orders SET status=$st,warehouse_id=$w WHERE id=$id", ("$st", nextSt), ("$w", warehouseId.Value), ("$id", id));
             }
-            if ((installerEmployeeId is > 0) || !string.IsNullOrWhiteSpace(installer))
+            if ((installerEmployeeId is > 0) || !string.IsNullOrWhiteSpace(effInstallerText))
             {
-                ApplyDispatchInternal(c, actor, id, partner, installer, installerEmployeeId, deductStock, warehouseId);
+                ApplyDispatchInternal(c, actor, id, partner, effInstallerText, installerEmployeeId, deductStock, warehouseId);
             }
 
             Event(c, id, actor, "UPDATED_INFO");
@@ -3718,7 +3859,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             Run(c, "INSERT INTO stock_units(product_id,imei,status,customer_id) VALUES($p,$imei,'INSTALLED',$c)",
                                 ("$p", ln.ProductId), ("$imei", ln.Imei), ("$c", customer));
                             stockUnitId = Scalar(c, "SELECT last_insert_rowid()");
-                            Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, unit_cost_snapshot_vnd=0 WHERE id=$lid", ("$sid", stockUnitId), ("$lid", ln.LineId));
+                            if (source == "PARTNER")
+                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid WHERE id=$lid", ("$sid", stockUnitId), ("$lid", ln.LineId));
+                            else
+                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, unit_cost_snapshot_vnd=0 WHERE id=$lid", ("$sid", stockUnitId), ("$lid", ln.LineId));
                         }
                     }
                     else if (deductStock)
@@ -3967,6 +4111,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
             var effectiveFinalDeduct = anyStockDeducted || (deductStock && !anyExternalNoStock && lines.Any(x => !x.IsSerialized && x.ProductKind == "GOODS"));
             Run(c, "UPDATE v7_orders SET deduct_stock=$ded, unit_cost_snapshot_vnd=$cost, status='COMPLETED',activated_at=$act,completed_at=CURRENT_TIMESTAMP WHERE id=$id",
                 ("$ded", effectiveFinalDeduct ? 1 : 0), ("$cost", finalOrderCost), ("$act", actDateStr), ("$id", id));
+
+            // Tự động treo / đồng bộ Chứng từ Công nợ Phải trả NCC (LNCC-... · PURCHASE) nếu là đơn Hãng / NCC đi lắp & Không trừ tồn kho
+            GroupPriceResolver.SyncPartnerOrderSupplierInvoices(c, null, id, actor, IsMainDeveloper(c, actor));
+
             Event(c, id, actor, "COMPLETED");
             return 0;
         });
@@ -4391,6 +4539,9 @@ public sealed class V7Orders(IWebHostEnvironment env)
                         ("$i", unlockedSaleInvId), ("$desc", lineDesc), ("$p", grp.Key.ProdId), ("$q", grp.Sum(x => x.Qty)), ("$price", grp.Key.Price));
                 }
             }
+
+            // Đồng bộ chứng từ Công nợ Phải trả NCC (LNCC-...) nếu là đơn Hãng đi lắp không trừ kho (hoặc hủy LNCC- nếu IMEI bổ sung vừa tự động khớp trừ kho nội bộ)
+            GroupPriceResolver.SyncPartnerOrderSupplierInvoices(c, null, id, actor, IsMainDeveloper(c, actor));
 
             Event(c, id, actor, "SUPPLEMENTED_IMEI");
             if (!IsMainDeveloper(c, actor))
@@ -5483,6 +5634,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     : 0;
                 Run(c, "UPDATE v7_orders SET deduct_stock=$d, warehouse_id=CASE WHEN $d=1 THEN $w ELSE warehouse_id END, unit_cost_snapshot_vnd=$cost WHERE id=$id",
                     ("$d", deductStock ? 1 : 0), ("$w", effWh), ("$cost", newOrderCost), ("$id", id));
+                GroupPriceResolver.SyncPartnerOrderSupplierInvoices(c, null, id, actor, IsMainDeveloper(c, actor));
             }
 
             Event(c, id, actor, deductStock ? "STOCK_DEDUCT_ENABLED" : "STOCK_DEDUCT_DISABLED");
@@ -5528,10 +5680,12 @@ public sealed class V7Orders(IWebHostEnvironment env)
         string? activatedDate = null,
         IReadOnlyList<V7OrderLineEdit>? lineEdits = null,
         string? customExpiresDate = null,
-        bool forceSyncDeviceExpiry = false)
+        bool forceSyncDeviceExpiry = false,
+        bool? recordSupplierDebt = null)
     {
         using var syncScope = AuditRuntime.AllowCompletedOrderSync();
         Tx(actor, c => {
+            GroupPriceResolver.EnsureRenewalSupplierSchema(c);
             var isMain = IsMainDeveloper(c, actor);
             if (!CanAdjustCompletedOrder(c, actor))
                 throw new UnauthorizedAccessException("Tài khoản không có quyền điều chỉnh đơn hàng đã hoàn thành (chỉ Kế toán, Chủ sở hữu hoặc Vai trò được chỉ định).");
@@ -5543,14 +5697,15 @@ public sealed class V7Orders(IWebHostEnvironment env)
             if (!isMain && Scalar(c, "SELECT COUNT(*) FROM invoices WHERE v7_order_id=$id AND deleted_at IS NULL AND COALESCE(is_locked,0)=1", ("$id", id)) > 0)
                 throw new InvalidOperationException("Đơn hàng đã có chứng từ kế toán chốt số / khóa sổ. Vui lòng mở khóa chứng từ bên Công nợ & Kế toán trước khi điều chỉnh.");
 
-            if (partner && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0))
+            if (partner && string.IsNullOrWhiteSpace(installer) && !(installerEmployeeId is > 0) && !(lineEdits?.Any(x => x.SupplierId is > 0) == true))
                 throw new InvalidOperationException("Khi chọn nguồn 'Hãng / Nhà cung cấp lắp đặt', bắt buộc phải có tên Hãng / Nhà cung cấp.");
 
-            long oldCustomerId, oldWarehouseId, oldOrderPrice, oldInstallerFee, oldDurationMonths;
-            bool oldDeductStock, oldNoInstallFee;
+            long oldCustomerId, oldWarehouseId, oldOrderPrice, oldOrderCost, oldInstallerFee, oldDurationMonths;
+            bool oldDeductStock, oldNoInstallFee, oldRecSupDebt;
             string oldSource, orderCode, existingActivatedAt;
             using (var oq = Cmd(c, @"SELECT customer_id, COALESCE(warehouse_id,0), source, COALESCE(deduct_stock,1), COALESCE(no_install_fee,0),
-                COALESCE(code,''), COALESCE(activated_at,''), COALESCE(unit_price_vnd,0), COALESCE(installer_fee_vnd,0), COALESCE(duration_months,12)
+                COALESCE(code,''), COALESCE(activated_at,''), COALESCE(unit_price_vnd,0), COALESCE(installer_fee_vnd,0), COALESCE(duration_months,12),
+                COALESCE(unit_cost_snapshot_vnd,0), COALESCE(record_supplier_debt,1)
                 FROM v7_orders WHERE id=$id", ("$id", id)))
             using (var or = oq.ExecuteReader())
             {
@@ -5565,7 +5720,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 oldOrderPrice = or.GetInt64(7);
                 oldInstallerFee = or.GetInt64(8);
                 oldDurationMonths = or.GetInt64(9);
+                oldOrderCost = or.GetInt64(10);
+                oldRecSupDebt = or.GetInt64(11) == 1;
             }
+            var effRecSupDebt = recordSupplierDebt ?? oldRecSupDebt;
 
             var effCustomerId = customerId > 0 ? customerId : oldCustomerId;
             if (Scalar(c, "SELECT COUNT(*) FROM customers WHERE id=$id AND deleted_at IS NULL", ("$id", effCustomerId)) == 0)
@@ -5612,8 +5770,17 @@ public sealed class V7Orders(IWebHostEnvironment env)
             }
             else if (string.IsNullOrWhiteSpace(installerName))
             {
-                if (partner) throw new InvalidOperationException("Bắt buộc phải nhập tên Hãng lắp đặt.");
-                installerName = noInstallFee ? "Giao thiết bị (Không lắp đặt)" : "ĐV lắp đặt nội bộ";
+                if (partner && lineEdits is { Count: > 0 })
+                {
+                    var firstSup = lineEdits.Select(x => x.SupplierId).FirstOrDefault(s => s is > 0);
+                    if (firstSup is > 0)
+                        installerName = Str(c, "SELECT COALESCE(name,'') FROM suppliers WHERE id=$s", ("$s", firstSup.Value));
+                }
+                if (string.IsNullOrWhiteSpace(installerName))
+                {
+                    if (partner) throw new InvalidOperationException("Bắt buộc phải nhập tên Hãng lắp đặt.");
+                    installerName = noInstallFee ? "Giao thiết bị (Không lắp đặt)" : "ĐV lắp đặt nội bộ";
+                }
             }
 
             var (resolvedSellerId, resolvedSrc) = ResolveOrderSeller(c, effCustomerId, actor, sellerRecordId, saleSource);
@@ -5625,19 +5792,20 @@ public sealed class V7Orders(IWebHostEnvironment env)
             }
 
             // Đọc lại danh sách dòng với stock_unit_id & activation_id mới nhất của từng dòng
-            var dbLines = new List<(long LineId, long ProductId, string ProductName, bool IsSerialized, long Qty, long OldUnitPrice, long UnitCost, string OldImei, string OldPlate, string OldVin, long StockUnitId, string ProductKind, long LineActId)>();
+            var dbLines = new List<(long LineId, long ProductId, string ProductName, bool IsSerialized, long Qty, long OldUnitPrice, long UnitCost, string OldImei, string OldPlate, string OldVin, long StockUnitId, string ProductKind, long LineActId, long CurSupId, bool CurCustomCost)>();
             using (var lq2 = Cmd(c, @"SELECT l.id, l.product_id, p.name, p.is_serialized, l.quantity, l.unit_price_vnd, l.unit_cost_snapshot_vnd,
-                COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,''), COALESCE(l.stock_unit_id,0), COALESCE(m.product_kind,'GOODS'), COALESCE(l.activation_id,0)
+                COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,''), COALESCE(l.stock_unit_id,0), COALESCE(m.product_kind,'GOODS'), COALESCE(l.activation_id,0),
+                COALESCE(l.supplier_id,0), COALESCE(l.is_custom_cost,0)
                 FROM v7_order_lines l JOIN products p ON p.id=l.product_id
                 LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
                 WHERE l.order_id=$o AND l.deleted_at IS NULL ORDER BY l.id", ("$o", id)))
             using (var lr2 = lq2.ExecuteReader())
             {
                 while (lr2.Read())
-                    dbLines.Add((lr2.GetInt64(0), lr2.GetInt64(1), lr2.GetString(2), lr2.GetInt64(3) == 1, lr2.GetInt64(4), lr2.GetInt64(5), lr2.GetInt64(6), lr2.GetString(7), lr2.GetString(8), lr2.GetString(9), lr2.GetInt64(10), lr2.GetString(11), lr2.GetInt64(12)));
+                    dbLines.Add((lr2.GetInt64(0), lr2.GetInt64(1), lr2.GetString(2), lr2.GetInt64(3) == 1, lr2.GetInt64(4), lr2.GetInt64(5), lr2.GetInt64(6), lr2.GetString(7), lr2.GetString(8), lr2.GetString(9), lr2.GetInt64(10), lr2.GetString(11), lr2.GetInt64(12), lr2.GetInt64(13), lr2.GetInt64(14) == 1));
             }
 
-            // 3. Tính toán & cập nhật Đơn giá bán + Công lắp từng dòng
+            // 3. Tính toán & cập nhật Đơn giá bán + Công lắp + Giá vốn NCC (nếu Hãng đi lắp không trừ kho) từng dòng
             var editMap = (lineEdits ?? []).ToDictionary(x => x.LineId, x => x);
             long totalPrice = 0;
             long totalInstallerFee = 0;
@@ -5669,8 +5837,48 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     newUnitFee = rateVal is not null ? Convert.ToInt64(rateVal) : Scalar(c, "SELECT technical_fee_vnd FROM products WHERE id=$p", ("$p", ln.ProductId));
                 }
 
-                Run(c, "UPDATE v7_order_lines SET unit_price_vnd=$price, installer_fee_vnd=$fee WHERE id=$lid",
-                    ("$price", newUnitPrice), ("$fee", newUnitFee), ("$lid", ln.LineId));
+                if (partner && !deductStock)
+                {
+                    var explicitSup = le?.SupplierId is not null
+                        ? (le.SupplierId.Value > 0 ? le.SupplierId : null)
+                        : (ln.CurSupId > 0 ? ln.CurSupId : (long?)null);
+                    var sq = GroupPriceResolver.ResolvePartnerOrderSupplierAndCost(c, null, ln.ProductId, actDate, explicitSup, installerName);
+                    var nextSupId = explicitSup is > 0 ? explicitSup.Value : (sq.SupplierId ?? 0);
+                    long nextUnitCost;
+                    bool nextIsCustomCost;
+                    if (!effRecSupDebt)
+                    {
+                        nextUnitCost = 0;
+                        nextIsCustomCost = false;
+                    }
+                    else if (le?.CustomCostVnd is >= 0)
+                    {
+                        nextUnitCost = le.CustomCostVnd.Value;
+                        nextIsCustomCost = le.IsCustomCost ?? (nextUnitCost != sq.UnitCostVnd);
+                    }
+                    else if (ln.CurCustomCost)
+                    {
+                        nextUnitCost = ln.UnitCost;
+                        nextIsCustomCost = true;
+                    }
+                    else
+                    {
+                        nextUnitCost = sq.UnitCostVnd;
+                        nextIsCustomCost = false;
+                    }
+                    Run(c, "UPDATE v7_order_lines SET unit_price_vnd=$price, installer_fee_vnd=$fee, supplier_id=$sup, unit_cost_snapshot_vnd=$cost, is_custom_cost=$cust WHERE id=$lid",
+                        ("$price", newUnitPrice), ("$fee", newUnitFee), ("$sup", nextSupId > 0 ? nextSupId : null), ("$cost", nextUnitCost), ("$cust", nextIsCustomCost ? 1 : 0), ("$lid", ln.LineId));
+                }
+                else if (!deductStock)
+                {
+                    Run(c, "UPDATE v7_order_lines SET unit_price_vnd=$price, installer_fee_vnd=$fee, supplier_id=NULL, unit_cost_snapshot_vnd=0, is_custom_cost=0 WHERE id=$lid",
+                        ("$price", newUnitPrice), ("$fee", newUnitFee), ("$lid", ln.LineId));
+                }
+                else
+                {
+                    Run(c, "UPDATE v7_order_lines SET unit_price_vnd=$price, installer_fee_vnd=$fee, is_custom_cost=0 WHERE id=$lid",
+                        ("$price", newUnitPrice), ("$fee", newUnitFee), ("$lid", ln.LineId));
+                }
 
                 var dispImei = (le?.Imei ?? ln.OldImei).Trim();
                 var dispPlate = (le?.PlateNo ?? ln.OldPlate).Trim();
@@ -5882,6 +6090,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 customer_phone=$phone,
                 duration_months=$dur,
                 deduct_stock=$deduct,
+                record_supplier_debt=$recSup,
                 collect_on_delivery=$cod,
                 install_address=$addr,
                 install_at=$at,
@@ -5903,6 +6112,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 ("$phone", cleanPhone),
                 ("$dur", effDuration),
                 ("$deduct", deductStock ? 1 : 0),
+                ("$recSup", effRecSupDebt ? 1 : 0),
                 ("$cod", cod ? 1 : 0),
                 ("$addr", cleanAddr),
                 ("$at", FormatInstallDateTime(installAt)),
@@ -6060,7 +6270,16 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 }
             }
 
-            // 6C. Đồng bộ chứng từ Hoa hồng Seller (COMMISSION) đang mở
+            // 6C. Đồng bộ Chứng từ Công nợ Phải trả NCC (LNCC-... · PURCHASE) cho đơn Hãng / NCC đi lắp không trừ kho
+            GroupPriceResolver.SyncPartnerOrderSupplierInvoices(c, null, id, actor, isMain);
+            var syncedFinalOrderCost = Scalar(c, "SELECT COALESCE(SUM(quantity * unit_cost_snapshot_vnd), 0) FROM v7_order_lines WHERE order_id=$id AND deleted_at IS NULL", ("$id", id));
+            if (syncedFinalOrderCost != finalOrderCost)
+            {
+                finalOrderCost = syncedFinalOrderCost;
+                Run(c, "UPDATE v7_orders SET unit_cost_snapshot_vnd=$cost WHERE id=$id", ("$cost", finalOrderCost), ("$id", id));
+            }
+
+            // 6D. Đồng bộ chứng từ Hoa hồng Seller (COMMISSION) đang mở
             SyncOpenSellerCommissions(c);
 
             Event(c, id, actor, isMain ? "MAIN_EDITED_COMPLETED" : "ADJUSTED_COMPLETED_ORDER");
@@ -6071,6 +6290,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var diffs = new List<string>();
                 if (oldOrderPrice != totalPrice)
                     diffs.Add($"Tổng tiền đơn: {oldOrderPrice:N0} ₫ → {totalPrice:N0} ₫");
+                if ((partner && !deductStock) && (oldOrderCost != finalOrderCost || oldRecSupDebt != effRecSupDebt))
+                    diffs.Add($"Công nợ NCC: {(oldRecSupDebt ? $"{oldOrderCost:N0} ₫" : "Tắt")} → {(effRecSupDebt ? $"{finalOrderCost:N0} ₫" : "Tắt")}");
                 if (oldInstallerFee != totalInstallerFee)
                     diffs.Add($"Công lắp: {oldInstallerFee:N0} ₫ → {totalInstallerFee:N0} ₫");
                 if (effCustomerId != oldCustomerId)

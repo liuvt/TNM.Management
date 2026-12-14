@@ -1649,7 +1649,7 @@ else
               </td>
               <td><strong>@x.Code</strong></td>
               <td>
-                <span class="chip @(x.IsReceivable ? "blue-chip" : x.Code.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ? "green-chip" : x.Type is "PURCHASE" or "SUPPLIER" ? "orange-chip" : "purple-chip")">@InvoiceDisplayLabel(x)</span>
+                <span class="chip @(x.IsReceivable ? "blue-chip" : x.Code.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ? "green-chip" : x.Code.StartsWith("LNCC-", StringComparison.OrdinalIgnoreCase) ? "purple-chip" : x.Type is "PURCHASE" or "SUPPLIER" ? "orange-chip" : "purple-chip")">@InvoiceDisplayLabel(x)</span>
               </td>
               <td class="wrap-cell" style="max-width:260px;white-space:normal;word-break:break-word;overflow-wrap:anywhere;overflow:hidden"><strong>@x.Customer</strong></td>
               <td class="col-detail-only">
@@ -3306,7 +3306,9 @@ else
   private static string TypeLabel(string type) => VnLabels.InvoiceType(type);
 
   private static string InvoiceDisplayLabel(InvoiceVm x) =>
-    x.Code.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ? "Phí gia hạn NCC" : TypeLabel(x.Type);
+    x.Code.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ? "Phí gia hạn NCC"
+    : x.Code.StartsWith("LNCC-", StringComparison.OrdinalIgnoreCase) ? "Hãng / NCC cấp lắp"
+    : TypeLabel(x.Type);
 
   private static string StatusLabel(string status) => VnLabels.InvoiceStatus(status);
 

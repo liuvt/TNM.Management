@@ -1208,17 +1208,20 @@ public static class FlowTester
                 var cskhFirstLineId = v7Orders.List().First(o => o.Id == cskhFirstOrd).Lines[0].Id;
                 v7Orders.ReportLines(cskhUserId, cskhFirstOrd, [new V7OrderLineReport(cskhFirstLineId, "1200020001", "51H-200.01", "Xe Hãng lắp trước")]);
                 v7Orders.Complete(cskhUserId, cskhFirstOrd);
-                Assert(db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01"),
-                    "Đơn tích Không trừ tồn kho cho phép kích hoạt thiết bị ngoài kho hợp lệ.");
+                var cskhFirstCode = v7Orders.List().First(o => o.Id == cskhFirstOrd).Code;
+                Assert(db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01") &&
+                       db.Invoices().Any(i => i.RefCode == cskhFirstCode && i.Type == "PURCHASE" && i.Code.StartsWith("LNCC-")),
+                    "Đơn Hãng đi lắp Không trừ tồn kho tự động kích hoạt thiết bị & treo chứng từ LNCC- ngay khi hoàn thành.");
 
                 db.ActorId = keToanUserId;
                 db.Receive(nasaProdAId, wh1Id, "1200020001\n1200020002\n1200020003", supplierId: supplierId, unitCostOverride: 500_000);
                 db.ActorId = ownerId;
                 var cskhFirstAfterKtReceive = v7Orders.List().First(o => o.Id == cskhFirstOrd);
                 Assert(cskhFirstAfterKtReceive.DeductStock &&
+                       !db.Invoices().Any(i => i.RefCode == cskhFirstCode && i.Type == "PURCHASE") &&
                        db.Devices().Any(d => d.Imei == "1200020001" && d.Plate == "51H-200.01") &&
                        db.Products().First(p => p.Id == nasaProdAId).StockInHand == 2,
-                    "Kế toán nhập lô 3 IMEI sau đó vẫn lưu mượt và đối khớp chuẩn 2 máy còn lại vào IN_STOCK.");
+                    "Kế toán nhập lô 3 IMEI sau đó vẫn lưu mượt, tự động thu hồi LNCC- lẻ tránh tính trùng công nợ 2 lần và đối khớp chuẩn 2 máy còn lại vào IN_STOCK.");
 
                 // Dọn các đơn test F12 để giữ nguyên số lượng Active chuẩn cho bước kiểm toán kế tiếp
                 v7Orders.SoftDeleteOrder(ownerId, cskhFirstOrd);
@@ -1434,6 +1437,15 @@ public static class FlowTester
                 var f15OrdLoaded = v7Orders.List().First(o => o.Id == f15OrdId);
                 var f15Line = f15OrdLoaded.Lines[0];
                 var f15ActId = db.Devices().First(d => d.Imei == "1200091501").ActivationId;
+                var f15PartnerPurInv = db.Invoices().FirstOrDefault(i => i.RefCode == f15OrdLoaded.Code && i.Type == "PURCHASE");
+                Assert(f15PartnerPurInv is not null && f15PartnerPurInv.Code.StartsWith("LNCC-") && f15PartnerPurInv.Total == 500_000,
+                    $"Đơn SO7 chọn chế độ Hãng / NCC đi lắp (Không trừ tồn kho) phải tự động treo chứng từ Phải trả NCC LNCC-... 500.000 ₫ ngay khi hoàn thành (thực tế: {f15PartnerPurInv?.Code} = {f15PartnerPurInv?.Total ?? 0:N0}).");
+                db.ActorId = keToanUserId;
+                db.SetInvoiceLock(f15PartnerPurInv!.Id, true);
+                AssertThrows(() => db.Receive(f14ProdId, wh1Id, "1200091501", supplierId),
+                    "Chặn nhập kho trùng IMEI khi chứng từ LNCC- trên đơn Hãng lắp đã khóa sổ hoặc thanh toán");
+                db.SetInvoiceLock(f15PartnerPurInv.Id, false);
+                db.ActorId = ownerId;
 
                 // 1) CSKH & Thủ kho bị chặn điều chỉnh đơn SO7 đã hoàn thành
                 AssertThrows(() => v7Orders.UpdateCompletedOrderMain(
@@ -1453,20 +1465,23 @@ public static class FlowTester
                 Assert(!v7Orders.CanAdjustCompletedOrderActor(cskhUserId) && !db.CanAdjustCompletedOrderUser(cskhUserId),
                     "Khi thu hồi quyền OrdersAdjustCompleted khỏi Role, tài khoản bị khóa quyền điều chỉnh đơn hoàn thành ngay.");
 
-                // 3) Kế toán (keToanUserId) điều chỉnh giá bán + ngày hết hạn thiết bị trên đơn SO7 hoàn thành -> đồng bộ Đơn hàng + Công nợ SALE + Ngày hết hạn TB + Audit Log
+                // 3) Kế toán (keToanUserId) điều chỉnh giá bán + giá vốn trả NCC + ngày hết hạn thiết bị trên đơn SO7 hoàn thành -> đồng bộ Đơn hàng + Công nợ SALE + Công nợ LNCC + Ngày hết hạn TB + Audit Log
                 v7Orders.UpdateCompletedOrderMain(
                     keToanUserId, f15OrdId, cust3Id, "Chủ xe F15", "0903335555", "Biên Hòa", "", 24, "Kế toán điều chỉnh giá & hạn 2 năm", false,
                     wh1Id, true, "NCC lắp", null, false, false, seller2Id, "Trần Sale Mới",
-                    "2026-12-05", [new V7OrderLineEdit(f15Line.Id, 1_280_000, f15Line.Imei ?? "", f15Line.PlateNo, f15Line.VinNo)],
-                    customExpiresDate: "2028-10-20", forceSyncDeviceExpiry: true);
+                    "2026-12-05", [new V7OrderLineEdit(f15Line.Id, 1_280_000, f15Line.Imei ?? "", f15Line.PlateNo, f15Line.VinNo, CustomCostVnd: 540_000, SupplierId: supplierId, IsCustomCost: true)],
+                    customExpiresDate: "2028-10-20", forceSyncDeviceExpiry: true, recordSupplierDebt: true);
 
                 var f15OrdAfterAcc = v7Orders.List().First(o => o.Id == f15OrdId);
                 var f15SaleInv = db.Invoices().First(i => i.RefCode == f15OrdLoaded.Code && i.Type == "SALE");
+                var f15PurInvAfterAcc = db.Invoices().First(i => i.RefCode == f15OrdLoaded.Code && i.Type == "PURCHASE");
                 var f15DevAfterAcc = db.Devices().First(d => d.Imei == "1200091501");
                 Assert(f15OrdAfterAcc.Price == 1_280_000
+                       && f15OrdAfterAcc.CostSnapshot == 540_000
                        && f15SaleInv.Total == 1_280_000 && f15SaleInv.Balance == 1_280_000
+                       && f15PurInvAfterAcc.Total == 540_000
                        && f15DevAfterAcc.ExpiresAt == "2028-10-20",
-                    $"Kế toán điều chỉnh đơn SO7 hoàn thành phải đồng bộ Giá đơn ({f15OrdAfterAcc.Price}), Công nợ SALE ({f15SaleInv.Total}) và Ngày hết hạn TB ({f15DevAfterAcc.ExpiresAt}).");
+                    $"Kế toán điều chỉnh đơn SO7 hoàn thành phải đồng bộ Giá đơn ({f15OrdAfterAcc.Price}), Công nợ SALE ({f15SaleInv.Total}), Công nợ NCC LNCC ({f15PurInvAfterAcc.Total}) và Ngày hết hạn TB ({f15DevAfterAcc.ExpiresAt}).");
                 Assert(db.Audits().Any(a => a.Action == "ADJUST_COMPLETED_ORDER"),
                     "Kế toán điều chỉnh đơn hoàn thành phải ghi nhận đầy đủ vào Nhật ký hệ thống (ADJUST_COMPLETED_ORDER).");
 
@@ -1513,6 +1528,9 @@ public static class FlowTester
                 // Dọn sạch dữ liệu test F15
                 v7Orders.SoftDeleteOrder(ownerId, f15RenOrdId);
                 v7Orders.SoftDeleteOrder(ownerId, f15OrdId);
+                Assert(!db.Invoices().Any(i => i.RefCode == f15OrdLoaded.Code)
+                       && db.Products().First(p => p.Id == f14ProdId).StockInHand == 0,
+                    "Xóa mềm đơn SO7 Hãng đi lắp không trừ kho phải hủy sạch cả SALE lẫn LNCC- và không đẩy nhầm máy ngoài hãng vào Tồn kho nội bộ.");
 
                 // 6) Kiểm thử Phân quyền & Nghiệp vụ Hủy / Thu hồi Đã thu-chi công nợ (finance.payment.cancel):
                 //    - Chặn CSKH / Kho tự ý hủy đã thu-chi; cho phép Kế toán (ACCOUNTANT) & Role được chỉ định thực hiện

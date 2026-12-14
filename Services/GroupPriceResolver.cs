@@ -398,6 +398,20 @@ public static class GroupPriceResolver
             var suSup = Scalar(c, tx, "SELECT COALESCE(supplier_id, 0) FROM stock_units WHERE id=$u", ("$u", stockUnitId.Value));
             if (suSup > 0)
                 TryLoadSupplier(suSup);
+            if (resolvedSupplierId is null)
+            {
+                var lineSup = Scalar(c, tx, @"
+                    SELECT COALESCE((
+                        SELECT l.supplier_id
+                        FROM v7_order_lines l
+                        WHERE l.stock_unit_id = $u
+                          AND COALESCE(l.supplier_id, 0) > 0
+                          AND l.deleted_at IS NULL
+                        ORDER BY l.id DESC LIMIT 1
+                    ), 0)", ("$u", stockUnitId.Value));
+                if (lineSup > 0)
+                    TryLoadSupplier(lineSup);
+            }
         }
 
         if (resolvedSupplierId is null)
@@ -1256,6 +1270,854 @@ public static class GroupPriceResolver
             }
 
             var created = SyncRenewalOrderSupplierInvoices(c, tx, ord.OrdId, actorId, isMainDev);
+            invoicesCreated += created;
+            ordersSynced++;
+        }
+
+        return (ordersSynced, invoicesCreated);
+    }
+
+    public sealed record PartnerOrderSupplierCostQuote(
+        long? SupplierId,
+        string SupplierName,
+        long UnitCostVnd);
+
+    private static long LookupSupplierGroupBuyCost(
+        SqliteConnection c,
+        SqliteTransaction? tx,
+        long? supplierGroupId,
+        long targetProductId,
+        string day)
+    {
+        if (supplierGroupId is > 0)
+        {
+            var exact = Scalar(c, tx, @"
+                SELECT COALESCE((
+                    SELECT gp.unit_cost_vnd
+                    FROM v7_supplier_group_prices gp
+                    WHERE gp.supplier_group_id = $sg
+                      AND gp.product_id = $p
+                      AND gp.deleted_at IS NULL
+                      AND gp.unit_cost_vnd > 0
+                      AND gp.effective_from <= $d
+                      AND (gp.effective_to IS NULL OR gp.effective_to >= $d)
+                    ORDER BY gp.effective_from DESC, gp.id DESC LIMIT 1
+                ), (
+                    SELECT gp2.unit_cost_vnd
+                    FROM v7_supplier_group_prices gp2
+                    WHERE gp2.supplier_group_id = $sg
+                      AND gp2.product_id = $p
+                      AND gp2.deleted_at IS NULL
+                      AND gp2.unit_cost_vnd > 0
+                      AND (gp2.effective_to IS NULL OR gp2.effective_to >= $d)
+                    ORDER BY gp2.effective_from ASC, gp2.id DESC LIMIT 1
+                ), 0)",
+                ("$sg", supplierGroupId.Value), ("$p", targetProductId), ("$d", day));
+            if (exact > 0) return exact;
+        }
+
+        return Scalar(c, tx, @"
+            SELECT COALESCE((
+                SELECT gp.unit_cost_vnd
+                FROM v7_supplier_group_prices gp
+                LEFT JOIN supplier_groups sg ON sg.id = gp.supplier_group_id
+                WHERE gp.product_id = $p
+                  AND gp.deleted_at IS NULL
+                  AND gp.unit_cost_vnd > 0
+                  AND UPPER(COALESCE(sg.code,'')) <> 'HOANTRA'
+                  AND LOWER(COALESCE(sg.name,'')) NOT LIKE '%hoàn trả%'
+                  AND gp.effective_from <= $d
+                  AND (gp.effective_to IS NULL OR gp.effective_to >= $d)
+                ORDER BY gp.effective_from DESC, gp.id DESC LIMIT 1
+            ), (
+                SELECT gp2.unit_cost_vnd
+                FROM v7_supplier_group_prices gp2
+                LEFT JOIN supplier_groups sg2 ON sg2.id = gp2.supplier_group_id
+                WHERE gp2.product_id = $p
+                  AND gp2.deleted_at IS NULL
+                  AND gp2.unit_cost_vnd > 0
+                  AND UPPER(COALESCE(sg2.code,'')) <> 'HOANTRA'
+                  AND LOWER(COALESCE(sg2.name,'')) NOT LIKE '%hoàn trả%'
+                  AND (gp2.effective_to IS NULL OR gp2.effective_to >= $d)
+                ORDER BY gp2.effective_from ASC, gp2.id DESC LIMIT 1
+            ), 0)",
+            ("$p", targetProductId), ("$d", day));
+    }
+
+    /// <summary>
+    /// Xác định Nhà cung cấp cấp thiết bị &amp; Đơn giá vốn trả NCC cho đơn SO7 / TM7 chọn chế độ
+    /// Hãng / NCC đi lắp (Không trừ tồn kho nội bộ: source = 'PARTNER' &amp; deduct_stock = 0).
+    /// Tuyệt đối loại trừ nguồn nội bộ Thiết bị hoàn trả (HOANTRA).
+    /// </summary>
+    public static PartnerOrderSupplierCostQuote ResolvePartnerOrderSupplierAndCost(
+        SqliteConnection c,
+        SqliteTransaction? tx,
+        long productId,
+        DateTime? atVn = null,
+        long? explicitSupplierId = null,
+        string? installerHint = null)
+    {
+        if (productId <= 0)
+            return new PartnerOrderSupplierCostQuote(null, "", 0);
+
+        var day = (atVn ?? VnDateTimeHelper.TodayVn).ToString("yyyy-MM-dd");
+        string sku = "";
+        long declaredBaseCost = 0;
+        using (var pq = Cmd(c, tx, "SELECT COALESCE(sku,''), COALESCE(base_cost_vnd,0) FROM products WHERE id=$p", ("$p", productId)))
+        using (var pr = pq.ExecuteReader())
+        {
+            if (pr.Read())
+            {
+                sku = pr.GetString(0);
+                declaredBaseCost = pr.GetInt64(1);
+            }
+        }
+        var siblingSkus = GetSiblingDeviceSkus(sku);
+
+        long? resolvedSupplierId = null;
+        long? resolvedSupGroupId = null;
+        string resolvedSupplierName = "";
+
+        void TryLoadSupplier(long candidateSupId)
+        {
+            if (candidateSupId <= 0 || IsInternalReturnSupplier(c, tx, candidateSupId)) return;
+            using var sq = Cmd(c, tx, "SELECT id, group_id, name FROM suppliers WHERE id=$s AND deleted_at IS NULL", ("$s", candidateSupId));
+            using var sr = sq.ExecuteReader();
+            if (sr.Read())
+            {
+                resolvedSupplierId = sr.GetInt64(0);
+                resolvedSupGroupId = sr.IsDBNull(1) ? null : sr.GetInt64(1);
+                resolvedSupplierName = sr.IsDBNull(2) ? "" : sr.GetString(2);
+            }
+        }
+
+        if (explicitSupplierId is > 0)
+        {
+            if (IsInternalReturnSupplier(c, tx, explicitSupplierId.Value))
+                return new PartnerOrderSupplierCostQuote(null, "", 0);
+            TryLoadSupplier(explicitSupplierId.Value);
+        }
+
+        var hint = (installerHint ?? "").Trim();
+        if (resolvedSupplierId is null && !string.IsNullOrWhiteSpace(hint))
+        {
+            var supList = new List<(long Id, long? GroupId, string Code, string Name, string GroupName)>();
+            using (var sq = Cmd(c, tx, @"
+                SELECT s.id, s.group_id, COALESCE(s.code,''), COALESCE(s.name,''), COALESCE(sg.name,'')
+                FROM suppliers s
+                LEFT JOIN supplier_groups sg ON sg.id = s.group_id
+                WHERE s.deleted_at IS NULL
+                  AND UPPER(COALESCE(sg.code,'')) <> 'HOANTRA'
+                  AND LOWER(COALESCE(s.name,'')) NOT LIKE '%hoàn trả%'
+                  AND LOWER(COALESCE(sg.name,'')) NOT LIKE '%hoàn trả%'
+                ORDER BY s.id ASC"))
+            using (var sr = sq.ExecuteReader())
+            {
+                while (sr.Read())
+                {
+                    supList.Add((
+                        sr.GetInt64(0),
+                        sr.IsDBNull(1) ? null : sr.GetInt64(1),
+                        sr.GetString(2),
+                        sr.GetString(3),
+                        sr.GetString(4)));
+                }
+            }
+
+            var exactSup = supList.FirstOrDefault(s =>
+                string.Equals(s.Name, hint, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s.Code, hint, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(s.GroupName) && string.Equals(s.GroupName, hint, StringComparison.OrdinalIgnoreCase)));
+
+            if (exactSup.Id <= 0)
+            {
+                exactSup = supList.FirstOrDefault(s =>
+                    (!string.IsNullOrWhiteSpace(s.Name) && (hint.Contains(s.Name, StringComparison.OrdinalIgnoreCase) || s.Name.Contains(hint, StringComparison.OrdinalIgnoreCase))) ||
+                    (hint.Contains("nasa", StringComparison.OrdinalIgnoreCase) && s.Name.Contains("nasa", StringComparison.OrdinalIgnoreCase)) ||
+                    (hint.Contains("xanh", StringComparison.OrdinalIgnoreCase) && s.Name.Contains("xanh", StringComparison.OrdinalIgnoreCase)) ||
+                    (hint.Contains("tdc", StringComparison.OrdinalIgnoreCase) && s.Name.Contains("tdc", StringComparison.OrdinalIgnoreCase)) ||
+                    (hint.Contains("chemtec", StringComparison.OrdinalIgnoreCase) && s.Name.Contains("chemtec", StringComparison.OrdinalIgnoreCase)) ||
+                    (hint.Contains("bảo hiểm", StringComparison.OrdinalIgnoreCase) && s.Name.Contains("bảo hiểm", StringComparison.OrdinalIgnoreCase)) ||
+                    (hint.Contains("pmp", StringComparison.OrdinalIgnoreCase) && s.Name.Contains("pmp", StringComparison.OrdinalIgnoreCase)));
+            }
+
+            if (exactSup.Id > 0)
+            {
+                resolvedSupplierId = exactSup.Id;
+                resolvedSupGroupId = exactSup.GroupId;
+                resolvedSupplierName = exactSup.Name;
+            }
+        }
+
+        if (resolvedSupplierId is null)
+        {
+            var candidateProdIds = new List<long> { productId };
+            foreach (var sibSku in siblingSkus)
+            {
+                var pid = Scalar(c, tx, "SELECT COALESCE((SELECT id FROM products WHERE LOWER(sku)=LOWER($sku) AND deleted_at IS NULL LIMIT 1), 0)", ("$sku", sibSku));
+                if (pid > 0 && !candidateProdIds.Contains(pid))
+                    candidateProdIds.Add(pid);
+            }
+
+            foreach (var candPid in candidateProdIds)
+            {
+                using var sq = Cmd(c, tx, @"
+                    SELECT s.id, s.group_id, s.name
+                    FROM v7_supplier_group_prices gp
+                    JOIN suppliers s ON s.group_id = gp.supplier_group_id
+                    LEFT JOIN supplier_groups sg ON sg.id = s.group_id
+                    WHERE gp.product_id = $p
+                      AND gp.deleted_at IS NULL
+                      AND s.deleted_at IS NULL
+                      AND gp.unit_cost_vnd > 0
+                      AND UPPER(COALESCE(sg.code,'')) <> 'HOANTRA'
+                      AND LOWER(COALESCE(s.name,'')) NOT LIKE '%hoàn trả%'
+                      AND LOWER(COALESCE(sg.name,'')) NOT LIKE '%hoàn trả%'
+                    ORDER BY gp.effective_from DESC, s.id ASC
+                    LIMIT 1", ("$p", candPid));
+                using var sr = sq.ExecuteReader();
+                if (sr.Read())
+                {
+                    resolvedSupplierId = sr.GetInt64(0);
+                    resolvedSupGroupId = sr.IsDBNull(1) ? null : sr.GetInt64(1);
+                    resolvedSupplierName = sr.IsDBNull(2) ? "" : sr.GetString(2);
+                    break;
+                }
+            }
+        }
+
+        long unitCost = LookupSupplierGroupBuyCost(c, tx, resolvedSupGroupId, productId, day);
+        if (unitCost <= 0 && siblingSkus.Length > 0)
+        {
+            foreach (var sibSku in siblingSkus)
+            {
+                var sibId = Scalar(c, tx, "SELECT COALESCE((SELECT id FROM products WHERE LOWER(sku)=LOWER($sku) AND deleted_at IS NULL LIMIT 1), 0)", ("$sku", sibSku));
+                if (sibId > 0 && sibId != productId)
+                {
+                    unitCost = LookupSupplierGroupBuyCost(c, tx, resolvedSupGroupId, sibId, day);
+                    if (unitCost > 0) break;
+                }
+            }
+        }
+        if (unitCost <= 0 && declaredBaseCost > 0)
+        {
+            unitCost = declaredBaseCost;
+        }
+
+        return new PartnerOrderSupplierCostQuote(resolvedSupplierId, resolvedSupplierName, Math.Max(0, unitCost));
+    }
+
+    /// <summary>
+    /// Tạo mới / cập nhật / hủy mềm chứng từ Công nợ Phải trả Nhà cung cấp (invoice_type = 'PURCHASE', mã LNCC-...)
+    /// cho Đơn lắp đặt / Thương mại (SO7-... / TM7-...) chọn chế độ Hãng / NCC đi lắp &amp; Không trừ tồn kho nội bộ.
+    /// Chốt bảo vệ chống trùng công nợ 3 lớp:
+    ///   1. Chỉ kích hoạt khi order_kind NOT IN ('RENEWAL','CONSIGNMENT'), status = 'COMPLETED', source = 'PARTNER', deduct_stock = 0, parent_consignment_order_id = 0, record_supplier_debt = 1, ngày chứng từ >= 2026-11-01.
+    ///   2. Bỏ qua mọi thiết bị đã có phiếu nhập kho RECEIVE hoặc có supplier_id gắn trên stock_units (thuộc tồn kho nội bộ TNM), hoặc đã xuất hiện trên chứng từ PURCHASE ngoài đơn khác.
+    ///   3. Nếu đơn chuyển sang Trừ tồn kho, đổi sang INTERNAL, tắt treo công nợ NCC, hoặc hủy/xóa mềm đơn: tự động hủy chứng từ LNCC-... chưa khóa sổ / chưa phân bổ chi tiền.
+    /// </summary>
+    public static int SyncPartnerOrderSupplierInvoices(
+        SqliteConnection c,
+        SqliteTransaction? tx,
+        long orderId,
+        long? actorId = null,
+        bool isMainDev = false)
+    {
+        if (orderId <= 0) return 0;
+        EnsureRenewalSupplierSchema(c, tx);
+
+        var ordCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var ti = Cmd(c, tx, "PRAGMA table_info(v7_orders)"))
+        using (var tr = ti.ExecuteReader())
+        {
+            while (tr.Read()) ordCols.Add(tr.GetString(1));
+        }
+        var hasOrdDeleted = ordCols.Contains("deleted_at");
+        var hasParentKg = ordCols.Contains("parent_consignment_order_id");
+
+        string ordCode = "";
+        string ordKind = "";
+        string ordStatus = "";
+        bool ordDeleted = false;
+        long custId = 0;
+        string ordSource = "";
+        string ordInstaller = "";
+        bool deductStock = true;
+        long parentKgId = 0;
+        string rawActAt = "";
+        string rawCompletedAt = "";
+        string rawCreatedAt = "";
+        bool recordSupDebt = true;
+
+        using (var oq = Cmd(c, tx, $@"
+            SELECT code,
+                   COALESCE(order_kind, 'INSTALL'),
+                   COALESCE(status, ''),
+                   {(hasOrdDeleted ? "CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END" : "0")},
+                   customer_id,
+                   COALESCE(source, 'INTERNAL'),
+                   COALESCE(installer, ''),
+                   COALESCE(deduct_stock, 1),
+                   {(hasParentKg ? "COALESCE(parent_consignment_order_id, 0)" : "0")},
+                   COALESCE(activated_at, ''),
+                   COALESCE(completed_at, ''),
+                   COALESCE(created_at, ''),
+                   COALESCE(record_supplier_debt, 1)
+            FROM v7_orders
+            WHERE id = $id", ("$id", orderId)))
+        using (var or = oq.ExecuteReader())
+        {
+            if (!or.Read()) return 0;
+            ordCode = or.IsDBNull(0) ? $"SO7-{orderId:000000}" : or.GetString(0);
+            ordKind = or.GetString(1);
+            ordStatus = or.GetString(2);
+            ordDeleted = or.GetInt64(3) == 1;
+            custId = or.GetInt64(4);
+            ordSource = or.GetString(5);
+            ordInstaller = or.GetString(6);
+            deductStock = or.GetInt64(7) == 1;
+            parentKgId = or.GetInt64(8);
+            rawActAt = or.GetString(9);
+            rawCompletedAt = or.GetString(10);
+            rawCreatedAt = or.GetString(11);
+            recordSupDebt = or.GetInt64(12) == 1;
+        }
+
+        // Tuyệt đối không can thiệp vào Đơn gia hạn (GH7 xử lý riêng bằng GNCC-) và Đơn ký gửi (KG7)
+        if (string.Equals(ordKind, "RENEWAL", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(ordKind, "CONSIGNMENT", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        var invCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var ti = Cmd(c, tx, "PRAGMA table_info(invoices)"))
+        using (var tr = ti.ExecuteReader())
+        {
+            while (tr.Read()) invCols.Add(tr.GetString(1));
+        }
+        var hasInvDeleted = invCols.Contains("deleted_at");
+        var hasInvDeletedBy = invCols.Contains("deleted_by");
+        var nowIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+
+        void VoidOrDeleteUnlockedPurchaseInvoice(long invId)
+        {
+            var isLocked = Scalar(c, tx, "SELECT COALESCE(is_locked, 0) FROM invoices WHERE id=$i", ("$i", invId)) == 1;
+            if (isLocked && !isMainDev) return;
+            var allocCnt = Scalar(c, tx, $"SELECT COUNT(*) FROM payment_allocations WHERE invoice_id=$i {(hasInvDeleted ? "AND deleted_at IS NULL" : "")}", ("$i", invId));
+            if (allocCnt > 0) return;
+
+            if (isMainDev)
+            {
+                Exec(c, tx, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", invId));
+                Exec(c, tx, "DELETE FROM invoices WHERE id=$i", ("$i", invId));
+            }
+            else if (hasInvDeleted)
+            {
+                if (hasInvDeletedBy)
+                {
+                    Exec(c, tx, "UPDATE invoice_lines SET deleted_at=$now, deleted_by=$actor WHERE invoice_id=$i AND deleted_at IS NULL",
+                        ("$now", nowIso), ("$actor", actorId is > 0 ? actorId : null), ("$i", invId));
+                    Exec(c, tx, "UPDATE invoices SET status='VOID', deleted_at=$now, deleted_by=$actor WHERE id=$i AND deleted_at IS NULL",
+                        ("$now", nowIso), ("$actor", actorId is > 0 ? actorId : null), ("$i", invId));
+                }
+                else
+                {
+                    Exec(c, tx, "UPDATE invoice_lines SET deleted_at=$now WHERE invoice_id=$i AND deleted_at IS NULL", ("$now", nowIso), ("$i", invId));
+                    Exec(c, tx, "UPDATE invoices SET status='VOID', deleted_at=$now WHERE id=$i AND deleted_at IS NULL", ("$now", nowIso), ("$i", invId));
+                }
+            }
+            else
+            {
+                Exec(c, tx, "UPDATE invoices SET amount_vnd=0, status='VOID' WHERE id=$i", ("$i", invId));
+            }
+        }
+
+        string ordDateStr = "";
+        string[] dateFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"];
+        foreach (var rawCand in new[] { rawActAt, rawCompletedAt, rawCreatedAt })
+        {
+            if (string.IsNullOrWhiteSpace(rawCand)) continue;
+            var cand = rawCand.Trim();
+            if (cand.Length >= 10 && DateTime.TryParseExact(cand[..10], dateFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt1))
+            {
+                ordDateStr = dt1.ToString("yyyy-MM-dd");
+                break;
+            }
+            if (DateTime.TryParseExact(cand, dateFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt2))
+            {
+                ordDateStr = dt2.ToString("yyyy-MM-dd");
+                break;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(ordDateStr))
+            ordDateStr = VnDateTimeHelper.TodayVn.ToString("yyyy-MM-dd");
+
+        var existingPurInvs = new List<(long InvId, long SupId, bool IsLocked, string IssuedAt)>();
+        using (var eq = Cmd(c, tx, $@"
+            SELECT id, COALESCE(supplier_id, 0), COALESCE(is_locked, 0), COALESCE(issued_at, '')
+            FROM invoices
+            WHERE v7_order_id = $o
+              AND invoice_type = 'PURCHASE'
+              {(hasInvDeleted ? "AND deleted_at IS NULL" : "")}
+              AND status <> 'VOID'
+            ORDER BY id ASC", ("$o", orderId)))
+        using (var er = eq.ExecuteReader())
+        {
+            while (er.Read())
+                existingPurInvs.Add((er.GetInt64(0), er.GetInt64(1), er.GetInt64(2) == 1, er.GetString(3)));
+        }
+
+        // Chốt bảo vệ #1: Nếu đơn chưa hoàn thành, bị hủy/xóa, không phải Hãng đi lắp, có trừ kho nội bộ, từ đơn ký gửi KG7, tắt treo công nợ NCC, hoặc thuộc kỳ chốt <= 31/10/2026:
+        if (ordStatus != "COMPLETED"
+            || ordDeleted
+            || !string.Equals(ordSource, "PARTNER", StringComparison.OrdinalIgnoreCase)
+            || deductStock
+            || parentKgId > 0
+            || !recordSupDebt
+            || string.CompareOrdinal(ordDateStr, RenewalSupplierDebtMinDate) < 0)
+        {
+            foreach (var oldInv in existingPurInvs)
+                VoidOrDeleteUnlockedPurchaseInvoice(oldInv.InvId);
+            return 0;
+        }
+
+        var ordDateParsed = DateTime.ParseExact(ordDateStr, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var todayStr = VnDateTimeHelper.TodayVn.ToString("yyyy-MM-dd");
+        var defaultIssuedStr = ordDateStr == todayStr
+            ? $"{ordDateStr} {VnDateTimeHelper.NowVn:HH:mm:ss}"
+            : $"{ordDateStr} 12:00:00";
+
+        string custName = "";
+        if (custId > 0)
+        {
+            using var cq = Cmd(c, tx, "SELECT COALESCE(name, code, '') FROM customers WHERE id=$c", ("$c", custId));
+            custName = cq.ExecuteScalar()?.ToString() ?? "";
+        }
+
+        var rawLines = new List<(
+            long LineId,
+            long ProdId,
+            string ProdSku,
+            string ProdName,
+            bool IsSerialized,
+            long Qty,
+            long CurCost,
+            long CurSupId,
+            bool IsCustomCost,
+            string Imei,
+            string Plate,
+            long StockUnitId)>();
+
+        using (var lq = Cmd(c, tx, $@"
+            SELECT l.id,
+                   l.product_id,
+                   COALESCE(p.sku, ''),
+                   COALESCE(p.name, ''),
+                   COALESCE(p.is_serialized, 0),
+                   COALESCE(l.quantity, 1),
+                   COALESCE(l.unit_cost_snapshot_vnd, 0),
+                   COALESCE(l.supplier_id, 0),
+                   COALESCE(l.is_custom_cost, 0),
+                   COALESCE(l.imei, ''),
+                   COALESCE(l.plate_no, ''),
+                   COALESCE(l.stock_unit_id, 0)
+            FROM v7_order_lines l
+            JOIN products p ON p.id = l.product_id
+            WHERE l.order_id = $o {(hasOrdDeleted ? "AND l.deleted_at IS NULL" : "")}
+            ORDER BY l.id ASC", ("$o", orderId)))
+        using (var lr = lq.ExecuteReader())
+        {
+            while (lr.Read())
+            {
+                rawLines.Add((
+                    lr.GetInt64(0),
+                    lr.GetInt64(1),
+                    lr.GetString(2),
+                    lr.GetString(3),
+                    lr.GetInt64(4) == 1,
+                    Math.Max(1, lr.GetInt64(5)),
+                    lr.GetInt64(6),
+                    lr.GetInt64(7),
+                    lr.GetInt64(8) == 1,
+                    lr.GetString(9).Trim(),
+                    lr.GetString(10).Trim(),
+                    lr.GetInt64(11)));
+            }
+        }
+
+        var billableLines = new List<(
+            long LineId,
+            long ProdId,
+            string ProdSku,
+            string ProdName,
+            bool IsSerialized,
+            long Qty,
+            long UnitCostVnd,
+            long SupId,
+            string Imei,
+            string Plate)>();
+
+        bool anyLineUpdated = false;
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+
+        foreach (var ln in rawLines)
+        {
+            // Chốt bảo vệ #2 (Chống trùng công nợ với Nhập kho nội bộ):
+            // Bỏ qua ngay nếu thiết bị này từng được nhập kho TNM (có phiếu RECEIVE hoặc stock_units.supplier_id)
+            if (ln.StockUnitId > 0)
+            {
+                var hasWarehouseReceiveOrSup = Scalar(c, tx, @"
+                    SELECT CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM stock_units u
+                            WHERE u.id = $sid AND u.supplier_id IS NOT NULL
+                        ) THEN 1
+                        WHEN EXISTS (
+                            SELECT 1 FROM inventory_transaction_lines tl
+                            JOIN inventory_transactions it ON it.id = tl.transaction_id
+                            WHERE tl.stock_unit_id = $sid
+                              AND it.movement_type = 'RECEIVE'
+                              AND tl.deleted_at IS NULL
+                              AND it.deleted_at IS NULL
+                        ) THEN 1
+                        ELSE 0
+                    END", ("$sid", ln.StockUnitId)) == 1;
+                if (hasWarehouseReceiveOrSup)
+                    continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ln.Imei) && !string.Equals(ln.Imei, "CHỜ-NHẬP-IMEI", StringComparison.OrdinalIgnoreCase))
+            {
+                var alreadyOnOtherPurchaseInv = Scalar(c, tx, $@"
+                    SELECT COUNT(*)
+                    FROM invoices i
+                    WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
+                      AND COALESCE(i.v7_order_id, 0) <> $o
+                      {(hasInvDeleted ? "AND i.deleted_at IS NULL" : "")}
+                      AND i.status <> 'VOID'
+                      AND (
+                          i.notes LIKE '%' || $imei || '%'
+                          OR EXISTS (
+                              SELECT 1 FROM invoice_lines il
+                              WHERE il.invoice_id = i.id
+                                {(hasInvDeleted ? "AND il.deleted_at IS NULL" : "")}
+                                AND il.description LIKE '%' || $imei || '%'
+                          )
+                      )", ("$o", orderId), ("$imei", ln.Imei)) > 0;
+                if (alreadyOnOtherPurchaseInv)
+                    continue;
+            }
+
+            var quote = ResolvePartnerOrderSupplierAndCost(
+                c, tx, ln.ProdId, ordDateParsed,
+                ln.CurSupId > 0 ? ln.CurSupId : null,
+                ordInstaller);
+
+            long effSupId = ln.CurSupId > 0 ? ln.CurSupId : (quote.SupplierId ?? 0);
+            long effUnitCost = ln.IsCustomCost
+                ? ln.CurCost
+                : (ln.CurCost > 0 ? ln.CurCost : quote.UnitCostVnd);
+
+            if (effSupId != ln.CurSupId || effUnitCost != ln.CurCost)
+            {
+                Exec(c, tx, "UPDATE v7_order_lines SET supplier_id=$sup, unit_cost_snapshot_vnd=$cost WHERE id=$lid",
+                    ("$sup", effSupId > 0 ? effSupId : null), ("$cost", effUnitCost), ("$lid", ln.LineId));
+                anyLineUpdated = true;
+            }
+
+            if (effSupId > 0 && effUnitCost > 0 && !IsInternalReturnSupplier(c, tx, effSupId))
+            {
+                billableLines.Add((ln.LineId, ln.ProdId, ln.ProdSku, ln.ProdName, ln.IsSerialized, ln.Qty, effUnitCost, effSupId, ln.Imei, ln.Plate));
+            }
+        }
+
+        if (anyLineUpdated)
+        {
+            var newHeaderCost = Scalar(c, tx, $"SELECT COALESCE(SUM(unit_cost_snapshot_vnd * quantity), 0) FROM v7_order_lines WHERE order_id=$o {(hasOrdDeleted ? "AND deleted_at IS NULL" : "")}", ("$o", orderId));
+            Exec(c, tx, "UPDATE v7_orders SET unit_cost_snapshot_vnd=$cost WHERE id=$o", ("$cost", newHeaderCost), ("$o", orderId));
+        }
+
+        var validGroups = billableLines
+            .GroupBy(x => x.SupId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        int createdCount = 0;
+
+        foreach (var (supId, grp) in validGroups)
+        {
+            var totalSupCost = grp.Sum(x => x.UnitCostVnd * x.Qty);
+            var totalSupQty = grp.Sum(x => x.Qty);
+            string supName = "";
+            using (var sq = Cmd(c, tx, "SELECT COALESCE(name, code, '') FROM suppliers WHERE id=$s", ("$s", supId)))
+            {
+                supName = sq.ExecuteScalar()?.ToString() ?? $"NCC#{supId}";
+            }
+
+            string summaryNote;
+            if (grp.Count == 1)
+            {
+                var first = grp[0];
+                var realImei = !string.IsNullOrWhiteSpace(first.Imei) && !string.Equals(first.Imei, "CHỜ-NHẬP-IMEI", StringComparison.OrdinalIgnoreCase)
+                    ? first.Imei
+                    : "";
+                var vehSeg = first.IsSerialized || !string.IsNullOrWhiteSpace(realImei) || !string.IsNullOrWhiteSpace(first.Plate)
+                    ? $" ({(!string.IsNullOrWhiteSpace(realImei) ? $"IMEI: {realImei}" : "Chưa nhập IMEI")}{(string.IsNullOrWhiteSpace(first.Plate) ? "" : $" · Biển số: {first.Plate}")})"
+                    : $" (SL: {first.Qty})";
+                summaryNote = $"Thiết bị Hãng/NCC cấp lắp ({supName}) — Đơn {ordCode} · {first.ProdSku} · {first.ProdName}{vehSeg}{(string.IsNullOrWhiteSpace(custName) ? "" : $" · KH: {custName}")}";
+            }
+            else
+            {
+                summaryNote = $"Thiết bị Hãng/NCC cấp lắp ({supName}) — Đơn {ordCode} ({totalSupQty} thiết bị){(string.IsNullOrWhiteSpace(custName) ? "" : $" · KH: {custName}")}";
+            }
+
+            static string BuildPartnerLineDesc(string ordCodeVal, (long LineId, long ProdId, string ProdSku, string ProdName, bool IsSerialized, long Qty, long UnitCostVnd, long SupId, string Imei, string Plate) row)
+            {
+                var realImei = !string.IsNullOrWhiteSpace(row.Imei) && !string.Equals(row.Imei, "CHỜ-NHẬP-IMEI", StringComparison.OrdinalIgnoreCase)
+                    ? row.Imei
+                    : "";
+                if (row.IsSerialized || !string.IsNullOrWhiteSpace(realImei) || !string.IsNullOrWhiteSpace(row.Plate))
+                {
+                    var imPart = !string.IsNullOrWhiteSpace(realImei) ? $"IMEI: {realImei}" : "IMEI: Chưa nhập IMEI";
+                    var plPart = !string.IsNullOrWhiteSpace(row.Plate) ? $" · BS: {row.Plate}" : "";
+                    return $"Thiết bị Hãng/NCC cấp lắp ({ordCodeVal}) · {row.ProdSku} — {row.ProdName} · {imPart}{plPart}";
+                }
+                return $"Thiết bị Hãng/NCC cấp lắp ({ordCodeVal}) · {row.ProdSku} — {row.ProdName}";
+            }
+
+            var matchedExisting = existingPurInvs.Where(x => x.SupId == supId).ToList();
+            if (matchedExisting.Count > 0)
+            {
+                var primary = matchedExisting[0];
+                foreach (var dup in matchedExisting.Skip(1))
+                    VoidOrDeleteUnlockedPurchaseInvoice(dup.InvId);
+
+                if (primary.IsLocked && !isMainDev)
+                    continue;
+
+                if (isMainDev)
+                    Exec(c, tx, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", primary.InvId));
+                else if (hasInvDeleted)
+                    Exec(c, tx, "UPDATE invoice_lines SET deleted_at=$now WHERE invoice_id=$i AND deleted_at IS NULL", ("$now", nowIso), ("$i", primary.InvId));
+                else
+                    Exec(c, tx, "DELETE FROM invoice_lines WHERE invoice_id=$i", ("$i", primary.InvId));
+
+                foreach (var rRow in grp)
+                {
+                    var lineDesc = BuildPartnerLineDesc(ordCode, rRow);
+                    Exec(c, tx, "INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd) VALUES($i,$d,$p,$q,$u)",
+                        ("$i", primary.InvId), ("$d", lineDesc), ("$p", rRow.ProdId), ("$q", rRow.Qty), ("$u", rRow.UnitCostVnd));
+                }
+
+                var paid = Scalar(c, tx, $"SELECT COALESCE(SUM(allocated_vnd),0) FROM payment_allocations WHERE invoice_id=$i {(hasInvDeleted ? "AND deleted_at IS NULL" : "")}", ("$i", primary.InvId));
+                var offset = Scalar(c, tx, "SELECT COALESCE(offset_vnd,0) FROM invoices WHERE id=$i", ("$i", primary.InvId));
+                var settled = paid + offset;
+                if (!isMainDev && settled > 0 && totalSupCost < settled)
+                {
+                    throw new InvalidOperationException($"Chứng từ công nợ NCC ({supName}) của đơn {ordCode} đã thanh toán / cấn trừ {settled:N0} ₫, không thể điều chỉnh giảm tổng giá trả NCC xuống {totalSupCost:N0} ₫ thấp hơn số tiền đã chi.");
+                }
+                var nextSt = totalSupCost <= 0 ? "PAID" : (settled <= 0 ? "OPEN" : (settled >= totalSupCost ? "PAID" : "PARTIAL"));
+                var keepIssued = !string.IsNullOrWhiteSpace(primary.IssuedAt) && primary.IssuedAt.StartsWith(ordDateStr, StringComparison.Ordinal)
+                    ? primary.IssuedAt
+                    : defaultIssuedStr;
+
+                Exec(c, tx, @"
+                    UPDATE invoices
+                    SET supplier_id = $sup,
+                        issued_at = $issued,
+                        due_at = date($ordAt, '+30 days'),
+                        amount_vnd = $amt,
+                        status = $st,
+                        notes = $notes
+                    WHERE id = $i",
+                    ("$sup", supId), ("$issued", keepIssued),
+                    ("$ordAt", ordDateStr), ("$amt", totalSupCost), ("$st", nextSt), ("$notes", summaryNote), ("$i", primary.InvId));
+            }
+            else
+            {
+                var invNo = "LNCC-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
+                Exec(c, tx, @"
+                    INSERT INTO invoices(invoice_no,invoice_type,supplier_id,v7_order_id,issued_at,due_at,amount_vnd,status,notes)
+                    VALUES($no,'PURCHASE',$sup,$ord,$issued,date($ordAt,'+30 days'),$amt,'OPEN',$notes)",
+                    ("$no", invNo), ("$sup", supId), ("$ord", orderId),
+                    ("$issued", defaultIssuedStr), ("$ordAt", ordDateStr), ("$amt", totalSupCost), ("$notes", summaryNote));
+                var newInvId = Scalar(c, tx, "SELECT last_insert_rowid()");
+
+                foreach (var rRow in grp)
+                {
+                    var lineDesc = BuildPartnerLineDesc(ordCode, rRow);
+                    Exec(c, tx, "INSERT INTO invoice_lines(invoice_id,description,product_id,quantity,unit_price_vnd) VALUES($i,$d,$p,$q,$u)",
+                        ("$i", newInvId), ("$d", lineDesc), ("$p", rRow.ProdId), ("$q", rRow.Qty), ("$u", rRow.UnitCostVnd));
+                }
+                createdCount++;
+            }
+        }
+
+        foreach (var oldInv in existingPurInvs.Where(x => !validGroups.ContainsKey(x.SupId)))
+        {
+            VoidOrDeleteUnlockedPurchaseInvoice(oldInv.InvId);
+        }
+
+        return createdCount;
+    }
+
+    /// <summary>
+    /// Đồng bộ an toàn Công nợ Phải trả NCC (LNCC-... · PURCHASE) cho các Đơn lắp đặt / Thương mại (SO7 / TM7)
+    /// chọn chế độ Hãng / NCC đi lắp &amp; Không trừ tồn kho từ kỳ 01/11/2026 trở đi (>= 2026-11-01).
+    /// Tuyệt đối bỏ qua <= 2026-10-31 để bảo toàn chứng từ chốt đầu kỳ T10.
+    /// </summary>
+    public static (int OrdersSynced, int InvoicesCreated) SyncHistoricalPartnerOrderSupplierDebt(
+        SqliteConnection c,
+        SqliteTransaction? tx,
+        long? recalculateSupplierGroupId = null,
+        long? actorId = null,
+        bool isMainDev = false)
+    {
+        EnsureRenewalSupplierSchema(c, tx);
+        using var syncScope = AuditRuntime.AllowCompletedOrderSync();
+
+        var ordCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var ti = Cmd(c, tx, "PRAGMA table_info(v7_orders)"))
+        using (var tr = ti.ExecuteReader())
+        {
+            while (tr.Read()) ordCols.Add(tr.GetString(1));
+        }
+        var hasDeleted = ordCols.Contains("deleted_at");
+        var hasParentKg = ordCols.Contains("parent_consignment_order_id");
+
+        var candidateOrders = new List<(long OrdId, string Installer, string ActAt, string CompletedAt, string CreatedAt, bool RecordDebt)>();
+        using (var q = Cmd(c, tx, $@"
+            SELECT o.id,
+                   COALESCE(o.installer, ''),
+                   COALESCE(o.activated_at, ''),
+                   COALESCE(o.completed_at, ''),
+                   COALESCE(o.created_at, ''),
+                   COALESCE(o.record_supplier_debt, 1)
+            FROM v7_orders o
+            WHERE COALESCE(o.order_kind, 'INSTALL') NOT IN ('RENEWAL', 'CONSIGNMENT')
+              AND o.status = 'COMPLETED'
+              AND COALESCE(o.source, 'INTERNAL') = 'PARTNER'
+              AND COALESCE(o.deduct_stock, 1) = 0
+              {(hasParentKg ? "AND COALESCE(o.parent_consignment_order_id, 0) = 0" : "")}
+              {(hasDeleted ? "AND o.deleted_at IS NULL" : "")}
+            ORDER BY o.id ASC"))
+        using (var r = q.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                candidateOrders.Add((
+                    r.GetInt64(0),
+                    r.GetString(1),
+                    r.GetString(2),
+                    r.GetString(3),
+                    r.GetString(4),
+                    r.GetInt64(5) == 1));
+            }
+        }
+
+        string[] dateFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"];
+        int ordersSynced = 0;
+        int invoicesCreated = 0;
+
+        foreach (var ord in candidateOrders)
+        {
+            string ordDateStr = "";
+            foreach (var rawCand in new[] { ord.ActAt, ord.CompletedAt, ord.CreatedAt })
+            {
+                if (string.IsNullOrWhiteSpace(rawCand)) continue;
+                var cand = rawCand.Trim();
+                if (cand.Length >= 10 && DateTime.TryParseExact(cand[..10], dateFormats, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d1))
+                {
+                    ordDateStr = d1.ToString("yyyy-MM-dd");
+                    break;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(ordDateStr) || string.CompareOrdinal(ordDateStr, RenewalSupplierDebtMinDate) < 0)
+                continue;
+
+            var hasLockedInv = Scalar(c, tx, $"SELECT COUNT(*) FROM invoices WHERE v7_order_id=$o {(hasDeleted ? "AND deleted_at IS NULL" : "")} AND COALESCE(is_locked,0)=1", ("$o", ord.OrdId)) > 0;
+            if (hasLockedInv && !isMainDev)
+                continue;
+
+            if (!ord.RecordDebt)
+            {
+                SyncPartnerOrderSupplierInvoices(c, tx, ord.OrdId, actorId, isMainDev);
+                continue;
+            }
+
+            var ordDateParsed = DateTime.ParseExact(ordDateStr, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var hasExistingPurInv = Scalar(c, tx, $@"
+                SELECT COUNT(*)
+                FROM invoices
+                WHERE v7_order_id = $o
+                  AND invoice_type = 'PURCHASE'
+                  {(hasDeleted ? "AND deleted_at IS NULL" : "")}
+                  AND status <> 'VOID'", ("$o", ord.OrdId)) > 0;
+
+            var hasAllocatedPurPayment = Scalar(c, tx, $@"
+                SELECT COUNT(*)
+                FROM payment_allocations pa
+                JOIN invoices inv ON inv.id = pa.invoice_id
+                WHERE inv.v7_order_id = $o
+                  AND inv.invoice_type = 'PURCHASE'
+                  {(hasDeleted ? "AND inv.deleted_at IS NULL AND pa.deleted_at IS NULL" : "")}", ("$o", ord.OrdId)) > 0;
+
+            var lines = new List<(long LineId, long ProdId, long CurCost, long CurSupId, bool IsCustomCost)>();
+            using (var lq = Cmd(c, tx, $@"
+                SELECT id, product_id, COALESCE(unit_cost_snapshot_vnd, 0), COALESCE(supplier_id, 0), COALESCE(is_custom_cost, 0)
+                FROM v7_order_lines
+                WHERE order_id = $o {(hasDeleted ? "AND deleted_at IS NULL" : "")}
+                ORDER BY id ASC", ("$o", ord.OrdId)))
+            using (var lr = lq.ExecuteReader())
+            {
+                while (lr.Read())
+                {
+                    lines.Add((lr.GetInt64(0), lr.GetInt64(1), lr.GetInt64(2), lr.GetInt64(3), lr.GetInt64(4) == 1));
+                }
+            }
+
+            bool orderCostModified = false;
+            foreach (var ln in lines)
+            {
+                var quote = ResolvePartnerOrderSupplierAndCost(
+                    c, tx, ln.ProdId, ordDateParsed,
+                    ln.CurSupId > 0 ? ln.CurSupId : null,
+                    ord.Installer);
+
+                long nextSupId = ln.CurSupId > 0 ? ln.CurSupId : (quote.SupplierId ?? 0);
+                long nextCost = ln.CurCost;
+
+                bool belongsToRecalcGroup = false;
+                if (recalculateSupplierGroupId is > 0 && nextSupId > 0)
+                {
+                    belongsToRecalcGroup = Scalar(c, tx, "SELECT COUNT(*) FROM suppliers WHERE id=$s AND group_id=$g",
+                        ("$s", nextSupId), ("$g", recalculateSupplierGroupId.Value)) > 0;
+                }
+
+                if (!ln.IsCustomCost && !hasAllocatedPurPayment && quote.UnitCostVnd > 0)
+                {
+                    if (ln.CurCost <= 0 || !hasExistingPurInv || (belongsToRecalcGroup && quote.UnitCostVnd != ln.CurCost))
+                    {
+                        nextCost = quote.UnitCostVnd;
+                    }
+                }
+
+                if (nextSupId != ln.CurSupId || nextCost != ln.CurCost)
+                {
+                    Exec(c, tx, "UPDATE v7_order_lines SET supplier_id=$sup, unit_cost_snapshot_vnd=$cost WHERE id=$lid",
+                        ("$sup", nextSupId > 0 ? nextSupId : null), ("$cost", nextCost), ("$lid", ln.LineId));
+                    if (nextCost != ln.CurCost)
+                        orderCostModified = true;
+                }
+            }
+
+            if (orderCostModified)
+            {
+                var newHeaderCost = Scalar(c, tx, $"SELECT COALESCE(SUM(unit_cost_snapshot_vnd * quantity), 0) FROM v7_order_lines WHERE order_id=$o {(hasDeleted ? "AND deleted_at IS NULL" : "")}", ("$o", ord.OrdId));
+                Exec(c, tx, "UPDATE v7_orders SET unit_cost_snapshot_vnd=$cost WHERE id=$o", ("$cost", newHeaderCost), ("$o", ord.OrdId));
+            }
+
+            var created = SyncPartnerOrderSupplierInvoices(c, tx, ord.OrdId, actorId, isMainDev);
             invoicesCreated += created;
             ordersSynced++;
         }

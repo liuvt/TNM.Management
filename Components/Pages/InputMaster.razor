@@ -2693,8 +2693,8 @@ else
                     var (syncedOrds, createdInvs) = Db.SyncHistoricalRenewalSupplierDebt(savedGroupId, actor);
                     CloseEditor();Reload();selected.Clear();
                     message = createdInvs > 0
-                        ? $"Đã lưu bảng giá NCC & tự động sinh +{createdInvs} chứng từ công nợ gia hạn NCC (đồng bộ {syncedOrds} đơn từ T11/2026 trở đi)."
-                        : $"Đã lưu bảng giá NCC thành công (đã đối soát đồng bộ {syncedOrds} đơn gia hạn từ T11/2026 trở đi).";
+                        ? $"Đã lưu bảng giá NCC & tự động sinh +{createdInvs} chứng từ công nợ NCC (đồng bộ {syncedOrds} đơn Hãng lắp / Gia hạn từ T11/2026 trở đi)."
+                        : $"Đã lưu bảng giá NCC thành công (đã đối soát đồng bộ {syncedOrds} đơn Hãng lắp / Gia hạn từ T11/2026 trở đi).";
                     return;
                 }
                 case "sale-prices":if(editingId.HasValue)Catalog.UpdateCustomerGroupPrice(actor,editingId.Value,targetCustomerGroupId,productId,standard,installed,renewal,effective);else Catalog.SetCustomerGroupPrice(actor,targetCustomerGroupId,productId,standard,installed,renewal,effective);break;

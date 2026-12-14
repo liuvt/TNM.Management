@@ -1406,7 +1406,22 @@ public sealed class DemoDb
                         var hasActiveAct = N(c,t,"SELECT COUNT(*) FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL", ("$sid", existing.Id)) > 0;
                         if (hasActiveAct)
                         {
-                            if (alreadyReceived || isReturnSup)
+                            var hasLockedOrPaidPartnerOrderPur = N(c,t,@"SELECT COUNT(*)
+                                FROM invoices i
+                                WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
+                                  AND i.deleted_at IS NULL
+                                  AND i.status <> 'VOID'
+                                  AND (
+                                      COALESCE(i.is_locked, 0) = 1
+                                      OR COALESCE(i.offset_vnd, 0) > 0
+                                      OR EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.invoice_id = i.id AND pa.deleted_at IS NULL)
+                                  )
+                                  AND i.v7_order_id IN (
+                                      SELECT v7_order_id FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL AND v7_order_id IS NOT NULL
+                                      UNION
+                                      SELECT order_id FROM v7_order_lines WHERE stock_unit_id=$sid AND deleted_at IS NULL
+                                  )", ("$sid", existing.Id)) > 0;
+                            if (alreadyReceived || hasLockedOrPaidPartnerOrderPur || isReturnSup)
                             {
                                 skippedInstalled.Add(imei);
                                 continue;
@@ -1460,6 +1475,9 @@ public sealed class DemoDb
                                         Exec(c,t,"UPDATE v7_stock_effects SET order_id=$o, deleted_at=NULL, deleted_by=NULL WHERE id=$id", ("$o",linkedOrdId),("$id",effId));
                                     else
                                         Exec(c,t,"INSERT INTO v7_stock_effects(order_id,stock_unit_id) VALUES($o,$s)", ("$o",linkedOrdId),("$s",stockId));
+
+                                    // Chốt chống trùng công nợ NCC: Khi đơn đã chuyển sang deduct_stock=1 (nhập vào lô NK- kho nội bộ), tự động thu hồi chứng từ LNCC- lẻ chưa thanh toán trên đơn đó
+                                    GroupPriceResolver.SyncPartnerOrderSupplierInvoices(c, t, linkedOrdId, ActorId, IsMainDeveloper(c, t, ActorId));
                                 }
                             }
 
@@ -1487,7 +1505,7 @@ public sealed class DemoDb
             }
             if (importedCount == 0 && skippedInstalled.Count > 0)
             {
-                throw new InvalidOperationException($"Tất cả {skippedInstalled.Count} mã IMEI đã tồn tại ở trạng thái Đã lắp đặt / Kích hoạt ({string.Join(", ", skippedInstalled.Take(5))}{(skippedInstalled.Count > 5 ? "..." : "")}).");
+                throw new InvalidOperationException($"Tất cả {skippedInstalled.Count} mã IMEI đã tồn tại ở trạng thái Đã lắp đặt / Kích hoạt và đã ghi nhận công nợ NCC ({string.Join(", ", skippedInstalled.Take(5))}{(skippedInstalled.Count > 5 ? "..." : "")}).");
             }
             if (!isReturnSup && resolvedSup > 0 && cost * importedCount > 0)
             {
@@ -4939,6 +4957,7 @@ public sealed class DemoDb
                     WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
                       AND i.invoice_no NOT LIKE 'NK-NCC%-T__'
                       AND i.invoice_no NOT LIKE 'GNCC-%'
+                      AND i.invoice_no NOT LIKE 'LNCC-%'
                       AND i.v7_order_id IS NULL AND i.renewal_id IS NULL
                       AND il.product_id=$prod
                       AND i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.status<>'VOID'",
@@ -4955,6 +4974,7 @@ public sealed class DemoDb
                         WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
                           AND i.invoice_no NOT LIKE 'NK-NCC%-T__'
                           AND i.invoice_no NOT LIKE 'GNCC-%'
+                          AND i.invoice_no NOT LIKE 'LNCC-%'
                           AND i.v7_order_id IS NULL AND i.renewal_id IS NULL
                           AND i.supplier_id=$sup AND il.product_id=$prod
                           AND i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.status<>'VOID'",
@@ -5004,6 +5024,7 @@ public sealed class DemoDb
                     WHERE i.invoice_type IN ('PURCHASE','SUPPLIER')
                       AND i.invoice_no NOT LIKE 'NK-NCC%-T__'
                       AND i.invoice_no NOT LIKE 'GNCC-%'
+                      AND i.invoice_no NOT LIKE 'LNCC-%'
                       AND i.v7_order_id IS NULL AND i.renewal_id IS NULL
                       AND il.product_id=$prod
                       AND i.deleted_at IS NULL AND il.deleted_at IS NULL AND i.status<>'VOID'",
@@ -5129,9 +5150,16 @@ public sealed class DemoDb
 
             // 4. Đồng bộ an toàn công nợ gia hạn trả NCC (GNCC-... · PURCHASE) cho các Đơn gia hạn GH7 từ kỳ T11/2026 trở đi (>= 2026-11-01)
             //    Tuyệt đối bỏ qua <= 2026-10-31 để bảo toàn chứng từ chốt đầu kỳ T10 của Kế toán
+            var isMainRecon = IsMainDeveloper(c, t, ActorId);
             var (_, renSupCreated) = GroupPriceResolver.SyncHistoricalRenewalSupplierDebt(
-                c, t, recalculateSupplierGroupId: null, actorId: ActorId, isMainDev: IsMainDeveloper(c, t, ActorId));
+                c, t, recalculateSupplierGroupId: null, actorId: ActorId, isMainDev: isMainRecon);
             purchaseCreated += renSupCreated;
+
+            // 5. Đồng bộ an toàn công nợ Phải trả NCC (LNCC-... · PURCHASE) cho các Đơn lắp đặt / Thương mại (SO7 / TM7)
+            //    chọn chế độ Hãng / NCC đi lắp & Không trừ tồn kho từ kỳ T11/2026 trở đi (>= 2026-11-01)
+            var (_, partnerSupCreated) = GroupPriceResolver.SyncHistoricalPartnerOrderSupplierDebt(
+                c, t, recalculateSupplierGroupId: null, actorId: ActorId, isMainDev: isMainRecon);
+            purchaseCreated += partnerSupCreated;
 
             if (purchaseCreated + saleCreated + renewalCreated + serviceCreated > 0)
             {
@@ -5149,8 +5177,13 @@ public sealed class DemoDb
         using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
         try
         {
-            return Tx((c, t) => GroupPriceResolver.SyncHistoricalRenewalSupplierDebt(
-                c, t, recalculateSupplierGroupId, effActor, IsMainDeveloper(c, t, effActor)));
+            return Tx((c, t) =>
+            {
+                var isMain = IsMainDeveloper(c, t, effActor);
+                var ren = GroupPriceResolver.SyncHistoricalRenewalSupplierDebt(c, t, recalculateSupplierGroupId, effActor, isMain);
+                var part = GroupPriceResolver.SyncHistoricalPartnerOrderSupplierDebt(c, t, recalculateSupplierGroupId, effActor, isMain);
+                return (ren.OrdersSynced + part.OrdersSynced, ren.InvoicesCreated + part.InvoicesCreated);
+            });
         }
         finally
         {

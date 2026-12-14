@@ -1311,7 +1311,7 @@ else
                 </label>
                 <label style="grid-column:span 2">Tìm kiếm (Tên đối tác / Số chứng từ / Mã đơn / IMEI / Biển số)
                     <div style="display:flex;gap:6px">
-                        <input @bind="debtSearch" @bind:event="oninput" @bind:after="() => debtPager.Reset()" placeholder="Nhập tên đối tác, mã chứng từ HD-/NK-/GH-/GNCC-..." />
+                        <input @bind="debtSearch" @bind:event="oninput" @bind:after="() => debtPager.Reset()" placeholder="Nhập tên đối tác, mã chứng từ HD-/NK-/LNCC-/GH-/GNCC-..." />
                         @if (debtCategoryFilter != "ALL" || debtStatusFilter != "ALL" || finFromDate.HasValue || finToDate.HasValue || !string.IsNullOrWhiteSpace(debtSearch))
                         {
                             <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetDebtFilters">✕ Xóa lọc</button>
