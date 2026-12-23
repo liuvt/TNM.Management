@@ -1041,7 +1041,10 @@ else
                     ⚠️ Sắp hết hạn ≤ 30 ngày
                 </button>
                 <button type="button" class="btn btn-sm @(devScopeMode == "OVERDUE" ? "" : "secondary")" data-confirm="none" @onclick='() => SetDeviceScopeMode("OVERDUE")'>
-                    🔴 Đã quá hạn
+                    🔴 Hết hạn
+                </button>
+                <button type="button" class="btn btn-sm @(devScopeMode == "CANCELLED_RENEWAL" ? "" : "secondary")" data-confirm="none" @onclick='() => SetDeviceScopeMode("CANCELLED_RENEWAL")'>
+                    🚫 Hủy gia hạn (@allDevices.Count(x => x.IsRenewalCancelled))
                 </button>
                 <button type="button" class="btn btn-sm @(devScopeMode == "PRE_DECLARED" ? "" : "secondary")" data-confirm="none" @onclick='() => SetDeviceScopeMode("PRE_DECLARED")'>
                     ⏳ Xe khai báo chờ lắp
@@ -2697,12 +2700,14 @@ else
 
             if (devScopeMode == "PRE_DECLARED")
                 q = q.Where(d => d.IsPreDeclared);
+            else if (devScopeMode == "CANCELLED_RENEWAL")
+                q = q.Where(d => !d.IsPreDeclared && d.IsRenewalCancelled);
             else if (devScopeMode == "DUE_30")
-                q = q.Where(d => !d.IsPreDeclared && d.Status != "DISABLED" && d.Status != "LOCKED" && DaysToExpiry(d) is >= 0 and <= 30);
+                q = q.Where(d => !d.IsPreDeclared && !d.IsRenewalCancelled && d.Status != "DISABLED" && d.Status != "LOCKED" && DaysToExpiry(d) is >= 0 and <= 30);
             else if (devScopeMode == "OVERDUE")
-                q = q.Where(d => !d.IsPreDeclared && d.Status != "DISABLED" && d.Status != "LOCKED" && DaysToExpiry(d) < 0);
+                q = q.Where(d => !d.IsPreDeclared && !d.IsRenewalCancelled && d.Status != "DISABLED" && d.Status != "LOCKED" && DaysToExpiry(d) < 0);
             else if (devScopeMode == "EXPIRY_PERIOD")
-                q = q.Where(d => !d.IsPreDeclared && d.Status != "DISABLED" && d.Status != "LOCKED");
+                q = q.Where(d => !d.IsPreDeclared && !d.IsRenewalCancelled && d.Status != "DISABLED" && d.Status != "LOCKED");
 
             if (selectedPartnerCustomerId > 0)
                 q = q.Where(d => d.CustomerId == selectedPartnerCustomerId);
@@ -2756,9 +2761,9 @@ else
             .ThenBy(g => g.Key)
             .Select(g =>
             {
-                var ok = g.Count(d => !d.IsPreDeclared && d.Status == "ACTIVE" && DaysToExpiry(d) > 30);
-                var due30 = g.Count(d => !d.IsPreDeclared && d.Status == "ACTIVE" && DaysToExpiry(d) is >= 0 and <= 30);
-                var overdue = g.Count(d => !d.IsPreDeclared && d.Status == "ACTIVE" && DaysToExpiry(d) < 0);
+                var ok = g.Count(d => !d.IsPreDeclared && !d.IsRenewalCancelled && d.Status == "ACTIVE" && DaysToExpiry(d) > 30);
+                var due30 = g.Count(d => !d.IsPreDeclared && !d.IsRenewalCancelled && d.Status == "ACTIVE" && DaysToExpiry(d) is >= 0 and <= 30);
+                var overdue = g.Count(d => !d.IsPreDeclared && !d.IsRenewalCancelled && d.Status == "ACTIVE" && DaysToExpiry(d) < 0);
                 var other = g.Count() - ok - due30 - overdue;
                 return new DevicePartnerSummaryRow(
                     g.Key,
@@ -2767,8 +2772,8 @@ else
                     due30,
                     overdue,
                     other,
-                    g.Sum(x => x.RenewalPriceVnd),
-                    overdue > 0 ? $"Cần ưu tiên gia hạn {overdue} xe quá hạn" : "Ổn định");
+                    g.Where(x => !x.IsRenewalCancelled).Sum(x => x.RenewalPriceVnd),
+                    overdue > 0 ? $"Cần ưu tiên gia hạn {overdue} xe hết hạn" : "Ổn định");
             }).ToList();
 
     private void GoToRenewOrder(long activationId) =>
@@ -3149,7 +3154,7 @@ else
         var sumHeaders = new[]
         {
             "STT", "Đối tác / Khách hàng / HTX", "Tổng số xe", "Còn hạn (> 30 ngày)", "Sắp hết hạn (≤ 30 ngày)",
-            "Đã quá hạn", "Chờ lắp / Đã khóa", "Dự kiến phí GH 12T (VND)", "Ghi chú"
+            "Hết hạn", "Chờ lắp / Hủy GH / Đã khóa", "Dự kiến phí GH 12T (VND)", "Ghi chú"
         };
         var sumRows = new List<object?[]>(devSums.Count + 1);
         for (var i = 0; i < devSums.Count; i++)
@@ -3168,21 +3173,26 @@ else
         {
             "STT", "Biển số xe", "Số khung (VIN)", "Số IMEI", "Dòng thiết bị", "Mã SP", "Đối tác / HTX",
             "Chủ xe", "SĐT chủ xe", "NV bán hàng", "Mã đơn lắp", "Mã đơn GH gần nhất",
-            "Ngày kích hoạt", "Ngày hết hạn", "Số ngày còn lại / quá hạn", "Số lần GH", "Phí GH 12T chuẩn (VND)", "Ghi chú"
+            "Ngày kích hoạt", "Ngày hết hạn", "Trạng thái / Số ngày", "Lý do hủy", "Thời gian hủy gia hạn", "Số lần GH", "Phí GH 12T chuẩn (VND)", "Ghi chú"
         };
         var detRows = devList.Select((d, idx) =>
         {
             var days = DaysToExpiry(d);
             var statusTxt = d.IsPreDeclared
                 ? "Chờ gắn IMEI"
-                : (days < 0 ? $"Quá hạn {Math.Abs(days)} ngày" : $"Còn {days} ngày");
+                : d.IsRenewalCancelled
+                    ? "Hủy gia hạn"
+                    : (days < 0 ? $"Hết hạn {Math.Abs(days)} ngày" : $"Còn {days} ngày");
             return new object?[]
             {
                 idx + 1, d.Plate, d.VinNo, d.DisplayImei, ExcelExporter.FormatFriendlyDeviceName(d.DeviceTypeLabel, d.Sku), d.Sku,
                 ResolvePartnerName(d), ResolveOwnerDisplay(d), d.OwnerPhone, d.SellerName,
                 d.OrderCode, d.LastRenewalOrderCode,
                 ExcelExporter.FormatDateDdMmYyyy(d.ActivatedAt), ExcelExporter.FormatDateDdMmYyyy(d.ExpiresAt),
-                statusTxt, d.RenewalCount, d.RenewalPriceVnd, d.Notes
+                statusTxt,
+                d.IsRenewalCancelled ? d.EffectiveCancelReason : "",
+                d.IsRenewalCancelled ? d.CancelledRenewalAtDisplay : "",
+                d.RenewalCount, d.RenewalPriceVnd, d.Notes
             };
         });
 

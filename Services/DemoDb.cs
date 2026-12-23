@@ -449,6 +449,58 @@ public sealed class DemoDb
         if (!actCols.Any(x => string.Equals(x, "deleted_summary", StringComparison.OrdinalIgnoreCase)))
             Exec(c, null, "ALTER TABLE activations ADD COLUMN deleted_summary TEXT NOT NULL DEFAULT ''");
 
+        Exec(c, null, @"
+            CREATE TABLE IF NOT EXISTS renewal_cancel_reasons(
+              id INTEGER PRIMARY KEY,
+              code TEXT NOT NULL DEFAULT '',
+              name TEXT NOT NULL,
+              description TEXT NOT NULL DEFAULT '',
+              sort_order INTEGER NOT NULL DEFAULT 10,
+              is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1))
+            );
+            CREATE TABLE IF NOT EXISTS renewal_cancellation_logs(
+              id INTEGER PRIMARY KEY,
+              activation_id INTEGER NOT NULL REFERENCES activations(id) ON DELETE CASCADE,
+              action TEXT NOT NULL DEFAULT 'CANCEL',
+              reason_id INTEGER REFERENCES renewal_cancel_reasons(id),
+              reason_text TEXT NOT NULL DEFAULT '',
+              note TEXT NOT NULL DEFAULT '',
+              occurred_at TEXT NOT NULL DEFAULT (datetime('now','+7 hours')),
+              actor_user_id INTEGER REFERENCES app_users(id)
+            );
+            CREATE INDEX IF NOT EXISTS ix_renewal_cancel_logs_act ON renewal_cancellation_logs(activation_id, id DESC);
+        ");
+
+        if (!actCols.Any(x => string.Equals(x, "is_renewal_cancelled", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE activations ADD COLUMN is_renewal_cancelled INTEGER NOT NULL DEFAULT 0");
+        if (!actCols.Any(x => string.Equals(x, "cancel_reason_id", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE activations ADD COLUMN cancel_reason_id INTEGER REFERENCES renewal_cancel_reasons(id)");
+        if (!actCols.Any(x => string.Equals(x, "cancel_reason", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE activations ADD COLUMN cancel_reason TEXT NOT NULL DEFAULT ''");
+        if (!actCols.Any(x => string.Equals(x, "cancelled_renewal_at", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE activations ADD COLUMN cancelled_renewal_at TEXT NOT NULL DEFAULT ''");
+        if (!actCols.Any(x => string.Equals(x, "cancelled_renewal_by", StringComparison.OrdinalIgnoreCase)))
+            Exec(c, null, "ALTER TABLE activations ADD COLUMN cancelled_renewal_by INTEGER REFERENCES app_users(id)");
+
+        if (N(c, null, "SELECT COUNT(*) FROM renewal_cancel_reasons") == 0)
+        {
+            (string Code, string Name, string Desc, int Order)[] defaultReasons =
+            [
+                ("LY_DO_01", "Xe đã bán / Sang tên đổi chủ", "Khách hàng đã bán xe hoặc chuyển nhượng phương tiện cho chủ mới", 10),
+                ("LY_DO_02", "Xe ngưng hoạt động / Thanh lý xe", "Phương tiện tạm ngưng kinh doanh vận tải hoặc thanh lý", 20),
+                ("LY_DO_03", "Khách chuyển sang đơn vị cung cấp khác", "Khách hàng chuyển dùng thiết bị / dịch vụ của đơn vị khác", 30),
+                ("LY_DO_04", "Thiết bị hư hỏng / Tháo thiết bị", "Thiết bị hỏng không sửa chữa hoặc khách yêu cầu tháo thiết bị", 40),
+                ("LY_DO_05", "Khách không liên lạc được / Từ chối gia hạn", "Liên hệ nhiều lần không phản hồi hoặc khách từ chối gia hạn", 50),
+                ("LY_DO_06", "Thay thế sang thiết bị / IMEI mới", "Phương tiện đã lắp thiết bị IMEI mới thay thế thiết bị cũ", 60)
+            ];
+            foreach (var dr in defaultReasons)
+            {
+                Exec(c, null, @"INSERT INTO renewal_cancel_reasons(code,name,description,sort_order,is_active)
+                    VALUES($c,$n,$d,$s,1)",
+                    ("$c", dr.Code), ("$n", dr.Name), ("$d", dr.Desc), ("$s", dr.Order));
+            }
+        }
+
         var prodCols = Query(c, "PRAGMA table_info(products)", r => S(r, 1));
         if (!prodCols.Any(x => string.Equals(x, "standard_price_vnd", StringComparison.OrdinalIgnoreCase)))
         {
@@ -1659,7 +1711,7 @@ public sealed class DemoDb
           JOIN stock_units u ON u.id=a.stock_unit_id
           JOIN products p ON p.id=a.product_id
           JOIN customers c ON c.id=a.customer_id
-          WHERE a.deleted_at IS NULL AND COALESCE(a.status,'ACTIVE')='ACTIVE'",
+          WHERE a.deleted_at IS NULL AND COALESCE(a.is_pre_declared,0)=0 AND COALESCE(a.is_renewal_cancelled,0)=0 AND COALESCE(a.status,'ACTIVE')='ACTIVE'",
           r => S(r, 0));
         var due10 = 0;
         foreach (var exp in dates)
@@ -1684,7 +1736,7 @@ public sealed class DemoDb
           JOIN stock_units u ON u.id=a.stock_unit_id
           JOIN products p ON p.id=a.product_id
           JOIN customers c ON c.id=a.customer_id
-          WHERE a.deleted_at IS NULL AND COALESCE(a.is_pre_declared,0)=0 AND COALESCE(a.status,'ACTIVE')='ACTIVE'",
+          WHERE a.deleted_at IS NULL AND COALESCE(a.is_pre_declared,0)=0 AND COALESCE(a.is_renewal_cancelled,0)=0 AND COALESCE(a.status,'ACTIVE')='ACTIVE'",
           r => S(r, 0));
         var count = 0;
         foreach (var exp in dates)
@@ -1734,12 +1786,25 @@ public sealed class DemoDb
           COALESCE(a.is_pre_declared, 0),
           COALESCE((SELECT ro.code FROM renewals r4 JOIN v7_orders ro ON ro.id=r4.v7_order_id WHERE r4.activation_id=a.id AND r4.deleted_at IS NULL AND ro.deleted_at IS NULL ORDER BY r4.id DESC LIMIT 1), ''),
           a.v7_order_id,
-          COALESCE(NULLIF(a.notes,''), o.notes, '')
+          COALESCE(NULLIF(a.notes,''), o.notes, ''),
+          COALESCE(a.is_renewal_cancelled, 0),
+          a.cancel_reason_id,
+          CASE WHEN COALESCE(a.is_renewal_cancelled, 0) = 1 THEN COALESCE(a.cancel_reason, '') ELSE '' END,
+          CASE WHEN COALESCE(a.is_renewal_cancelled, 0) = 1 THEN COALESCE(a.cancelled_renewal_at, '') ELSE '' END,
+          CASE
+            WHEN COALESCE(a.is_renewal_cancelled, 0) = 1 THEN
+              CASE
+                WHEN cbu.id IS NULL OR LOWER(COALESCE(cbu.username,''))='vanlt_it' THEN 'Hệ thống / Quản trị'
+                ELSE COALESCE(NULLIF(TRIM(cbu.display_name),''), cbu.username)
+              END
+            ELSE ''
+          END
           FROM activations a JOIN stock_units u ON u.id=a.stock_unit_id
           JOIN products p ON p.id=a.product_id
           JOIN customers c ON c.id=a.customer_id
           LEFT JOIN v7_orders o ON o.id=a.v7_order_id AND o.deleted_at IS NULL
           LEFT JOIN v7_sellers sl ON sl.id=COALESCE(a.seller_id, o.seller_record_id, c.seller_id)
+          LEFT JOIN app_users cbu ON cbu.id=a.cancelled_renewal_by
           WHERE a.deleted_at IS NULL
           ORDER BY CASE WHEN COALESCE(a.is_pre_declared,0)=1 THEN 0 ELSE 1 END, a.expires_at",
           r => (
@@ -1750,7 +1815,12 @@ public sealed class DemoDb
               DevLabel: S(r,14), Agency: S(r,15), Owner: S(r,16), Phone: S(r,17),
               Status: S(r,18), LastRen: S(r,19), RenCnt: L(r,20),
               PreDec: L(r,21) == 1, LastRenOrd: S(r,22), OrdId: r.IsDBNull(23) ? (long?)null : L(r,23),
-              Notes: S(r,24)));
+              Notes: S(r,24),
+              RenCancelled: L(r,25) == 1,
+              CancelReasonId: r.IsDBNull(26) ? (long?)null : L(r,26),
+              CancelReason: S(r,27),
+              CancelledAt: S(r,28),
+              CancelledBy: S(r,29)));
 
         var result = new List<DeviceVm>(rawRows.Count);
         foreach (var x in rawRows)
@@ -1759,7 +1829,9 @@ public sealed class DemoDb
                 x.ActId, x.Imei, x.Sku, x.CustName, x.Plate, x.ActAt, x.ExpAt, x.CustId, x.ProdId,
                 x.Vin, x.OrdCode, x.Contact, x.SellerId, x.SellerName,
                 x.DevLabel, x.Agency, x.Owner, x.Phone, x.Status, x.LastRen, x.RenCnt,
-                LookupRenewal(x.CustId, x.ProdId), x.PreDec, x.LastRenOrd, x.OrdId, x.Notes));
+                LookupRenewal(x.CustId, x.ProdId), x.PreDec, x.LastRenOrd, x.OrdId, x.Notes,
+                x.RenCancelled, x.CancelReasonId, x.RenCancelled ? x.CancelReason : "",
+                x.RenCancelled ? x.CancelledAt : "", x.RenCancelled ? x.CancelledBy : ""));
         }
         return result;
     }
@@ -2014,6 +2086,13 @@ public sealed class DemoDb
                     ("$notes", notes is not null ? effNotes : null),
                     ("$actor", effActor > 0 ? effActor : null),
                     ("$id", activationId));
+
+                if (!cur.IsPreDeclared && expDate.Date >= DateTime.Today)
+                {
+                    Exec(c, t, @"UPDATE activations
+                        SET is_renewal_cancelled=0, cancel_reason_id=NULL, cancel_reason='', cancelled_renewal_at='', cancelled_renewal_by=NULL
+                        WHERE id=$id AND COALESCE(is_renewal_cancelled,0)=1", ("$id", activationId));
+                }
 
                 // Đồng bộ hạn mới (new_expiry) của đợt gia hạn gần nhất chưa khóa sổ nếu sửa ngày hết hạn
                 var latestRenewalId = N(c, t, @"SELECT COALESCE((SELECT r.id FROM renewals r
@@ -2471,6 +2550,329 @@ public sealed class DemoDb
         });
         if (unlocked > 0) NotifyDevicesChanged();
         return unlocked;
+    }
+
+    public List<RenewalCancelReasonVm> RenewalCancelReasons(bool includeInactive = true)
+    {
+        using var c = Open();
+        var cols = Query(c, "PRAGMA table_info(renewal_cancel_reasons)", r => S(r, 1));
+        if (cols.Count == 0) return [];
+        var hasDel = cols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase));
+        var whereSql = $"WHERE 1=1 {(hasDel ? "AND r.deleted_at IS NULL" : "")} {(includeInactive ? "" : "AND COALESCE(r.is_active,1)=1")}";
+        return Query(c, $@"
+            SELECT r.id,
+                   COALESCE(r.code, ''),
+                   r.name,
+                   COALESCE(r.description, ''),
+                   COALESCE(r.sort_order, 10),
+                   COALESCE(r.is_active, 1),
+                   (SELECT COUNT(*) FROM activations a
+                    WHERE a.deleted_at IS NULL
+                      AND COALESCE(a.is_renewal_cancelled, 0) = 1
+                      AND (a.cancel_reason_id = r.id OR (a.cancel_reason_id IS NULL AND LOWER(TRIM(COALESCE(a.cancel_reason,''))) LIKE LOWER(TRIM(r.name)) || '%')))
+            FROM renewal_cancel_reasons r
+            {whereSql}
+            ORDER BY COALESCE(r.is_active,1) DESC, COALESCE(r.sort_order,10) ASC, r.id ASC",
+            r => new RenewalCancelReasonVm(
+                L(r, 0),
+                S(r, 1),
+                S(r, 2),
+                S(r, 3),
+                (int)L(r, 4),
+                L(r, 5) == 1,
+                L(r, 6)));
+    }
+
+    public long SaveRenewalCancelReason(long? id, string name, string description = "", int sortOrder = 10, bool isActive = true, long actorId = 0)
+    {
+        var cleanName = (name ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanName))
+            throw new InvalidOperationException("Vui lòng nhập nội dung Lý do hủy gia hạn.");
+        var cleanDesc = (description ?? "").Trim();
+        var effSort = Math.Clamp(sortOrder, 1, 9999);
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
+        try
+        {
+            return Tx((c, t) =>
+            {
+                var cols = QueryAny(c, t, "PRAGMA table_info(renewal_cancel_reasons)", r => S(r, 1));
+                var hasDel = cols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase));
+                var delCond = hasDel ? "AND deleted_at IS NULL" : "";
+
+                if (id is > 0)
+                {
+                    var oldRow = QueryTx(c, t, $"SELECT id, name FROM renewal_cancel_reasons WHERE id=$id {delCond}",
+                        r => (Id: L(r, 0), Name: S(r, 1)), ("$id", id.Value)).SingleOrDefault();
+                    if (oldRow.Id == 0)
+                        throw new InvalidOperationException("Không tìm thấy lý do hủy gia hạn cần cập nhật.");
+                    if (N(c, t, $"SELECT COUNT(*) FROM renewal_cancel_reasons WHERE LOWER(TRIM(name))=LOWER($n) AND id<>$id {delCond}", ("$n", cleanName), ("$id", id.Value)) > 0)
+                        throw new InvalidOperationException($"Lý do '{cleanName}' đã tồn tại trong danh mục.");
+
+                    Exec(c, t, @"UPDATE renewal_cancel_reasons
+                        SET name=$n, description=$d, sort_order=$s, is_active=$act
+                        WHERE id=$id",
+                        ("$n", cleanName), ("$d", cleanDesc), ("$s", effSort), ("$act", isActive ? 1 : 0), ("$id", id.Value));
+
+                    // Nếu đổi tên lý do gốc, đồng bộ phần tên lý do trên các thiết bị đang dùng mã lý do này (giữ nguyên hậu tố ghi chú nếu có)
+                    if (!string.Equals(oldRow.Name, cleanName, StringComparison.Ordinal))
+                    {
+                        Exec(c, t, @"UPDATE activations
+                            SET cancel_reason = CASE
+                                WHEN cancel_reason = $old THEN $new
+                                WHEN cancel_reason LIKE $old || ' — %' THEN $new || SUBSTR(cancel_reason, LENGTH($old) + 1)
+                                ELSE cancel_reason END
+                            WHERE cancel_reason_id = $id AND COALESCE(is_renewal_cancelled, 0) = 1 AND deleted_at IS NULL",
+                            ("$old", oldRow.Name), ("$new", cleanName), ("$id", id.Value));
+                    }
+
+                    Log(c, t, "SAVE_CANCEL_REASON", "RENEWAL_CANCEL_REASON", id.Value,
+                        $"Cập nhật lý do hủy gia hạn #{id.Value}: '{oldRow.Name}' → '{cleanName}' ({(isActive ? "Đang dùng" : "Ngừng dùng")})");
+                    return id.Value;
+                }
+                else
+                {
+                    if (N(c, t, $"SELECT COUNT(*) FROM renewal_cancel_reasons WHERE LOWER(TRIM(name))=LOWER($n) {delCond}", ("$n", cleanName)) > 0)
+                        throw new InvalidOperationException($"Lý do '{cleanName}' đã tồn tại trong danh mục.");
+
+                    var seq = N(c, t, "SELECT COALESCE(MAX(id), 0) + 1 FROM renewal_cancel_reasons");
+                    var code = $"LY_DO_{seq:D2}";
+                    Exec(c, t, @"INSERT INTO renewal_cancel_reasons(code,name,description,sort_order,is_active)
+                        VALUES($c,$n,$d,$s,$act)",
+                        ("$c", code), ("$n", cleanName), ("$d", cleanDesc), ("$s", effSort), ("$act", isActive ? 1 : 0));
+                    var newId = N(c, t, "SELECT last_insert_rowid()");
+                    Log(c, t, "SAVE_CANCEL_REASON", "RENEWAL_CANCEL_REASON", newId,
+                        $"Thêm mới lý do hủy gia hạn #{newId}: '{cleanName}'");
+                    return newId;
+                }
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string CancelDeviceRenewal(long activationId, long reasonId, string? extraNote = null, long actorId = 0)
+    {
+        if (activationId <= 0)
+            throw new InvalidOperationException("Không xác định được thiết bị cần hủy gia hạn.");
+        if (reasonId <= 0)
+            throw new InvalidOperationException("Vui lòng chọn Lý do hủy gia hạn.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
+        try
+        {
+            var msg = Tx((c, t) =>
+            {
+                var dev = QueryTx(c, t, @"SELECT a.id, u.imei, COALESCE(a.plate_no,''), COALESCE(a.expires_at,''),
+                        COALESCE(a.is_pre_declared, 0), COALESCE(a.is_renewal_cancelled, 0), COALESCE(a.cancel_reason, ''),
+                        COALESCE(NULLIF(a.agency_name,''), cu.name, '')
+                    FROM activations a
+                    JOIN stock_units u ON u.id = a.stock_unit_id
+                    LEFT JOIN customers cu ON cu.id = a.customer_id
+                    WHERE a.id = $id AND a.deleted_at IS NULL",
+                    r => (Id: L(r, 0), Imei: S(r, 1), Plate: S(r, 2), ExpiresAt: S(r, 3),
+                          PreDec: L(r, 4) == 1, AlreadyCancelled: L(r, 5) == 1, OldReason: S(r, 6), CustName: S(r, 7)),
+                    ("$id", activationId)).SingleOrDefault();
+                if (dev.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy hồ sơ thiết bị.");
+                if (dev.PreDec)
+                    throw new InvalidOperationException("Hồ sơ xe mới khai báo chờ lắp đặt không thuộc diện hủy gia hạn.");
+
+                if (!dev.AlreadyCancelled)
+                {
+                    if (!DateTime.TryParse(dev.ExpiresAt, out var expDt) || (expDt.Date - DateTime.Today).Days >= 0)
+                        throw new InvalidOperationException("Chỉ thực hiện Hủy gia hạn đối với thiết bị đã Hết hạn.");
+                }
+
+                var reason = QueryTx(c, t, "SELECT id, name FROM renewal_cancel_reasons WHERE id=$rid",
+                    r => (Id: L(r, 0), Name: S(r, 1)), ("$rid", reasonId)).SingleOrDefault();
+                if (reason.Id == 0)
+                    throw new InvalidOperationException("Lý do hủy gia hạn đã chọn không hợp lệ.");
+
+                var cleanExtra = (extraNote ?? "").Trim();
+                var fullReasonText = string.IsNullOrWhiteSpace(cleanExtra)
+                    ? reason.Name.Trim()
+                    : $"{reason.Name.Trim()} — {cleanExtra}";
+                var nowVnSql = VnDateTimeHelper.NowSql();
+
+                Exec(c, t, @"UPDATE activations
+                    SET is_renewal_cancelled = 1,
+                        cancel_reason_id = $rid,
+                        cancel_reason = $rtxt,
+                        cancelled_renewal_at = $at,
+                        cancelled_renewal_by = $actor,
+                        updated_at = datetime('now'),
+                        updated_by = $actor
+                    WHERE id = $id",
+                    ("$rid", reason.Id),
+                    ("$rtxt", fullReasonText),
+                    ("$at", nowVnSql),
+                    ("$actor", effActor > 0 ? effActor : null),
+                    ("$id", activationId));
+
+                Exec(c, t, @"INSERT INTO renewal_cancellation_logs(activation_id,action,reason_id,reason_text,note,occurred_at,actor_user_id)
+                    VALUES($a,$act,$rid,$rtxt,$note,$at,$actor)",
+                    ("$a", activationId),
+                    ("$act", dev.AlreadyCancelled ? "UPDATE_REASON" : "CANCEL"),
+                    ("$rid", reason.Id),
+                    ("$rtxt", fullReasonText),
+                    ("$note", cleanExtra),
+                    ("$at", nowVnSql),
+                    ("$actor", effActor > 0 ? effActor : null));
+
+                var devTitle = string.IsNullOrWhiteSpace(dev.Plate) ? dev.Imei : $"{dev.Plate} · {dev.Imei}";
+                Log(c, t, "CANCEL_RENEWAL", "ACTIVATION", activationId,
+                    dev.AlreadyCancelled
+                        ? $"Cập nhật lý do hủy gia hạn thiết bị {devTitle} ({dev.CustName}): '{dev.OldReason}' → '{fullReasonText}'"
+                        : $"Hủy gia hạn thiết bị {devTitle} ({dev.CustName} · Hết hạn: {dev.ExpiresAt}) — Lý do: {fullReasonText}");
+
+                return dev.AlreadyCancelled
+                    ? $"Đã cập nhật lý do hủy gia hạn cho thiết bị {devTitle}: {fullReasonText}."
+                    : $"Đã chuyển thiết bị {devTitle} sang trạng thái Hủy gia hạn — Lý do: {fullReasonText}.";
+            });
+
+            NotifyDevicesChanged();
+            return msg;
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public string RestoreCancelledDeviceRenewal(long activationId, string? note = null, long actorId = 0)
+    {
+        if (activationId <= 0)
+            throw new InvalidOperationException("Không xác định được thiết bị cần khôi phục gia hạn.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
+        try
+        {
+            var msg = Tx((c, t) =>
+            {
+                var dev = QueryTx(c, t, @"SELECT a.id, u.imei, COALESCE(a.plate_no,''), COALESCE(a.is_renewal_cancelled,0), COALESCE(a.cancel_reason,''), COALESCE(NULLIF(a.agency_name,''), cu.name, '')
+                    FROM activations a
+                    JOIN stock_units u ON u.id = a.stock_unit_id
+                    LEFT JOIN customers cu ON cu.id = a.customer_id
+                    WHERE a.id = $id AND a.deleted_at IS NULL",
+                    r => (Id: L(r, 0), Imei: S(r, 1), Plate: S(r, 2), Cancelled: L(r, 3) == 1, OldReason: S(r, 4), CustName: S(r, 5)),
+                    ("$id", activationId)).SingleOrDefault();
+                if (dev.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy hồ sơ thiết bị.");
+                if (!dev.Cancelled)
+                    throw new InvalidOperationException("Thiết bị này hiện không ở trạng thái Hủy gia hạn.");
+
+                var cleanNote = (note ?? "").Trim();
+                var nowVnSql = VnDateTimeHelper.NowSql();
+
+                Exec(c, t, @"UPDATE activations
+                    SET is_renewal_cancelled = 0,
+                        cancel_reason_id = NULL,
+                        cancel_reason = '',
+                        cancelled_renewal_at = '',
+                        cancelled_renewal_by = NULL,
+                        updated_at = datetime('now'),
+                        updated_by = $actor
+                    WHERE id = $id",
+                    ("$actor", effActor > 0 ? effActor : null),
+                    ("$id", activationId));
+
+                Exec(c, t, @"INSERT INTO renewal_cancellation_logs(activation_id,action,reason_id,reason_text,note,occurred_at,actor_user_id)
+                    VALUES($a,'RESTORE',NULL,$old,$note,$at,$actor)",
+                    ("$a", activationId),
+                    ("$old", dev.OldReason),
+                    ("$note", cleanNote),
+                    ("$at", nowVnSql),
+                    ("$actor", effActor > 0 ? effActor : null));
+
+                var devTitle = string.IsNullOrWhiteSpace(dev.Plate) ? dev.Imei : $"{dev.Plate} · {dev.Imei}";
+                Log(c, t, "RESTORE_RENEWAL", "ACTIVATION", activationId,
+                    $"Khôi phục trạng thái chờ gia hạn cho thiết bị {devTitle} ({dev.CustName}) · Gỡ lý do hủy trước đó: '{dev.OldReason}'" + (string.IsNullOrWhiteSpace(cleanNote) ? "" : $" · Ghi chú: {cleanNote}"));
+
+                return $"Đã khôi phục thiết bị {devTitle} về trạng thái Hết hạn (đã xóa trắng Lý do hủy, sẵn sàng lập Đơn gia hạn).";
+            });
+
+            NotifyDevicesChanged();
+            return msg;
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public List<CancelledRenewalLogVm> CancelledRenewalHistory()
+    {
+        using var c = Open();
+        if (N(c, null, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='renewal_cancellation_logs'") == 0)
+            return [];
+        var cols = Query(c, "PRAGMA table_info(renewal_cancellation_logs)", r => S(r, 1));
+        var hasDel = cols.Any(x => string.Equals(x, "deleted_at", StringComparison.OrdinalIgnoreCase));
+        return Query(c, $@"
+            SELECT lg.id,
+                   lg.activation_id,
+                   COALESCE(lg.action, 'CANCEL'),
+                   u.imei,
+                   COALESCE(a.plate_no, ''),
+                   COALESCE(NULLIF(a.device_type_label,''),
+                     CASE WHEN p.sku='SP000001' THEN 'XANHGPS'
+                          WHEN p.sku IN ('DX00002','SP000019') THEN 'NASAGPS'
+                          WHEN p.sku='SP000005' THEN 'TDCGPS'
+                          WHEN p.sku='SP000012' THEN 'AICAM'
+                          WHEN p.sku='SP000006' THEN 'mGPS'
+                          ELSE p.sku END),
+                   p.sku,
+                   COALESCE(NULLIF(a.agency_name,''), cu.name, ''),
+                   COALESCE(a.owner_name, ''),
+                   COALESCE(a.owner_phone, ''),
+                   COALESCE(a.expires_at, ''),
+                   lg.reason_id,
+                   COALESCE(lg.reason_text, ''),
+                   COALESCE(lg.note, ''),
+                   COALESCE(lg.occurred_at, ''),
+                   CASE
+                     WHEN au.id IS NULL OR LOWER(COALESCE(au.username,''))='vanlt_it' THEN 'Hệ thống / Quản trị'
+                     ELSE COALESCE(NULLIF(TRIM(au.display_name),''), au.username)
+                   END,
+                   CASE WHEN a.deleted_at IS NULL AND COALESCE(a.is_renewal_cancelled, 0) = 1 THEN 1 ELSE 0 END
+            FROM renewal_cancellation_logs lg
+            JOIN activations a ON a.id = lg.activation_id
+            JOIN stock_units u ON u.id = a.stock_unit_id
+            JOIN products p ON p.id = a.product_id
+            LEFT JOIN customers cu ON cu.id = a.customer_id
+            LEFT JOIN app_users au ON au.id = lg.actor_user_id
+            WHERE 1=1 {(hasDel ? "AND lg.deleted_at IS NULL" : "")}
+            ORDER BY lg.id DESC
+            LIMIT 500",
+            r => new CancelledRenewalLogVm(
+                L(r, 0),
+                L(r, 1),
+                S(r, 2),
+                StripDelSuffix(S(r, 3)),
+                S(r, 4),
+                S(r, 5),
+                S(r, 6),
+                S(r, 7),
+                S(r, 8),
+                S(r, 9),
+                S(r, 10),
+                r.IsDBNull(11) ? null : L(r, 11),
+                S(r, 12),
+                S(r, 13),
+                VnDateTimeHelper.FormatDisplay(S(r, 14), false),
+                S(r, 15),
+                L(r, 16) == 1));
     }
 
     public bool IsMainDeveloperUser(long userId)
@@ -3513,6 +3915,11 @@ public sealed class DemoDb
                        status='ACTIVE',
                        last_renewed_at=$renAt,
                        renewal_count=COALESCE(renewal_count,0)+1,
+                       is_renewal_cancelled=0,
+                       cancel_reason_id=NULL,
+                       cancel_reason='',
+                       cancelled_renewal_at='',
+                       cancelled_renewal_by=NULL,
                        updated_at=datetime('now')
                    WHERE id=$id",
                    ("$cust",effCustomerId),

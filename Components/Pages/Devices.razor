@@ -10,23 +10,29 @@
     <div>
         <div class="eyebrow">KHO &amp; THIẾT BỊ / QUẢN LÝ HỒ SƠ PHƯƠNG TIỆN &amp; THIẾT BỊ</div>
         <h1>Thiết bị</h1>
-        <p>Khai báo hồ sơ xe / thiết bị từ đầu (kể cả trước khi có đơn lắp đặt), theo dõi trạng thái đơn hàng, lịch sử các đợt gia hạn và cảnh báo hết hạn.</p>
+        <p>Khai báo hồ sơ xe / thiết bị từ đầu, theo dõi hạn thuê bao, lập đơn gia hạn, quản lý hủy gia hạn và cảnh báo hết hạn.</p>
     </div>
-    <div class="button-group">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        @if(canRenew || canUpdateDevice)
+        {
+            <button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Thêm thiết bị / Khai báo xe</button>
+        }
+        <button type="button" class="btn" style="background:#0284c7;border-color:#0284c7" data-confirm="none" @onclick='() => Nav.NavigateTo("/sales-orders?create=RENEWAL")'>
+            🔄 Lập Đơn gia hạn
+        </button>
+        <button type="button" class="btn secondary" style="border-color:#fca5a5;color:#b91c1c;background:#fff5f5;font-weight:700" data-confirm="none" @onclick="OpenCancelManagementModal">
+            🚫 Quản lý Hủy gia hạn (@devices.Count(x => x.IsRenewalCancelled))
+        </button>
+        @if(canRenew || canUpdateDevice)
+        {
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="OpenCancelReasonsModal">⚙️ Lý do hủy</button>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showImportPanel = true">📤 Import Excel</button>
+        }
         @if(canViewLog)
         {
             <button type="button" class="btn secondary" data-confirm="none" @onclick="OpenModuleLog">📋 Xem log</button>
         }
-        <button type="button" class="btn" data-confirm="none" @onclick='() => Nav.NavigateTo("/sales-orders?create=RENEWAL")'>
-            🔄 Lập Đơn gia hạn
-        </button>
     </div>
-</div>
-<div class="crud-actionbar">
-    @if(canRenew || canUpdateDevice){<button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Thêm thiết bị / Khai báo xe</button>}
-    @if(canRenew || canUpdateDevice){<button type="button" class="btn secondary" data-confirm="none" @onclick="() => showImportPanel = true">📤 Import Excel (12 cột)</button>}
-    <button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Gửi Đối Tác (@FilteredDevicesList.Count)</button>
-    <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel Thiết bị (@FilteredDevicesList.Count)</button>
 </div>
 
 @if(showImportPanel && (canRenew || canUpdateDevice)){
@@ -444,53 +450,123 @@
     var searchedDevices = devices.Where(MatchSearch).ToList();
     var countAll = searchedDevices.Count;
     var countPreDeclared = searchedDevices.Count(x => x.IsPreDeclared);
-    var countActive = searchedDevices.Count(x => !x.IsPreDeclared && !IsLocked(x) && DaysToExpiry(x) >= 0);
-    var countDue10 = searchedDevices.Count(x => { var d = DaysToExpiry(x); return !x.IsPreDeclared && !IsLocked(x) && d >= 0 && d <= 10; });
-    var countDue30 = searchedDevices.Count(x => { var d = DaysToExpiry(x); return !x.IsPreDeclared && !IsLocked(x) && d >= 0 && d <= 30; });
-    var countDue60 = searchedDevices.Count(x => { var d = DaysToExpiry(x); return !x.IsPreDeclared && !IsLocked(x) && d >= 0 && d <= 60; });
-    var countOverdue = searchedDevices.Count(x => !x.IsPreDeclared && DaysToExpiry(x) < 0);
+    var countActive = searchedDevices.Count(x => !x.IsPreDeclared && !x.IsRenewalCancelled && !IsLocked(x) && DaysToExpiry(x) >= 0);
+    var countDue10 = searchedDevices.Count(x => { var d = DaysToExpiry(x); return !x.IsPreDeclared && !x.IsRenewalCancelled && !IsLocked(x) && d >= 0 && d <= 10; });
+    var countDue30 = searchedDevices.Count(x => { var d = DaysToExpiry(x); return !x.IsPreDeclared && !x.IsRenewalCancelled && !IsLocked(x) && d >= 0 && d <= 30; });
+    var countDue60 = searchedDevices.Count(x => { var d = DaysToExpiry(x); return !x.IsPreDeclared && !x.IsRenewalCancelled && !IsLocked(x) && d >= 0 && d <= 60; });
+    var countOverdue = searchedDevices.Count(x => !x.IsPreDeclared && !x.IsRenewalCancelled && !IsLocked(x) && DaysToExpiry(x) < 0);
+    var countCancelledRenewal = searchedDevices.Count(x => !x.IsPreDeclared && x.IsRenewalCancelled);
     var countLocked = searchedDevices.Count(IsLocked);
-    var pagedDevices = devicePager.Slice(searchedDevices.Where(MatchFilter), out var totalDevices);
+    var filteredMatchingDevices = searchedDevices.Where(MatchFilter).ToList();
+    var pagedDevices = devicePager.Slice(filteredMatchingDevices, out var totalDevices);
 }
 
-<section class="panel"><div class="panel-head"><div><h2>Danh sách Thiết bị &amp; Phương tiện</h2><p>Theo dõi hồ sơ xe, lọc thiết bị hết hạn theo Tháng &amp; Khách hàng và xuất biểu mẫu thông báo gia hạn gửi Đối tác.</p></div>
-<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-<select class="search-input" style="min-width:210px;width:auto" value="@expiryMonthFilter" @onchange="OnDeviceExpiryMonthChanged" title="Lọc thiết bị hết hạn theo Tháng/Năm">
-    <option value="">— Tất cả Tháng hết hạn —</option>
-    @foreach (var em in DeviceExpiryMonthOptions)
-    {
-        <option value="@em.Ym">📅 Hết hạn Tháng @em.Label (@em.Count xe)</option>
-    }
-</select>
-<select class="search-input" style="min-width:235px;width:auto" value="@customerFilterId" @onchange="OnDeviceCustomerFilterChanged" title="Lọc theo Khách hàng / Đối tác / HTX">
-    <option value="0">— Tất cả Đối tác / Khách hàng —</option>
-    @foreach (var cu in customers)
-    {
-        <option value="@cu.Id">@cu.Code — @cu.Name</option>
-    }
-</select>
-<input class="search-input" @bind="search" @bind:event="oninput" @bind:after="() => devicePager.Reset()" placeholder="Tìm Biển số, Số khung, IMEI, Chủ xe..." />
-@if (!string.IsNullOrWhiteSpace(expiryMonthFilter) || customerFilterId > 0 || !string.IsNullOrWhiteSpace(search))
-{
-    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ClearDeviceListFilters">✕ Xóa lọc</button>
-}
-<div class="tabs">
-<button class="@(filter=="ALL"?"selected":"")" @onclick='() => SetFilter("ALL")'>Tất cả (@countAll)</button>
-@if(countPreDeclared > 0 || filter == "PRE_DECLARE"){<button class="@(filter=="PRE_DECLARE"?"selected":"")" @onclick='() => SetFilter("PRE_DECLARE")'>Chờ lắp (@countPreDeclared)</button>}
-@if(canActive){<button class="@(filter=="ACTIVE"?"selected":"")" @onclick='() => SetFilter("ACTIVE")'>Còn hạn (@countActive)</button>}
-@if(canDue10){<button class="@(filter=="DUE10"?"selected":"")" @onclick='() => SetFilter("DUE10")'>D+10 (@countDue10)</button>}
-@if(canDue30){<button class="@(filter=="DUE30"?"selected":"")" @onclick='() => SetFilter("DUE30")'>D+30 (@countDue30)</button>}
-@if(canDue60){<button class="@(filter=="DUE60"?"selected":"")" @onclick='() => SetFilter("DUE60")'>D+60 (@countDue60)</button>}
-@if(canOverdue){<button class="@(filter=="OVERDUE"?"selected":"")" @onclick='() => SetFilter("OVERDUE")'>Quá hạn (@countOverdue)</button>}
-<button class="@(filter=="LOCKED"?"selected":"")" @onclick='() => SetFilter("LOCKED")'>Khoá (@countLocked)</button>
-</div>
-@if (countLocked > 0 && (canRenew || canUpdateDevice))
-{
-    <button type="button" class="btn btn-sm" data-confirm="edit" data-confirm-title="Mở khóa toàn bộ thiết bị" data-confirm-msg="@($"Bạn có chắc chắn muốn mở khóa toàn bộ {countLocked} thiết bị đang khóa để cho phép gia hạn bình thường không?")" @onclick="UnlockAllDevices">🔓 Mở khóa tất cả (@countLocked)</button>
-}
-<button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Đối Tác (@totalDevices)</button>
-<button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel (@totalDevices)</button>
-</div></div>
+<section class="panel">
+    <div class="panel-head" style="margin-bottom:12px">
+        <div>
+            <h2>Danh sách Thiết bị &amp; Phương tiện</h2>
+            <p>Nhấp chọn thẻ trạng thái để lọc nhanh · Nhấp đúp (2 lần) vào dòng thiết bị để xem chi tiết hồ sơ, thông tin lý do hủy hoặc thực hiện Hủy gia hạn.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            @if (countLocked > 0 && (canRenew || canUpdateDevice))
+            {
+                <button type="button" class="btn btn-sm" data-confirm="edit" data-confirm-title="Mở khóa toàn bộ thiết bị" data-confirm-msg="@($"Bạn có chắc chắn muốn mở khóa toàn bộ {countLocked} thiết bị đang khóa để cho phép gia hạn bình thường không?")" @onclick="UnlockAllDevices">🔓 Mở khóa tất cả (@countLocked)</button>
+            }
+            <button type="button" class="btn" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportPartnerNoticeFromDevices">📨 Xuất Mẫu Đối Tác (@totalDevices)</button>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="ExportDevicesExcel">📥 Xuất Excel (@totalDevices)</button>
+        </div>
+    </div>
+
+    <div class="device-summary-bar" style="margin-bottom:12px">
+        <button type="button" class="device-summary-item total @(filter == "ALL" ? "active" : "")" @onclick='() => SetFilter("ALL")'>
+            <span>Tất cả thiết bị:</span>
+            <strong>@countAll</strong>
+            @if (!string.IsNullOrWhiteSpace(search) || customerFilterId > 0 || !string.IsNullOrWhiteSpace(expiryMonthFilter))
+            {
+                <small>/ @devices.Count</small>
+            }
+        </button>
+        @if (countPreDeclared > 0 || filter == "PRE_DECLARE")
+        {
+            <button type="button" class="device-summary-item @(filter == "PRE_DECLARE" ? "active" : "")" @onclick='() => SetFilter("PRE_DECLARE")'>
+                <span>🆕 Chờ lắp đặt:</span>
+                <strong class="text-blue">@countPreDeclared</strong>
+            </button>
+        }
+        @if (canActive)
+        {
+            <button type="button" class="device-summary-item @(filter == "ACTIVE" ? "active" : "")" @onclick='() => SetFilter("ACTIVE")'>
+                <span>Hoạt động còn hạn:</span>
+                <strong class="text-green">@countActive</strong>
+            </button>
+        }
+        @if (canDue10)
+        {
+            <button type="button" class="device-summary-item warn @(filter == "DUE10" ? "active" : "")" @onclick='() => SetFilter("DUE10")'>
+                <span>⚠️ Cảnh báo ≤ 10 ngày:</span>
+                <strong class="text-red">@countDue10</strong>
+            </button>
+        }
+        @if (canDue30)
+        {
+            <button type="button" class="device-summary-item @(filter == "DUE30" ? "active" : "")" @onclick='() => SetFilter("DUE30")'>
+                <span>Hạn ≤ 30 ngày:</span>
+                <strong class="text-purple">@countDue30</strong>
+            </button>
+        }
+        @if (canDue60)
+        {
+            <button type="button" class="device-summary-item @(filter == "DUE60" ? "active" : "")" @onclick='() => SetFilter("DUE60")'>
+                <span>Hạn ≤ 60 ngày:</span>
+                <strong class="text-blue">@countDue60</strong>
+            </button>
+        }
+        @if (canOverdue)
+        {
+            <button type="button" class="device-summary-item muted @(filter == "OVERDUE" ? "active" : "")" title="Thiết bị đã hết hạn chờ gia hạn hoặc xử lý hủy gia hạn" @onclick='() => SetFilter("OVERDUE")'>
+                <span>Hết hạn:</span>
+                <strong class="text-orange">@countOverdue</strong>
+            </button>
+        }
+        <button type="button" class="device-summary-item muted @(filter == "CANCELLED_RENEWAL" ? "active" : "")" style="@(filter == "CANCELLED_RENEWAL" ? "border-color:#dc2626;background:#fef2f2" : "")" title="Thiết bị đã được xác nhận Hủy gia hạn (nhấp đúp vào dòng để xem Lý do hủy)" @onclick='() => SetFilter("CANCELLED_RENEWAL")'>
+            <span>🚫 Hủy gia hạn:</span>
+            <strong class="text-red">@countCancelledRenewal</strong>
+        </button>
+        @if (countLocked > 0 || filter == "LOCKED")
+        {
+            <button type="button" class="device-summary-item muted @(filter == "LOCKED" ? "active" : "")" @onclick='() => SetFilter("LOCKED")'>
+                <span>🔒 Khoá:</span>
+                <strong>@countLocked</strong>
+            </button>
+        }
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;margin-bottom:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1">
+            <select class="search-input" style="min-width:210px;width:auto;background:#fff" value="@expiryMonthFilter" @onchange="OnDeviceExpiryMonthChanged" title="Lọc thiết bị hết hạn theo Tháng/Năm">
+                <option value="">— Tất cả Tháng hết hạn —</option>
+                @foreach (var em in DeviceExpiryMonthOptions)
+                {
+                    <option value="@em.Ym">📅 Hết hạn Tháng @em.Label (@em.Count xe)</option>
+                }
+            </select>
+            <select class="search-input" style="min-width:240px;width:auto;background:#fff" value="@customerFilterId" @onchange="OnDeviceCustomerFilterChanged" title="Lọc theo Khách hàng / Đối tác / HTX">
+                <option value="0">— Tất cả Đối tác / Khách hàng —</option>
+                @foreach (var cu in customers)
+                {
+                    <option value="@cu.Id">@cu.Code — @cu.Name</option>
+                }
+            </select>
+            <input class="search-input" style="min-width:260px;flex:1;background:#fff" @bind="search" @bind:event="oninput" @bind:after="() => devicePager.Reset()" placeholder="🔍 Tìm Biển số, Số khung, IMEI, Chủ xe..." />
+            @if (!string.IsNullOrWhiteSpace(expiryMonthFilter) || customerFilterId > 0 || !string.IsNullOrWhiteSpace(search))
+            {
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ClearDeviceListFilters">✕ Xóa lọc</button>
+            }
+        </div>
+        <div style="font-size:12.5px;color:#475569;font-weight:600;white-space:nowrap">
+            Đang hiển thị: <strong style="color:#0f172a">@totalDevices.ToString("N0") xe</strong>
+        </div>
+    </div>
 
 @if (!string.IsNullOrWhiteSpace(listMessage))
 {
@@ -499,72 +575,15 @@
     </div>
 }
 
-<div class="device-summary-bar">
-    <button type="button" class="device-summary-item total @(filter == "ALL" ? "active" : "")" @onclick='() => SetFilter("ALL")'>
-        <span>Tổng số thiết bị / xe:</span>
-        <strong>@countAll</strong>
-        @if (!string.IsNullOrWhiteSpace(search))
-        {
-            <small>/ @devices.Count</small>
-        }
-    </button>
-    @if (countPreDeclared > 0)
-    {
-        <button type="button" class="device-summary-item @(filter == "PRE_DECLARE" ? "active" : "")" @onclick='() => SetFilter("PRE_DECLARE")'>
-            <span>🆕 Mới khai báo (Chờ lắp):</span>
-            <strong class="text-blue">@countPreDeclared</strong>
-        </button>
-    }
-    @if (canActive)
-    {
-        <button type="button" class="device-summary-item @(filter == "ACTIVE" ? "active" : "")" @onclick='() => SetFilter("ACTIVE")'>
-            <span>Hoạt động còn hạn:</span>
-            <strong class="text-green">@countActive</strong>
-        </button>
-    }
-    @if (canDue10)
-    {
-        <button type="button" class="device-summary-item warn @(filter == "DUE10" ? "active" : "")" @onclick='() => SetFilter("DUE10")'>
-            <span>⚠️ Cảnh báo ≤ 10 ngày (D+10):</span>
-            <strong class="text-red">@countDue10</strong>
-        </button>
-    }
-    @if (canDue30)
-    {
-        <button type="button" class="device-summary-item @(filter == "DUE30" ? "active" : "")" @onclick='() => SetFilter("DUE30")'>
-            <span>Hạn ≤ 30 ngày (D+30):</span>
-            <strong class="text-purple">@countDue30</strong>
-        </button>
-    }
-    @if (canDue60)
-    {
-        <button type="button" class="device-summary-item @(filter == "DUE60" ? "active" : "")" @onclick='() => SetFilter("DUE60")'>
-            <span>Hạn ≤ 60 ngày (D+60):</span>
-            <strong class="text-blue">@countDue60</strong>
-        </button>
-    }
-    @if (canOverdue)
-    {
-        <button type="button" class="device-summary-item muted @(filter == "OVERDUE" ? "active" : "")" title="Thiết bị đã quá hạn (đã loại bỏ khỏi danh sách cảnh báo ≤ 10 ngày)" @onclick='() => SetFilter("OVERDUE")'>
-            <span>Đã hết hạn (Cần lập Đơn gia hạn):</span>
-            <strong class="text-orange">@countOverdue</strong>
-        </button>
-    }
-    <button type="button" class="device-summary-item muted @(filter == "LOCKED" ? "active" : "")" @onclick='() => SetFilter("LOCKED")'>
-        <span>Trạng thái Khoá:</span>
-        <strong>@countLocked</strong>
-    </button>
-    <div class="device-summary-item showing">
-        <span>Đang hiển thị:</span>
-        <strong>@totalDevices xe</strong>
-    </div>
-</div>
-
-<div class="table-wrap"><table><thead><tr><th>STT</th><th>BIỂN SỐ / SỐ KHUNG</th><th>SỐ IMEI &amp; ĐƠN LẮP</th><th>TÊN THIẾT BỊ</th><th>THUỘC HTX / KHÁCH HÀNG</th><th>CHỦ XE &amp; SĐT</th><th>NGÀY KÍCH HOẠT</th><th>NGÀY HẾT HẠN</th><th>LỊCH SỬ &amp; ĐƠN GIA HẠN</th><th>GIÁ GIA HẠN (12T)</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead><tbody>
+<div class="table-wrap"><table data-custom-dblclick="1"><thead><tr><th>STT</th><th>BIỂN SỐ / SỐ KHUNG</th><th>SỐ IMEI &amp; ĐƠN LẮP</th><th>TÊN THIẾT BỊ</th><th>THUỘC HTX / KHÁCH HÀNG</th><th>CHỦ XE &amp; SĐT</th><th>NGÀY KÍCH HOẠT</th><th>NGÀY HẾT HẠN</th><th>LỊCH SỬ &amp; ĐƠN GIA HẠN</th><th>GIÁ GIA HẠN (12T)</th><th>TRẠNG THÁI</th><th>THAO TÁC</th></tr></thead><tbody>
 @foreach(var (stt, x) in pagedDevices){
     var d = DaysToExpiry(x);
     var locked = IsLocked(x);
-    <tr @key="x.ActivationId" class="@(!x.IsPreDeclared && !locked && d >= 0 && d <= 10 ? "row-due10-warn" : "")">
+    <tr @key="x.ActivationId"
+        class="@(!x.IsPreDeclared && !x.IsRenewalCancelled && !locked && d >= 0 && d <= 10 ? "row-due10-warn" : "")"
+        style="cursor:pointer"
+        title="Nhấp đúp (2 lần) để xem chi tiết thiết bị, thông tin lý do hủy hoặc thực hiện Hủy gia hạn"
+        @ondblclick="() => OpenDeviceDetailModal(x)">
         <td><strong>@stt</strong></td>
         <td class="wrap-cell">
             <div><strong>@(string.IsNullOrWhiteSpace(x.Plate) ? "—" : x.Plate)</strong></div>
@@ -612,14 +631,18 @@
             {
                 <span class="chip blue-chip">🆕 Chờ lắp đặt</span>
             }
+            else if (x.IsRenewalCancelled)
+            {
+                <span class="chip red-warn-chip" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca" title="Nhấp đúp 2 lần vào dòng để xem chi tiết Lý do hủy gia hạn">🚫 Hủy gia hạn</span>
+            }
             else if (locked)
             {
                 <span class="chip orange-chip">🔒 Khoá</span>
-                <div><small style="color:#64748b">@(d < 0 ? $"Quá hạn {Math.Abs(d)} ngày" : $"Còn {d} ngày")</small></div>
+                <div><small style="color:#64748b">@(d < 0 ? $"Hết hạn {Math.Abs(d)} ngày" : $"Còn {d} ngày")</small></div>
             }
             else if (d < 0)
             {
-                <span class="chip orange-chip" title="Thiết bị đã hết hạn (đã loại bỏ khỏi cảnh báo 10 ngày)">Hết hạn (@Math.Abs(d) ngày)</span>
+                <span class="chip orange-chip" title="Thiết bị đã hết hạn — Nhấp đúp để xem chi tiết hoặc bấm Hủy gia hạn">Hết hạn (@Math.Abs(d) ngày)</span>
             }
             else if (d <= 10)
             {
@@ -637,14 +660,14 @@
                 <span class="chip green-chip">Hoạt động (@d ngày)</span>
             }
         </td>
-        <td>
+        <td @ondblclick:stopPropagation="true">
             <div style="display:flex;gap:4px;flex-wrap:wrap">
                 <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenDeviceDetailModal(x)">👁 Chi tiết</button>
                 @if(x.IsPreDeclared)
                 {
                     <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=INSTALL&deviceId={x.ActivationId}")'>+ Tạo đơn lắp</button>
                 }
-                else
+                else if(!x.IsRenewalCancelled)
                 {
                     @if(locked && (canRenew || canUpdateDevice))
                     {
@@ -657,7 +680,7 @@
                 }
                 @if(canRenew || canUpdateDevice)
                 {
-                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenEditFor(x)">✏️ Sửa hạn / TT</button>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenEditFor(x)">✏️ Sửa</button>
                 }
                 @if(canSoftDeleteDevice || isMainRole)
                 {
@@ -668,10 +691,6 @@
                             ? $"Bạn có chắc chắn muốn xóa vĩnh viễn thiết bị {x.DisplayImei} ({(string.IsNullOrWhiteSpace(x.Plate) ? "—" : x.Plate)}) cùng toàn bộ lịch sử gia hạn, đơn hàng và chứng từ kế toán công nợ liên quan phía sau khỏi hệ thống không?"
                             : $"Bạn có chắc chắn muốn xóa thiết bị {x.DisplayImei} ({(string.IsNullOrWhiteSpace(x.Plate) ? "Chưa có biển số" : x.Plate)} · Đại lý/KH: {(string.IsNullOrWhiteSpace(x.AgencyName) ? x.Customer : x.AgencyName)}) không? Các đợt gia hạn và chứng từ kế toán công nợ liên quan phía sau (chưa khóa sổ) sẽ tự động bị loại bỏ và ghi nhận vào Lưu vết hệ thống.")"
                         @onclick="() => DeleteDevice(x)">Xóa</button>
-                }
-                @if(canViewRowLog)
-                {
-                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenDeviceRecordLog(x.ActivationId)">Xem log</button>
                 }
             </div>
         </td>
@@ -685,25 +704,80 @@
 {
     var dDev = detailDevice;
     var dRens = detailDeviceRenewals;
+    var dDays = DaysToExpiry(dDev);
+    var dLocked = IsLocked(dDev);
+    var isExpiredEligibleCancel = !dDev.IsPreDeclared && !dDev.IsRenewalCancelled && dDays < 0;
+    var curDetailIdx = FilteredDevicesList.FindIndex(d => d.ActivationId == dDev.ActivationId);
+    var activeReasons = cancelReasons.Where(r => r.IsActive || r.Id == selectedCancelReasonId).ToList();
     <div class="so-modal-overlay" @onclick="CloseDeviceDetailModal">
-        <div class="so-modal-dialog" style="max-width:980px" @onclick:stopPropagation="true">
+        <div class="so-modal-dialog" style="max-width:1020px;width:96vw" @onclick:stopPropagation="true">
             <div class="so-modal-header">
                 <div>
                     <div class="eyebrow">CHI TIẾT HỒ SƠ PHƯƠNG TIỆN · ĐƠN GIA HẠN &amp; NHẬT KÝ CẬP NHẬT</div>
-                    <h2>@(string.IsNullOrWhiteSpace(dDev.Plate) ? dDev.DisplayImei : $"{dDev.Plate} · {dDev.DisplayImei}")</h2>
+                    <h2 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                        <span>@(string.IsNullOrWhiteSpace(dDev.Plate) ? dDev.DisplayImei : $"{dDev.Plate} · {dDev.DisplayImei}")</span>
+                        @if(dDev.IsPreDeclared)
+                        {
+                            <span class="chip blue-chip">🆕 Chờ lắp đặt</span>
+                        }
+                        else if(dDev.IsRenewalCancelled)
+                        {
+                            <span class="chip red-warn-chip" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca">🚫 Hủy gia hạn</span>
+                        }
+                        else if(dLocked)
+                        {
+                            <span class="chip orange-chip">🔒 Khoá</span>
+                        }
+                        else if(dDays < 0)
+                        {
+                            <span class="chip orange-chip">Hết hạn (@Math.Abs(dDays) ngày)</span>
+                        }
+                        else
+                        {
+                            <span class="chip green-chip">Hoạt động (Còn @dDays ngày)</span>
+                        }
+                    </h2>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curDetailIdx <= 0)" @onclick="() => StepDeviceDetail(-1)">◀ Trước</button>
+                    <span class="chip">@(curDetailIdx >= 0 ? $"{curDetailIdx + 1} / {FilteredDevicesList.Count}" : "1 / 1")</span>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curDetailIdx < 0 || curDetailIdx >= FilteredDevicesList.Count - 1)" @onclick="() => StepDeviceDetail(1)">Tiếp ▶</button>
+                    @if(isExpiredEligibleCancel && (canRenew || canUpdateDevice))
+                    {
+                        <button type="button" class="btn btn-sm" style="background:#dc2626;border-color:#dc2626" data-confirm="none" @onclick="OpenCancelRenewalBox">
+                            🚫 Hủy gia hạn
+                        </button>
+                    }
+                    else if(dDev.IsRenewalCancelled && (canRenew || canUpdateDevice))
+                    {
+                        <button type="button" class="btn secondary btn-sm" style="border-color:#fca5a5;color:#b91c1c;font-weight:700" data-confirm="none" @onclick="OpenCancelRenewalBox">
+                            ✏️ Đổi lý do hủy
+                        </button>
+                        <button type="button"
+                                class="btn secondary btn-sm"
+                                style="border-color:#86efac;color:#15803d;font-weight:700"
+                                data-confirm="edit"
+                                data-confirm-title="Khôi phục trạng thái chờ gia hạn"
+                                data-confirm-msg="@($"Khôi phục thiết bị {dDev.DisplayImei} ({(string.IsNullOrWhiteSpace(dDev.Plate) ? "—" : dDev.Plate)}) về trạng thái Hết hạn (xóa trắng Lý do hủy) để tiếp tục gia hạn?")"
+                                @onclick="() => SubmitRestoreCancelledRenewal(dDev.ActivationId)">
+                            ↺ Khôi phục gia hạn
+                        </button>
+                    }
                     @if(canRenew || canUpdateDevice)
                     {
-                        <button type="button" class="btn secondary btn-sm" style="border-color:#0284c7;color:#0369a1;font-weight:700" data-confirm="none" @onclick="() => OpenEditFromDetail(dDev)">✏️ Sửa Ngày hết hạn / TT</button>
+                        <button type="button" class="btn secondary btn-sm" style="border-color:#0284c7;color:#0369a1;font-weight:700" data-confirm="none" @onclick="() => OpenEditFromDetail(dDev)">✏️ Sửa hạn / TT</button>
                     }
                     @if(dDev.IsPreDeclared)
                     {
                         <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=INSTALL&deviceId={dDev.ActivationId}")'>+ Tạo Đơn lắp đặt</button>
                     }
-                    else if(canRenew)
+                    else if(canRenew && !dDev.IsRenewalCancelled)
                     {
                         <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=RENEWAL&deviceId={dDev.ActivationId}")'>+ Tạo Đơn gia hạn</button>
+                    }
+                    @if(canViewRowLog)
+                    {
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenDeviceRecordLog(dDev.ActivationId)">📋 Xem log</button>
                     }
                     <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseDeviceDetailModal">✕ Đóng</button>
                 </div>
@@ -716,6 +790,62 @@
                     </div>
                 }
 
+                @if(showCancelRenewalBox && (isExpiredEligibleCancel || dDev.IsRenewalCancelled) && (canRenew || canUpdateDevice))
+                {
+                    <div style="margin-bottom:14px;padding:14px 16px;background:#fff5f5;border:1.5px solid #fca5a5;border-radius:10px">
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                            <div>
+                                <strong style="color:#991b1b;font-size:0.96rem">🚫 @(dDev.IsRenewalCancelled ? "Cập nhật Lý do Hủy gia hạn" : "Xác nhận Hủy gia hạn thiết bị hết hạn")</strong>
+                                <div style="font-size:12.5px;color:#7f1d1d">Lựa chọn lý do hủy gia hạn bên dưới (thông tin lý do hủy được lưu trên dữ liệu và hiển thị trong chi tiết thiết bị &amp; mục Quản lý Hủy gia hạn).</div>
+                            </div>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="OpenCancelReasonsModal">⚙️ + Thêm / Sửa danh mục lý do</button>
+                        </div>
+                        <div class="form-grid">
+                            <label>Lựa chọn Lý do hủy gia hạn *
+                                <select @bind="selectedCancelReasonId" style="border-color:#f87171;font-weight:700;background:#fff">
+                                    <option value="0">— Chọn lý do hủy gia hạn —</option>
+                                    @foreach(var cr in activeReasons)
+                                    {
+                                        <option value="@cr.Id">@cr.Name</option>
+                                    }
+                                </select>
+                            </label>
+                            <label>Ghi chú chi tiết thêm (tùy chọn)
+                                <input @bind="cancelRenewalExtraNote" placeholder="Nhập thêm chi tiết (nếu có)..." style="background:#fff" />
+                            </label>
+                        </div>
+                        <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showCancelRenewalBox = false">Đóng</button>
+                            <button type="button"
+                                    class="btn btn-sm"
+                                    style="background:#dc2626;border-color:#dc2626"
+                                    data-confirm="edit"
+                                    data-confirm-title="@(dDev.IsRenewalCancelled ? "Xác nhận Cập nhật Lý do Hủy gia hạn" : "Xác nhận Hủy gia hạn thiết bị")"
+                                    data-confirm-msg="@($"Xác nhận chuyển thiết bị {dDev.DisplayImei} ({(string.IsNullOrWhiteSpace(dDev.Plate) ? "—" : dDev.Plate)}) sang trạng thái Hủy gia hạn với lý do đã chọn?")"
+                                    @onclick="SubmitCancelDeviceRenewal">
+                                🚫 @(dDev.IsRenewalCancelled ? "Lưu cập nhật Lý do hủy" : "Xác nhận Hủy gia hạn")
+                            </button>
+                        </div>
+                    </div>
+                }
+
+                @if(dDev.IsRenewalCancelled)
+                {
+                    <div style="margin-bottom:14px;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;border-radius:8px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+                        <div>
+                            <div style="font-size:11.5px;font-weight:800;color:#991b1b;letter-spacing:0.03em">🚫 THÔNG TIN HỦY GIA HẠN THIẾT BỊ</div>
+                            <div style="margin-top:4px;font-size:0.96rem;color:#7f1d1d"><strong>Lý do hủy:</strong> @(string.IsNullOrWhiteSpace(dDev.EffectiveCancelReason) ? "—" : dDev.EffectiveCancelReason)</div>
+                            <div style="margin-top:3px;font-size:12.5px;color:#991b1b">
+                                <span>🕒 Thời gian hủy: <strong>@dDev.CancelledRenewalAtDisplay</strong></span>
+                                @if(!string.IsNullOrWhiteSpace(dDev.CancelledRenewalByName))
+                                {
+                                    <span> · Người thực hiện: <strong>@dDev.CancelledRenewalByName</strong></span>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:14px">
                     <div><small style="color:#64748b">Biển số xe</small><div><strong>@(string.IsNullOrWhiteSpace(dDev.Plate) ? "—" : dDev.Plate)</strong></div></div>
                     <div><small style="color:#64748b">Số khung / Thông tin phụ</small><div><strong>@(string.IsNullOrWhiteSpace(dDev.VinNo) ? "—" : dDev.VinNo)</strong></div></div>
@@ -725,7 +855,15 @@
                     <div><small style="color:#64748b">Liên kết Đơn lắp đặt</small><div><strong>@(dDev.IsPreDeclared ? "🆕 Chưa tạo đơn lắp đặt" : dDev.HasInstallOrder ? $"✅ Đã có đơn lắp ({dDev.OrderCode})" : "Hồ sơ có sẵn (Chưa gắn đơn lắp)")</strong></div></div>
                     <div><small style="color:#64748b">Ngày kích hoạt → Ngày hết hạn</small><div><strong style="color:#0284c7">@(dDev.IsPreDeclared ? "Chờ kích hoạt" : $"{dDev.ActivatedAt} → {dDev.ExpiresAt}")</strong></div></div>
                     <div><small style="color:#64748b">Giá gia hạn chuẩn 12T (Nhóm KH)</small><div><strong style="color:#15803d">@dDev.RenewalPriceVnd.ToString("N0") ₫</strong></div></div>
-                    <div style="grid-column:1 / -1"><small style="color:#64748b">Ghi chú</small><div><strong>@(string.IsNullOrWhiteSpace(dDev.Notes) ? "—" : dDev.Notes)</strong></div></div>
+                    <div>
+                        <small style="color:#64748b">Lý do hủy gia hạn</small>
+                        <div>
+                            <strong style="color:@(dDev.IsRenewalCancelled ? "#b91c1c" : "#94a3b8")">
+                                @(dDev.IsRenewalCancelled && !string.IsNullOrWhiteSpace(dDev.EffectiveCancelReason) ? dDev.EffectiveCancelReason : "—")
+                            </strong>
+                        </div>
+                    </div>
+                    <div><small style="color:#64748b">Ghi chú</small><div><strong>@(string.IsNullOrWhiteSpace(dDev.Notes) ? "—" : dDev.Notes)</strong></div></div>
                 </div>
 
                 @if(editingRenewalId > 0 && dRens.Any(x => x.Id == editingRenewalId))
@@ -866,6 +1004,366 @@
                         </table>
                     </div>
                 }
+            </div>
+        </div>
+    </div>
+}
+
+@if(showCancelManagementModal)
+{
+    var allCancelledList = devices.Where(x => !x.IsPreDeclared && x.IsRenewalCancelled).ToList();
+    var filteredCancelledList = FilteredCancelledManagementDevices;
+    var pagedCancelledList = cancelMgmtPager.Slice(filteredCancelledList, out var totalFilteredCancelled);
+    var filteredHistoryLogs = FilteredCancelHistoryLogs;
+    var pagedHistoryLogs = cancelHistoryPager.Slice(filteredHistoryLogs, out var totalFilteredHistory);
+    var reasonSummary = allCancelledList
+        .GroupBy(x => string.IsNullOrWhiteSpace(x.EffectiveCancelReason) ? "Chưa phân loại" : (x.EffectiveCancelReason.Contains(" — ") ? x.EffectiveCancelReason.Split(" — ", 2)[0] : x.EffectiveCancelReason))
+        .Select(g => (Reason: g.Key, Count: g.Count()))
+        .OrderByDescending(g => g.Count)
+        .ToList();
+
+    <div class="so-modal-overlay" @onclick="() => showCancelManagementModal = false">
+        <div class="so-modal-dialog" style="max-width:1200px;width:96vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">QUẢN LÝ HỒ SƠ HỦY GIA HẠN · LÝ DO &amp; THỜI GIAN</div>
+                    <h2>🚫 Quản lý Hủy gia hạn — Lý do &amp; Thời gian (@allCancelledList.Count thiết bị)</h2>
+                    <p>Theo dõi tập trung toàn bộ thiết bị đã hủy gia hạn, thống kê theo từng lý do hủy, mốc thời gian hủy và lịch sử thao tác.</p>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    @if(canRenew || canUpdateDevice)
+                    {
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="OpenCancelReasonsModal">⚙️ Danh mục Lý do hủy (@cancelReasons.Count)</button>
+                    }
+                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportCancelledRenewalsExcel">📥 Xuất Excel Quản lý Hủy (@filteredCancelledList.Count)</button>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showCancelManagementModal = false">✕ Đóng</button>
+                </div>
+            </div>
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                @if(!string.IsNullOrWhiteSpace(cancelMgmtMessage))
+                {
+                    <div class="panel-note" style="padding:10px 14px;border-radius:8px;background:@(cancelMgmtMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(cancelMgmtMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(cancelMgmtMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">
+                        @cancelMgmtMessage
+                    </div>
+                }
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;background:#fff5f5;border:1px solid #fecaca;border-radius:10px">
+                    <button type="button"
+                            class="chip @(string.IsNullOrWhiteSpace(cancelMgmtReasonFilter) ? "red-warn-chip" : "")"
+                            style="cursor:pointer;border:1px solid #fca5a5;font-weight:700"
+                            data-confirm="none"
+                            @onclick='() => { cancelMgmtReasonFilter = ""; cancelMgmtPager.Reset(); }'>
+                        Tất cả lý do: @allCancelledList.Count xe
+                    </button>
+                    @foreach(var rs in reasonSummary)
+                    {
+                        var isPicked = string.Equals(cancelMgmtReasonFilter, rs.Reason, StringComparison.OrdinalIgnoreCase);
+                        <button type="button"
+                                class="chip @(isPicked ? "red-warn-chip" : "")"
+                                style="cursor:pointer;background:@(isPicked ? "#dc2626" : "#fff");color:@(isPicked ? "#fff" : "#7f1d1d");border:1px solid #fca5a5"
+                                data-confirm="none"
+                                @onclick="() => { cancelMgmtReasonFilter = isPicked ? string.Empty : rs.Reason; cancelMgmtPager.Reset(); }">
+                            @rs.Reason: <strong>@rs.Count</strong>
+                        </button>
+                    }
+                </div>
+
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                    <div class="tabs">
+                        <button type="button" class="@(cancelMgmtTab == "DEVICES" ? "selected" : "")" data-confirm="none" @onclick='() => cancelMgmtTab = "DEVICES"'>
+                            🚫 Danh sách Thiết bị Hủy gia hạn (@allCancelledList.Count)
+                        </button>
+                        <button type="button" class="@(cancelMgmtTab == "HISTORY" ? "selected" : "")" data-confirm="none" @onclick='() => cancelMgmtTab = "HISTORY"'>
+                            🕒 Nhật ký Thời gian Hủy / Khôi phục (@cancelHistoryLogs.Count)
+                        </button>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                        @if(cancelMgmtTab == "DEVICES")
+                        {
+                            <select class="search-input" style="min-width:190px;width:auto" @bind="cancelMgmtReasonFilter" @bind:after="() => cancelMgmtPager.Reset()">
+                                <option value="">— Tất cả Lý do hủy —</option>
+                                @foreach(var cr in cancelReasons)
+                                {
+                                    <option value="@cr.Name">@cr.Name</option>
+                                }
+                            </select>
+                            <select class="search-input" style="min-width:185px;width:auto" @bind="cancelMgmtMonthFilter" @bind:after="() => cancelMgmtPager.Reset()">
+                                <option value="">— Tất cả Thời gian hủy —</option>
+                                @foreach(var cm in CancelledRenewalMonthOptions)
+                                {
+                                    <option value="@cm.Ym">🕒 Tháng @cm.Label (@cm.Count xe)</option>
+                                }
+                            </select>
+                        }
+                        <input class="search-input" style="min-width:240px" @bind="cancelMgmtSearch" @bind:event="oninput" @bind:after="() => { cancelMgmtPager.Reset(); cancelHistoryPager.Reset(); }" placeholder="🔍 Tìm biển số, IMEI, KH, lý do hủy..." />
+                        @if(!string.IsNullOrWhiteSpace(cancelMgmtReasonFilter) || !string.IsNullOrWhiteSpace(cancelMgmtMonthFilter) || !string.IsNullOrWhiteSpace(cancelMgmtSearch))
+                        {
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetCancelManagementFilters">✕ Xóa lọc</button>
+                        }
+                    </div>
+                </div>
+
+                @if(cancelMgmtTab == "DEVICES")
+                {
+                    <div class="table-wrap">
+                        <table data-custom-dblclick="1">
+                            <thead>
+                                <tr>
+                                    <th style="width:52px">STT</th>
+                                    <th>BIỂN SỐ / SỐ KHUNG</th>
+                                    <th>SỐ IMEI &amp; THIẾT BỊ</th>
+                                    <th>ĐẠI LÝ / KHÁCH HÀNG &amp; CHỦ XE</th>
+                                    <th>NGÀY HẾT HẠN</th>
+                                    <th>LÝ DO HỦY GIA HẠN</th>
+                                    <th>THỜI GIAN HỦY &amp; NGƯỜI THỰC HIỆN</th>
+                                    <th>THAO TÁC</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if(pagedCancelledList.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="8" style="text-align:center;padding:24px;color:#64748b">
+                                            @(allCancelledList.Count == 0
+                                                ? "Hiện chưa có thiết bị nào ở trạng thái Hủy gia hạn. Nhấp đúp vào một thiết bị Hết hạn và bấm '🚫 Hủy gia hạn' để ghi nhận."
+                                                : "Không có thiết bị hủy gia hạn nào khớp với bộ lọc hiện tại.")
+                                        </td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach(var (stt, cx) in pagedCancelledList)
+                                    {
+                                        <tr @key="cx.ActivationId" style="cursor:pointer" title="Nhấp đúp để mở chi tiết hồ sơ thiết bị" @ondblclick="() => { showCancelManagementModal = false; OpenDeviceDetailModal(cx); }">
+                                            <td><strong>@stt</strong></td>
+                                            <td>
+                                                <div><strong>@(string.IsNullOrWhiteSpace(cx.Plate) ? "—" : cx.Plate)</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(cx.VinNo) && cx.VinNo != cx.Imei)
+                                                {
+                                                    <small style="color:#64748b">SK: @cx.VinNo</small>
+                                                }
+                                            </td>
+                                            <td>
+                                                <div><strong>@cx.DisplayImei</strong></div>
+                                                <span class="chip blue-chip">@(string.IsNullOrWhiteSpace(cx.DeviceTypeLabel) ? cx.Sku : cx.DeviceTypeLabel)</span>
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <div><strong>@(string.IsNullOrWhiteSpace(cx.AgencyName) ? cx.Customer : cx.AgencyName)</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(cx.OwnerName))
+                                                {
+                                                    <small style="color:#475569">Chủ xe: @cx.OwnerName @(string.IsNullOrWhiteSpace(cx.OwnerPhone) ? "" : $"· {cx.OwnerPhone}")</small>
+                                                }
+                                            </td>
+                                            <td><strong style="color:#d97706">@cx.ExpiresAt</strong></td>
+                                            <td class="wrap-cell">
+                                                <strong style="color:#b91c1c">@(string.IsNullOrWhiteSpace(cx.EffectiveCancelReason) ? "—" : cx.EffectiveCancelReason)</strong>
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <div><strong>@cx.CancelledRenewalAtDisplay</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(cx.CancelledRenewalByName))
+                                                {
+                                                    <small style="color:#64748b">Bởi: @cx.CancelledRenewalByName</small>
+                                                }
+                                            </td>
+                                            <td @ondblclick:stopPropagation="true">
+                                                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => { showCancelManagementModal = false; OpenDeviceDetailModal(cx); }">👁 Chi tiết</button>
+                                                    @if(canRenew || canUpdateDevice)
+                                                    {
+                                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenEditCancelReasonFromMgmt(cx)">✏️ Đổi lý do</button>
+                                                        <button type="button"
+                                                                class="btn secondary btn-sm"
+                                                                style="color:#15803d;border-color:#86efac"
+                                                                data-confirm="edit"
+                                                                data-confirm-title="Khôi phục trạng thái chờ gia hạn"
+                                                                data-confirm-msg="@($"Khôi phục thiết bị {cx.DisplayImei} ({(string.IsNullOrWhiteSpace(cx.Plate) ? "—" : cx.Plate)}) về trạng thái Hết hạn để cho phép lập Đơn gia hạn?")"
+                                                                @onclick="() => SubmitRestoreCancelledRenewal(cx.ActivationId)">
+                                                            ↺ Khôi phục
+                                                        </button>
+                                                    }
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <TablePager Pager="cancelMgmtPager" TotalCount="totalFilteredCancelled" OnChange="StateHasChanged" />
+                }
+                else
+                {
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width:52px">STT</th>
+                                    <th>THỜI GIAN</th>
+                                    <th>THAO TÁC</th>
+                                    <th>BIỂN SỐ &amp; IMEI</th>
+                                    <th>ĐẠI LÝ / KHÁCH HÀNG</th>
+                                    <th>LÝ DO HỦY / NỘI DUNG</th>
+                                    <th>NGƯỜI THỰC HIỆN</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if(pagedHistoryLogs.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="7" style="text-align:center;padding:24px;color:#64748b">Chưa có nhật ký hủy hoặc khôi phục gia hạn nào.</td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach(var (stt, h) in pagedHistoryLogs)
+                                    {
+                                        <tr>
+                                            <td><strong>@stt</strong></td>
+                                            <td><strong>@h.OccurredAt</strong></td>
+                                            <td>
+                                                @if(h.Action == "RESTORE")
+                                                {
+                                                    <span class="chip green-chip">↺ Khôi phục gia hạn</span>
+                                                }
+                                                else if(h.Action == "UPDATE_REASON")
+                                                {
+                                                    <span class="chip blue-chip">✏️ Cập nhật lý do</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="chip red-warn-chip" style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca">🚫 Hủy gia hạn</span>
+                                                }
+                                            </td>
+                                            <td>
+                                                <div><strong>@(string.IsNullOrWhiteSpace(h.Plate) ? "—" : h.Plate)</strong> · <code>@h.Imei</code></div>
+                                                <small style="color:#64748b">@h.DeviceLabel · Hạn: @h.ExpiresAt</small>
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <div><strong>@h.CustomerName</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(h.OwnerName))
+                                                {
+                                                    <small style="color:#64748b">@h.OwnerName</small>
+                                                }
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <strong style="color:@(h.Action == "RESTORE" ? "#475569" : "#b91c1c")">@(string.IsNullOrWhiteSpace(h.ReasonText) ? "—" : h.ReasonText)</strong>
+                                                @if(h.Action == "RESTORE" && !string.IsNullOrWhiteSpace(h.Note))
+                                                {
+                                                    <div><small style="color:#15803d">Ghi chú khôi phục: @h.Note</small></div>
+                                                }
+                                            </td>
+                                            <td><strong>@h.ActorName</strong></td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <TablePager Pager="cancelHistoryPager" TotalCount="totalFilteredHistory" OnChange="StateHasChanged" />
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@if(showCancelReasonsModal && (canRenew || canUpdateDevice))
+{
+    <div class="so-modal-overlay" @onclick="CloseCancelReasonsModal">
+        <div class="so-modal-dialog" style="max-width:840px;width:95vw" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow">DANH MỤC CẤU HÌNH · LÝ DO HỦY GIA HẠN THIẾT BỊ</div>
+                    <h2>⚙️ Quản lý Danh mục Lý do Hủy gia hạn (@cancelReasons.Count lý do)</h2>
+                    <p>Thêm mới hoặc cập nhật các lý do hủy gia hạn để nhân viên lựa chọn thống nhất khi xử lý thiết bị hết hạn.</p>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseCancelReasonsModal">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:14px">
+                @if(!string.IsNullOrWhiteSpace(reasonModalMessage))
+                {
+                    <div class="panel-note" style="padding:10px 14px;border-radius:8px;background:@(reasonModalMessage.StartsWith("Lỗi") ? "#fef2f2" : "#f0fdf4");border:1px solid @(reasonModalMessage.StartsWith("Lỗi") ? "#fca5a5" : "#86efac");color:@(reasonModalMessage.StartsWith("Lỗi") ? "#991b1b" : "#166534");font-weight:600">
+                        @reasonModalMessage
+                    </div>
+                }
+
+                <div style="padding:14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px">
+                    <div style="font-weight:800;color:#0f172a;margin-bottom:8px">
+                        @(editingReasonId.HasValue ? $"✏️ Cập nhật Lý do hủy #{editingReasonId.Value}" : "➕ Thêm mới Lý do hủy gia hạn")
+                    </div>
+                    <div class="form-grid">
+                        <label>Tên / Nội dung Lý do hủy gia hạn *
+                            <input @bind="reasonNameInput" placeholder="VD: Xe đã bán / Khách ngưng kinh doanh vận tải..." style="background:#fff;font-weight:700" />
+                        </label>
+                        <label>Mô tả / Ghi chú hướng dẫn
+                            <input @bind="reasonDescInput" placeholder="Mô tả trường hợp áp dụng (tùy chọn)..." style="background:#fff" />
+                        </label>
+                        <label>Thứ tự ưu tiên hiển thị
+                            <input type="number" min="1" max="999" @bind="reasonSortInput" style="background:#fff" />
+                        </label>
+                        <label>Trạng thái sử dụng
+                            <select @bind="reasonActiveStatus" style="background:#fff">
+                                <option value="ACTIVE">✅ Đang sử dụng (Hiển thị khi chọn hủy)</option>
+                                <option value="INACTIVE">⏸️ Tạm ẩn (Không hiển thị khi chọn mới)</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+                        @if(editingReasonId.HasValue)
+                        {
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetReasonForm">Hủy sửa (Chuyển sang Thêm mới)</button>
+                        }
+                        <button type="button"
+                                class="btn btn-sm"
+                                data-confirm="@(editingReasonId.HasValue ? "edit" : "add")"
+                                data-confirm-title="@(editingReasonId.HasValue ? "Xác nhận Cập nhật Lý do hủy gia hạn" : "Xác nhận Thêm mới Lý do hủy gia hạn")"
+                                data-confirm-msg="@(editingReasonId.HasValue ? $"Lưu cập nhật lý do hủy gia hạn '{reasonNameInput}'?" : $"Thêm mới lý do hủy gia hạn '{reasonNameInput}' vào danh mục?")"
+                                @onclick="SaveCancelReasonSubmit">
+                            @(editingReasonId.HasValue ? "💾 Lưu cập nhật lý do" : "+ Thêm lý do mới")
+                        </button>
+                    </div>
+                </div>
+
+                <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:52px">STT</th>
+                                <th>NỘI DUNG LÝ DO HỦY GIA HẠN</th>
+                                <th>MÔ TẢ / GHI CHÚ</th>
+                                <th style="width:90px">THỨ TỰ</th>
+                                <th style="width:110px">SỐ XE ÁP DỤNG</th>
+                                <th style="width:120px">TRẠNG THÁI</th>
+                                <th style="width:95px">THAO TÁC</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for(int idx = 0; idx < cancelReasons.Count; idx++)
+                            {
+                                var rItem = cancelReasons[idx];
+                                <tr @key="rItem.Id" style="background:@(editingReasonId == rItem.Id ? "#eff6ff" : "")">
+                                    <td><strong>@(idx + 1)</strong></td>
+                                    <td class="wrap-cell"><strong>@rItem.Name</strong></td>
+                                    <td class="wrap-cell"><small style="color:#475569">@(string.IsNullOrWhiteSpace(rItem.Description) ? "—" : rItem.Description)</small></td>
+                                    <td>@rItem.SortOrder</td>
+                                    <td><span class="chip @(rItem.UsageCount > 0 ? "orange-chip" : "")">@rItem.UsageCount xe</span></td>
+                                    <td>
+                                        @if(rItem.IsActive)
+                                        {
+                                            <span class="chip green-chip">Đang dùng</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="chip">Tạm ẩn</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => StartEditCancelReason(rItem)">✏️ Sửa</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
@@ -1178,6 +1676,8 @@
  private readonly PagerState devicePager = new();
  private readonly PagerState renewalPager = new();
  private readonly PagerState deletedDevicePager = new();
+ private readonly PagerState cancelMgmtPager = new() { PageSize = 15 };
+ private readonly PagerState cancelHistoryPager = new() { PageSize = 15 };
  private void ToggleForm(string form){
   showImportPanel = form=="showImportPanel" && !showImportPanel;
  }
@@ -1314,6 +1814,14 @@
  private DeviceVm? detailDevice;
  private List<RenewalVm> detailDeviceRenewals = [];
  private List<AuditVm> detailDeviceLogs = [];
+ private List<RenewalCancelReasonVm> cancelReasons = [];
+ private List<CancelledRenewalLogVm> cancelHistoryLogs = [];
+ private bool showCancelRenewalBox, showCancelReasonsModal, showCancelManagementModal;
+ private long selectedCancelReasonId;
+ private string cancelRenewalExtraNote = "", reasonModalMessage = "", cancelMgmtMessage = "", cancelMgmtTab = "DEVICES", cancelMgmtReasonFilter = "", cancelMgmtMonthFilter = "", cancelMgmtSearch = "";
+ private long? editingReasonId;
+ private string reasonNameInput = "", reasonDescInput = "", reasonActiveStatus = "ACTIVE";
+ private int reasonSortInput = 10;
 
  // State thêm thiết bị mới (Khai báo xe chờ lắp hoặc Đã kích hoạt IMEI)
  private long createCustomerId, createProductId, createSellerId, createPreviewRenewalVnd;
@@ -1333,23 +1841,219 @@
  private bool canRenew,canUpdateDevice,canAdjustCompletedOrder,canFinanceLock,canViewLog,canViewRowLog,canActive,canOverdue,canDue10,canDue30,canDue60,canSoftDeleteDevice,canTransferMethod1,canTransferOnRenew,isMainRole,showLogModal;
  private string? logInitialTable;
  private long? logInitialRecordId;
- private static readonly string[] deviceLogTables = ["activations", "renewals", "stock_units"];
- private static readonly string[] deviceAuditEntities = ["ACTIVATION", "RENEWAL", "DEVICE", "STOCK_UNIT"];
+ private static readonly string[] deviceLogTables = ["activations", "renewals", "stock_units", "renewal_cancel_reasons", "renewal_cancellation_logs"];
+ private static readonly string[] deviceAuditEntities = ["ACTIVATION", "RENEWAL", "DEVICE", "STOCK_UNIT", "RENEWAL_CANCEL_REASON"];
  private void OpenModuleLog() { logInitialTable = null; logInitialRecordId = null; showLogModal = true; }
  private void OpenDeviceRecordLog(long actId) { if (!canViewRowLog) return; logInitialTable = "activations"; logInitialRecordId = actId; showLogModal = true; }
  private void OpenDeviceDetailModal(DeviceVm x)
  {
   historyMessage = "";
+  showCancelRenewalBox = false;
+  cancelRenewalExtraNote = "";
+  selectedCancelReasonId = x.CancelReasonId ?? (cancelReasons.FirstOrDefault(r => r.IsActive)?.Id ?? 0);
   CancelEditRenewal();
   detailDevice = x;
   detailDeviceRenewals = Db.Renewals().Where(r => r.ActivationId == x.ActivationId).ToList();
   detailDeviceLogs = Db.DeviceAuditLogs(x.ActivationId);
  }
+ private void StepDeviceDetail(int delta)
+ {
+  if (detailDevice is null) return;
+  var list = FilteredDevicesList;
+  var idx = list.FindIndex(d => d.ActivationId == detailDevice.ActivationId);
+  var nextIdx = idx + delta;
+  if (nextIdx >= 0 && nextIdx < list.Count)
+  {
+   OpenDeviceDetailModal(list[nextIdx]);
+  }
+ }
  private void CloseDeviceDetailModal()
  {
   detailDevice = null;
+  showCancelRenewalBox = false;
   CancelEditRenewal();
   historyMessage = "";
+ }
+ private void OpenCancelRenewalBox()
+ {
+  if (detailDevice is null) return;
+  historyMessage = "";
+  selectedCancelReasonId = detailDevice.CancelReasonId ?? (cancelReasons.FirstOrDefault(r => r.IsActive)?.Id ?? 0);
+  cancelRenewalExtraNote = "";
+  if (detailDevice.IsRenewalCancelled && !string.IsNullOrWhiteSpace(detailDevice.EffectiveCancelReason))
+  {
+   var parts = detailDevice.EffectiveCancelReason.Split(" — ", 2);
+   if (parts.Length == 2) cancelRenewalExtraNote = parts[1];
+  }
+  showCancelRenewalBox = true;
+ }
+ private async Task SubmitCancelDeviceRenewal()
+ {
+  if (detailDevice is null) return;
+  try
+  {
+   var actor = canUpdateDevice ? await Gate.RequireAsync(Permissions.DevicesView) : await Gate.RequireAsync(Permissions.DevicesRenew);
+   var msg = Db.CancelDeviceRenewal(detailDevice.ActivationId, selectedCancelReasonId, cancelRenewalExtraNote, actor);
+   showCancelRenewalBox = false;
+   cancelRenewalExtraNote = "";
+   Reload();
+   historyMessage = msg;
+   listMessage = msg;
+  }
+  catch (Exception ex)
+  {
+   historyMessage = "Lỗi: " + ex.Message;
+  }
+ }
+ private async Task SubmitRestoreCancelledRenewal(long activationId)
+ {
+  try
+  {
+   var actor = canUpdateDevice ? await Gate.RequireAsync(Permissions.DevicesView) : await Gate.RequireAsync(Permissions.DevicesRenew);
+   var msg = Db.RestoreCancelledDeviceRenewal(activationId, null, actor);
+   showCancelRenewalBox = false;
+   Reload();
+   historyMessage = msg;
+   cancelMgmtMessage = msg;
+   listMessage = msg;
+  }
+  catch (Exception ex)
+  {
+   historyMessage = "Lỗi: " + ex.Message;
+   cancelMgmtMessage = "Lỗi: " + ex.Message;
+  }
+ }
+ private void OpenCancelReasonsModal()
+ {
+  cancelReasons = Db.RenewalCancelReasons(includeInactive: true);
+  reasonModalMessage = "";
+  ResetReasonForm();
+  showCancelReasonsModal = true;
+ }
+ private void CloseCancelReasonsModal()
+ {
+  showCancelReasonsModal = false;
+  reasonModalMessage = "";
+ }
+ private void ResetReasonForm()
+ {
+  editingReasonId = null;
+  reasonNameInput = "";
+  reasonDescInput = "";
+  reasonSortInput = (cancelReasons.Count + 1) * 10;
+  reasonActiveStatus = "ACTIVE";
+ }
+ private void StartEditCancelReason(RenewalCancelReasonVm r)
+ {
+  editingReasonId = r.Id;
+  reasonNameInput = r.Name;
+  reasonDescInput = r.Description;
+  reasonSortInput = r.SortOrder;
+  reasonActiveStatus = r.IsActive ? "ACTIVE" : "INACTIVE";
+  reasonModalMessage = "";
+ }
+ private async Task SaveCancelReasonSubmit()
+ {
+  try
+  {
+   var actor = canUpdateDevice ? await Gate.RequireAsync(Permissions.DevicesView) : await Gate.RequireAsync(Permissions.DevicesRenew);
+   var wasEdit = editingReasonId.HasValue;
+   var savedId = Db.SaveRenewalCancelReason(editingReasonId, reasonNameInput, reasonDescInput, reasonSortInput, reasonActiveStatus == "ACTIVE", actor);
+   Reload();
+   selectedCancelReasonId = savedId;
+   ResetReasonForm();
+   reasonModalMessage = wasEdit ? "Đã cập nhật lý do hủy gia hạn thành công." : "Đã thêm mới lý do hủy gia hạn vào danh mục.";
+  }
+  catch (Exception ex)
+  {
+   reasonModalMessage = "Lỗi: " + ex.Message;
+  }
+ }
+ private void OpenCancelManagementModal()
+ {
+  cancelReasons = Db.RenewalCancelReasons(includeInactive: true);
+  cancelHistoryLogs = Db.CancelledRenewalHistory();
+  cancelMgmtMessage = "";
+  cancelMgmtTab = "DEVICES";
+  ResetCancelManagementFilters();
+  showCancelManagementModal = true;
+ }
+ private void ResetCancelManagementFilters()
+ {
+  cancelMgmtReasonFilter = "";
+  cancelMgmtMonthFilter = "";
+  cancelMgmtSearch = "";
+  cancelMgmtPager.Reset();
+  cancelHistoryPager.Reset();
+ }
+ private void OpenEditCancelReasonFromMgmt(DeviceVm cx)
+ {
+  showCancelManagementModal = false;
+  OpenDeviceDetailModal(cx);
+  OpenCancelRenewalBox();
+ }
+ private IEnumerable<(string Ym, string Label, int Count)> CancelledRenewalMonthOptions =>
+  devices
+   .Where(x => !x.IsPreDeclared && x.IsRenewalCancelled && !string.IsNullOrWhiteSpace(x.CancelledRenewalAt) && x.CancelledRenewalAt.Length >= 7)
+   .GroupBy(x => x.CancelledRenewalAt[..7])
+   .OrderByDescending(g => g.Key)
+   .Select(g =>
+   {
+    var ym = g.Key;
+    var lbl = ym.Length == 7 && ym[4] == '-' ? $"{ym[5..7]}/{ym[..4]}" : ym;
+    return (Ym: ym, Label: lbl, Count: g.Count());
+   });
+ private List<DeviceVm> FilteredCancelledManagementDevices =>
+  devices
+   .Where(x => !x.IsPreDeclared && x.IsRenewalCancelled)
+   .Where(x => string.IsNullOrWhiteSpace(cancelMgmtReasonFilter) || x.EffectiveCancelReason.StartsWith(cancelMgmtReasonFilter, StringComparison.OrdinalIgnoreCase))
+   .Where(x => string.IsNullOrWhiteSpace(cancelMgmtMonthFilter) || (x.CancelledRenewalAt.Length >= 7 && x.CancelledRenewalAt[..7] == cancelMgmtMonthFilter))
+   .Where(x => string.IsNullOrWhiteSpace(cancelMgmtSearch) || ($"{x.Plate} {x.VinNo} {x.DisplayImei} {x.DeviceTypeLabel} {x.Sku} {x.AgencyName} {x.Customer} {x.OwnerName} {x.OwnerPhone} {x.EffectiveCancelReason} {x.CancelledRenewalByName}").Contains(cancelMgmtSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+   .OrderByDescending(x => x.CancelledRenewalAt)
+   .ToList();
+ private List<CancelledRenewalLogVm> FilteredCancelHistoryLogs =>
+  cancelHistoryLogs
+   .Where(h => string.IsNullOrWhiteSpace(cancelMgmtSearch) || ($"{h.Plate} {h.Imei} {h.DeviceLabel} {h.CustomerName} {h.OwnerName} {h.ReasonText} {h.Note} {h.ActorName} {h.OccurredAt}").Contains(cancelMgmtSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+   .ToList();
+ private async Task ExportCancelledRenewalsExcel()
+ {
+  var list = FilteredCancelledManagementDevices;
+  var byReason = list
+   .GroupBy(x => string.IsNullOrWhiteSpace(x.EffectiveCancelReason) ? "Chưa phân loại" : (x.EffectiveCancelReason.Contains(" — ") ? x.EffectiveCancelReason.Split(" — ", 2)[0] : x.EffectiveCancelReason))
+   .Select((g, idx) => new object?[] { idx + 1, g.Key, g.Count(), "" })
+   .ToList();
+  byReason.Add(["—", "TỔNG CỘNG THIẾT BỊ HỦY GIA HẠN", list.Count, ""]);
+
+  var sumHeaders = new[] { "STT", "Lý do hủy gia hạn", "Số lượng thiết bị / xe", "Ghi chú" };
+  var detailHeaders = new[] { "STT", "Biển số xe", "Số khung", "Số IMEI", "Tên thiết bị", "Mã SP", "Đại lý / HTX", "Chủ xe", "SĐT Chủ xe", "Ngày kích hoạt", "Ngày hết hạn", "Trạng thái", "Lý do hủy", "Thời gian hủy", "Người thực hiện", "Ghi chú" };
+  var detailRows = list.Select((x, idx) => new object?[]
+  {
+   idx + 1,
+   x.Plate,
+   x.VinNo,
+   x.DisplayImei,
+   string.IsNullOrWhiteSpace(x.DeviceTypeLabel) ? x.Sku : x.DeviceTypeLabel,
+   x.Sku,
+   string.IsNullOrWhiteSpace(x.AgencyName) ? x.Customer : x.AgencyName,
+   string.IsNullOrWhiteSpace(x.OwnerName) ? x.ContactName : x.OwnerName,
+   x.OwnerPhone,
+   x.ActivatedAt,
+   x.ExpiresAt,
+   "Hủy gia hạn",
+   x.EffectiveCancelReason,
+   x.CancelledRenewalAtDisplay,
+   x.CancelledRenewalByName,
+   x.Notes
+  }).ToList();
+
+  var bytes = ExcelExporter.BuildTwoSheetWorkbook(
+   "BÁO CÁO QUẢN LÝ HỦY GIA HẠN THIẾT BỊ",
+   $"Tổng số: {list.Count:N0} thiết bị hủy gia hạn",
+   sumHeaders,
+   byReason,
+   detailHeaders,
+   detailRows);
+  await JS.InvokeVoidAsync("tnmDownloadExcel", $"quan-ly-huy-gia-han-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx", Convert.ToBase64String(bytes));
  }
  private void OpenEditFromDetail(DeviceVm x)
  {
@@ -1385,7 +2089,7 @@
   {
    "STT", "Biển số xe", "Số khung / TT phụ", "Số IMEI Thiết bị", "Tên Thiết bị", "Mã sản phẩm",
    "Đơn lắp đặt", "Tên Đại lý / HTX", "Tên Chủ xe", "SĐT Chủ xe", "Nhân viên bán hàng",
-   "Trạng thái thiết bị", "Ngày kích hoạt", "Ngày hết hạn", "Số ngày còn hạn",
+   "Trạng thái thiết bị", "Lý do hủy", "Thời gian hủy gia hạn", "Ngày kích hoạt", "Ngày hết hạn", "Số ngày còn hạn",
    "Đơn gia hạn gần nhất", "Ngày gia hạn gần nhất", "Số lần gia hạn", "Giá gia hạn 12T (VND)", "Ghi chú"
   };
   var rows = list.Select((x, idx) =>
@@ -1394,7 +2098,9 @@
    var locked = IsLocked(x);
    var stText = x.IsPreDeclared
     ? "Mới khai báo (Chờ lắp đặt)"
-    : locked ? "Khoá" : d < 0 ? $"Hết hạn ({Math.Abs(d)} ngày)" : $"Hoạt động (còn {d} ngày)";
+    : x.IsRenewalCancelled
+     ? "Hủy gia hạn"
+     : locked ? "Khoá" : d < 0 ? $"Hết hạn ({Math.Abs(d)} ngày)" : $"Hoạt động (còn {d} ngày)";
    return new object?[]
    {
     idx + 1,
@@ -1409,6 +2115,8 @@
     x.OwnerPhone,
     x.SellerName,
     stText,
+    x.IsRenewalCancelled ? x.EffectiveCancelReason : "",
+    x.IsRenewalCancelled ? x.CancelledRenewalAtDisplay : "",
     x.IsPreDeclared ? "—" : x.ActivatedAt,
     x.IsPreDeclared ? "—" : x.ExpiresAt,
     x.IsPreDeclared || d == -9999 ? 0 : d,
@@ -1458,7 +2166,7 @@
  private async Task ExportPartnerNoticeFromDevices()
  {
   var list = FilteredDevicesList
-   .Where(x => !x.IsPreDeclared)
+   .Where(x => !x.IsPreDeclared && (filter == "CANCELLED_RENEWAL" || !x.IsRenewalCancelled))
    .OrderByDescending(x => ExcelExporter.TryParseDeviceDate(x.ExpiresAt, out var dt) ? dt : DateTime.MinValue)
    .ToList();
 
@@ -1580,6 +2288,8 @@
   sellerChoices=Db.SellerChoices();
   customers=Db.Customers().OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase).ToList();
   hardwareProducts=Db.Products().Where(p => p.IsSerialized || string.Equals(p.Kind, "GOODS", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Sku, StringComparer.OrdinalIgnoreCase).ToList();
+  cancelReasons=Db.RenewalCancelReasons(includeInactive: true);
+  if(showCancelManagementModal){cancelHistoryLogs=Db.CancelledRenewalHistory();}
   devices=Db.Devices();
   if(customers.Count > 0 && !customers.Any(c => c.Id == createCustomerId))
   {
@@ -1881,7 +2591,7 @@
   }catch(Exception ex){historyMessage="Lỗi: "+ex.Message;}
  }
  private int DaysToExpiry(DeviceVm x) => DateTime.TryParse(x.ExpiresAt, out var dt) ? (dt.Date - DateTime.Today).Days : -9999;
- private static bool IsLocked(DeviceVm x) => !x.IsPreDeclared && string.Equals(x.Status, "DISABLED", StringComparison.OrdinalIgnoreCase);
+ private static bool IsLocked(DeviceVm x) => !x.IsPreDeclared && !x.IsRenewalCancelled && string.Equals(x.Status, "DISABLED", StringComparison.OrdinalIgnoreCase);
  private void SetFilter(string nextFilter)
  {
   filter = nextFilter;
@@ -1896,7 +2606,7 @@
    if (expDt.ToString("yyyy-MM") != expiryMonthFilter) return false;
   }
   if (string.IsNullOrWhiteSpace(search)) return true;
-  return (x.DisplayImei + " " + x.Sku + " " + x.DeviceTypeLabel + " " + x.Customer + " " + x.AgencyName + " " + x.OwnerName + " " + x.OwnerPhone + " " + x.Plate + " " + x.ContactName + " " + x.VinNo + " " + x.SellerName + " " + x.OrderCode + " " + x.LastRenewalOrderCode + " " + x.Notes).Contains(search, StringComparison.OrdinalIgnoreCase);
+  return (x.DisplayImei + " " + x.Sku + " " + x.DeviceTypeLabel + " " + x.Customer + " " + x.AgencyName + " " + x.OwnerName + " " + x.OwnerPhone + " " + x.Plate + " " + x.ContactName + " " + x.VinNo + " " + x.SellerName + " " + x.OrderCode + " " + x.LastRenewalOrderCode + " " + x.Notes + " " + x.EffectiveCancelReason).Contains(search, StringComparison.OrdinalIgnoreCase);
  }
  private bool MatchFilter(DeviceVm x)
  {
@@ -1905,11 +2615,12 @@
   return filter switch {
    "ALL" => true,
    "PRE_DECLARE" => x.IsPreDeclared,
-   "ACTIVE" => canActive && !x.IsPreDeclared && !locked && days >= 0,
-   "DUE10" => canDue10 && !x.IsPreDeclared && !locked && days >= 0 && days <= 10,
-   "DUE30" => canDue30 && !x.IsPreDeclared && !locked && days >= 0 && days <= 30,
-   "DUE60" => canDue60 && !x.IsPreDeclared && !locked && days >= 0 && days <= 60,
-   "OVERDUE" => canOverdue && !x.IsPreDeclared && days < 0,
+   "ACTIVE" => canActive && !x.IsPreDeclared && !x.IsRenewalCancelled && !locked && days >= 0,
+   "DUE10" => canDue10 && !x.IsPreDeclared && !x.IsRenewalCancelled && !locked && days >= 0 && days <= 10,
+   "DUE30" => canDue30 && !x.IsPreDeclared && !x.IsRenewalCancelled && !locked && days >= 0 && days <= 30,
+   "DUE60" => canDue60 && !x.IsPreDeclared && !x.IsRenewalCancelled && !locked && days >= 0 && days <= 60,
+   "OVERDUE" => canOverdue && !x.IsPreDeclared && !x.IsRenewalCancelled && !locked && days < 0,
+   "CANCELLED_RENEWAL" => !x.IsPreDeclared && x.IsRenewalCancelled,
    "LOCKED" => locked,
    _ => true
   };

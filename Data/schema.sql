@@ -516,9 +516,35 @@ CREATE TABLE IF NOT EXISTS activations(
   activated_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   is_pre_declared INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','EXPIRED','DISABLED'))
+  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','EXPIRED','DISABLED')),
+  is_renewal_cancelled INTEGER NOT NULL DEFAULT 0,
+  cancel_reason_id INTEGER REFERENCES renewal_cancel_reasons(id),
+  cancel_reason TEXT NOT NULL DEFAULT '',
+  cancelled_renewal_at TEXT NOT NULL DEFAULT '',
+  cancelled_renewal_by INTEGER REFERENCES app_users(id)
 );
 CREATE INDEX IF NOT EXISTS ix_activations_expiry ON activations(expires_at, status);
+
+CREATE TABLE IF NOT EXISTS renewal_cancel_reasons(
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 10,
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS renewal_cancellation_logs(
+  id INTEGER PRIMARY KEY,
+  activation_id INTEGER NOT NULL REFERENCES activations(id) ON DELETE CASCADE,
+  action TEXT NOT NULL DEFAULT 'CANCEL',
+  reason_id INTEGER REFERENCES renewal_cancel_reasons(id),
+  reason_text TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  occurred_at TEXT NOT NULL DEFAULT (datetime('now','+7 hours')),
+  actor_user_id INTEGER REFERENCES app_users(id)
+);
+CREATE INDEX IF NOT EXISTS ix_renewal_cancel_logs_act ON renewal_cancellation_logs(activation_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS renewals(
   id INTEGER PRIMARY KEY,

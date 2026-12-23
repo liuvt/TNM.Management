@@ -110,7 +110,8 @@ public static class VnLabels
     {
         "ACTIVE" => "Đang hoạt động",
         "DISABLED" or "LOCKED" => "Đã khóa thiết bị",
-        "EXPIRED" => "Đã hết hạn",
+        "EXPIRED" => "Hết hạn",
+        "CANCELLED_RENEWAL" => "Hủy gia hạn",
         "" => "Đang hoạt động",
         _ => code!
     };
@@ -237,6 +238,8 @@ public static class VnLabels
         "payments" => "Phiếu Thu / Phiếu Chi Sổ quỹ",
         "payment_allocations" => "Phân bổ thanh toán chứng từ",
         "expense_categories" => "Danh mục Loại Khoản Thu / Khoản Chi",
+        "renewal_cancel_reasons" => "Danh mục Lý do Hủy gia hạn",
+        "renewal_cancellation_logs" => "Nhật ký Quản lý Hủy gia hạn",
         "app_users" => "Tài khoản người dùng",
         "roles" => "Vai trò phân quyền mẫu",
         "user_roles" => "Gán vai trò cho tài khoản",
@@ -285,6 +288,9 @@ public static class VnLabels
         "UPDATE_COMPLETED_ORDER_IMEI" => "Cập nhật IMEI & Thời hạn đơn HT",
         "CREATE_DEVICE" => "Thêm / Khai báo thiết bị",
         "SOFT_DELETE_DEVICE" => "Xóa mềm thiết bị",
+        "CANCEL_RENEWAL" => "Hủy gia hạn thiết bị",
+        "RESTORE_RENEWAL" => "Khôi phục gia hạn thiết bị",
+        "SAVE_CANCEL_REASON" => "Cập nhật lý do hủy gia hạn",
         "UPDATE_ACTIVATION" => "Cập nhật hạn gia hạn & TT thiết bị",
         "TRANSFER_DEVICE" => "Chuyển đơn vị quản lý thiết bị",
         "IMPORT_DEVICES" => "Nhập danh sách thiết bị",

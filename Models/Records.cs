@@ -70,13 +70,44 @@ public record ProductCascadeImpactVm(
     long RenewalCount,
     long InvoiceCount,
     long PaymentCount);
+public record RenewalCancelReasonVm(
+    long Id,
+    string Code,
+    string Name,
+    string Description,
+    int SortOrder,
+    bool IsActive,
+    long UsageCount = 0);
+
+public record CancelledRenewalLogVm(
+    long Id,
+    long ActivationId,
+    string Action,
+    string Imei,
+    string Plate,
+    string DeviceLabel,
+    string Sku,
+    string CustomerName,
+    string OwnerName,
+    string OwnerPhone,
+    string ExpiresAt,
+    long? ReasonId,
+    string ReasonText,
+    string Note,
+    string OccurredAt,
+    string ActorName,
+    bool IsCurrentlyCancelled);
+
 public record DeviceVm(long ActivationId, string Imei, string Sku, string Customer, string Plate,
     string ActivatedAt, string ExpiresAt, long CustomerId, long ProductId, string VinNo = "", string OrderCode = "", string ContactName = "", long? SellerId = null, string SellerName = "",
     string DeviceTypeLabel = "", string AgencyName = "", string OwnerName = "", string OwnerPhone = "", string Status = "ACTIVE", string LastRenewedAt = "", long RenewalCount = 0, long RenewalPriceVnd = 0,
-    bool IsPreDeclared = false, string LastRenewalOrderCode = "", long? InstallOrderId = null, string Notes = "")
+    bool IsPreDeclared = false, string LastRenewalOrderCode = "", long? InstallOrderId = null, string Notes = "",
+    bool IsRenewalCancelled = false, long? CancelReasonId = null, string CancelReason = "", string CancelledRenewalAt = "", string CancelledRenewalByName = "")
 {
     public bool HasInstallOrder => !string.IsNullOrWhiteSpace(OrderCode) || InstallOrderId is > 0;
     public string DisplayImei => IsPreDeclared || Imei.StartsWith("CHO-LAP-", StringComparison.OrdinalIgnoreCase) ? "Chưa gắn IMEI" : Imei;
+    public string EffectiveCancelReason => IsRenewalCancelled ? (CancelReason ?? "") : "";
+    public string CancelledRenewalAtDisplay => string.IsNullOrWhiteSpace(CancelledRenewalAt) ? "—" : VnDateTimeHelper.FormatDisplay(CancelledRenewalAt, false);
 }
 public record DeletedDeviceVm(
     long ActivationId,

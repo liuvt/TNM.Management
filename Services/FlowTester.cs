@@ -1899,6 +1899,81 @@ public static class FlowTester
                 ops.SaveCountLinesBatch(ownerId, uniCountId, uniLinesReopened.Select(l => (l.Id, l.ProductId, l.Book, "", true)).ToList(), "Khớp 100%");
                 ops.ApproveCount(ownerId, uniCountId, "Khớp 100%");
 
+                // 9) Kiểm thử Danh mục Lý do hủy gia hạn & Quản lý Hủy gia hạn — Lý do — Thời gian trên /devices:
+                Assert(VnLabels.DeviceStatus("EXPIRED") == "Hết hạn" && VnLabels.DeviceStatus("CANCELLED_RENEWAL") == "Hủy gia hạn",
+                    "Nhãn trạng thái Thiết bị phải chuẩn 'Hết hạn' và 'Hủy gia hạn'.");
+
+                var seededReasons = db.RenewalCancelReasons(includeInactive: true);
+                Assert(seededReasons.Count >= 6 && seededReasons.All(r => r.IsActive),
+                    $"Hệ thống phải khởi tạo sẵn tối thiểu 6 lý do hủy gia hạn mặc định (thực tế: {seededReasons.Count}).");
+
+                var customReasonId = db.SaveRenewalCancelReason(null, "Xe thanh lý chuyển vùng", "Khách bán xe sang tỉnh khác", 70, true, ownerId);
+                db.SaveRenewalCancelReason(customReasonId, "Xe đã thanh lý chuyển vùng", "Đã cập nhật nội dung lý do hủy", 65, true, ownerId);
+                var updatedReason = db.RenewalCancelReasons(includeInactive: true).First(r => r.Id == customReasonId);
+                Assert(updatedReason.Name == "Xe đã thanh lý chuyển vùng" && updatedReason.SortOrder == 65,
+                    "Thêm mới và cập nhật Danh mục Lý do hủy gia hạn phải lưu chính xác.");
+
+                // Thiết bị đang còn hạn hoạt động -> chặn bấm Hủy gia hạn (chỉ cho phép trên thiết bị Hết hạn)
+                var activeDevSample = db.Devices().First(d => !d.IsPreDeclared && !d.IsRenewalCancelled && DateTime.Parse(d.ExpiresAt) >= DateTime.Today);
+                Assert(string.IsNullOrEmpty(activeDevSample.CancelReason),
+                    "Thiết bị không bị hủy gia hạn bắt buộc để trống trường Lý do hủy trên dữ liệu.");
+                AssertThrows(() => db.CancelDeviceRenewal(activeDevSample.ActivationId, customReasonId, null, cskhUserId),
+                    "Chặn Hủy gia hạn đối với thiết bị vẫn đang còn hạn hoạt động");
+
+                // Khai báo 1 thiết bị đã Hết hạn -> Hủy gia hạn -> Kiểm tra Lý do hủy & Thời gian -> Khôi phục -> Hủy lại & Lập đơn gia hạn tự gỡ hủy
+                db.ActorId = cskhUserId;
+                var expActId = db.CreateManualDeviceActivation(
+                    customerId: cust3Id,
+                    productId: f14ProdId,
+                    imei: "1200099911",
+                    plateNo: "60H-999.11",
+                    ownerName: "Chủ xe Test Hủy GH",
+                    ownerPhone: "0909999111",
+                    activatedAt: "2024-11-01",
+                    expiresAt: "2025-11-01",
+                    sellerId: seller2Id,
+                    deviceTypeLabel: "NASAGPS",
+                    status: "ACTIVE",
+                    vinNo: "SK99911",
+                    notes: "Thiết bị hết hạn test hủy gia hạn");
+                db.ActorId = ownerId;
+
+                var expDevBefore = db.Devices().First(d => d.ActivationId == expActId);
+                Assert(!expDevBefore.IsRenewalCancelled && expDevBefore.CancelReason == "",
+                    "Trước khi hủy gia hạn, thiết bị hết hạn phải có IsRenewalCancelled=false và CancelReason rỗng.");
+
+                db.CancelDeviceRenewal(expActId, customReasonId, "Bán xe về Cần Thơ", cskhUserId);
+                var expDevCancelled = db.Devices().First(d => d.ActivationId == expActId);
+                var cancelHistAfter1 = db.CancelledRenewalHistory();
+                var reasonUsageAfter1 = db.RenewalCancelReasons(includeInactive: true).First(r => r.Id == customReasonId);
+                Assert(expDevCancelled.IsRenewalCancelled
+                       && expDevCancelled.CancelReasonId == customReasonId
+                       && expDevCancelled.CancelReason == "Xe đã thanh lý chuyển vùng — Bán xe về Cần Thơ"
+                       && !string.IsNullOrWhiteSpace(expDevCancelled.CancelledRenewalAt)
+                       && reasonUsageAfter1.UsageCount == 1
+                       && cancelHistAfter1.Any(h => h.ActivationId == expActId && h.Action == "CANCEL" && h.ReasonText.Contains("Xe đã thanh lý chuyển vùng")),
+                    $"Sau khi Hủy gia hạn: Trạng thái, Lý do hủy ('{expDevCancelled.CancelReason}'), Thời gian hủy ('{expDevCancelled.CancelledRenewalAt}') và Nhật ký Quản lý Hủy gia hạn phải đầy đủ.");
+
+                // Khôi phục lại chờ gia hạn -> Lý do hủy trên dữ liệu phải tự xóa trống ("")
+                db.RestoreCancelledDeviceRenewal(expActId, "Khách liên hệ xin gia hạn lại", cskhUserId);
+                var expDevRestored = db.Devices().First(d => d.ActivationId == expActId);
+                Assert(!expDevRestored.IsRenewalCancelled && expDevRestored.CancelReason == ""
+                       && db.CancelledRenewalHistory().Any(h => h.ActivationId == expActId && h.Action == "RESTORE"),
+                    "Sau khi Khôi phục gia hạn, thiết bị phải trở về trạng thái Hết hạn và trường Lý do hủy trên dữ liệu phải bỏ trống.");
+
+                // Hủy lại rồi lập Đơn gia hạn GH7 -> Hệ thống tự động mở lại hoạt động và xóa trống Lý do hủy
+                db.CancelDeviceRenewal(expActId, customReasonId, null, cskhUserId);
+                var (autoClearRenOrdId, _, _, _) = v7Orders.CreateRenewalOrder(
+                    cskhUserId, null, [new V7RenewalLineDraft(expActId, CustomPriceVnd: 960_000)],
+                    durationMonths: 12, renewedDate: DateTime.Today.ToString("yyyy-MM-dd"), sellerRecordId: seller2Id, notes: "Khách gia hạn trở lại");
+                var expDevAfterRenew = db.Devices().First(d => d.ActivationId == expActId);
+                Assert(!expDevAfterRenew.IsRenewalCancelled && expDevAfterRenew.CancelReason == "",
+                    "Khi lập Đơn gia hạn mới cho thiết bị từng hủy gia hạn, hệ thống phải tự động gỡ cờ Hủy gia hạn và xóa trống Lý do hủy.");
+
+                // Dọn sạch đơn & thiết bị test mục 9
+                v7Orders.SoftDeleteOrder(ownerId, autoClearRenOrdId);
+                db.SoftDeleteDeviceActivation(expActId, ownerId);
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

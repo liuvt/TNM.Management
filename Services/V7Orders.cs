@@ -3252,8 +3252,12 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     ("$sid", row.StockUnitId), ("$aid", row.ActId), ("$rid", renId),
                     ("$prev", row.PrevExpStr), ("$next", row.NextExpStr), ("$supId", row.SupplierId), ("$isCustCost", row.IsCustomCost ? 1 : 0));
 
+                var hasRenCancelCols = HasCol(c, "activations", "is_renewal_cancelled");
+                var clearCancelSql = hasRenCancelCols
+                    ? ", is_renewal_cancelled=0, cancel_reason_id=NULL, cancel_reason='', cancelled_renewal_at='', cancelled_renewal_by=NULL"
+                    : "";
                 var isTr = row.EffCustId != row.OldCustId;
-                Run(c, @"UPDATE activations
+                Run(c, $@"UPDATE activations
                     SET customer_id=$cust,
                         agency_name=CASE WHEN $tr=1 THEN $agency ELSE agency_name END,
                         seller_id=COALESCE($seller, seller_id),
@@ -3263,7 +3267,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                         expires_at=$next,
                         status='ACTIVE',
                         last_renewed_at=$renAt,
-                        renewal_count=COALESCE(renewal_count,0)+1,
+                        renewal_count=COALESCE(renewal_count,0)+1{clearCancelSql},
                         updated_at=datetime('now')
                     WHERE id=$aid",
                     ("$cust", row.EffCustId), ("$tr", isTr ? 1 : 0), ("$agency", row.EffCustName),
