@@ -2082,6 +2082,146 @@ public static class FlowTester
 
                 return $"Chặn chuẩn file lệch cột & IMEI lỗi · Khôi phục '6.8E+259'→'68E00258' · Bảo vệ IN_STOCK & hạn GH7 · 0 công nợ ảo.";
             });
+
+            // =========================================================================
+            // 10. NÂNG CẤP SẢN PHẨM QUẢN LÝ SỐ LƯỢNG → QUẢN LÝ THEO IMEI & CHUYỂN LUỒNG ĐƠN HOÀN THÀNH
+            // =========================================================================
+            Step("10. Nâng cấp SP Số lượng → IMEI", "Chuyển [CAM035] từ Số lượng sang IMEI: Tách dòng đơn Hoàn thành & Ký gửi SL=1, Bổ sung IMEI kích hoạt & 0 công nợ trùng", () =>
+            {
+                // 1. Tạo sản phẩm Camera ban đầu quản lý theo Số lượng (UsesImei = false) & nhập 7 cái vào kho
+                var camSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(
+                    null, prodGroupId, "Camera Hành trình CM035 Test", "GOODS", "Cái", UsesImei: false, WarrantyMonths: 12, CustomSku: "CAM035_TEST", StandardPriceVnd: 650_000, RenewalPriceVnd: 0));
+                var camProd = productMaster.Products().First(p => p.Sku == camSku);
+                Assert(!camProd.UsesImei, "Sản phẩm ban đầu phải là quản lý theo Số lượng.");
+                catalog.SetSupplierGroupPrice(ownerId, supGroupId, camProd.Id, 550_000, DateTime.Today);
+                catalog.SetCustomerGroupPrice(ownerId, custGroupId, camProd.Id, 650_000, 780_000, 0, DateTime.Today);
+
+                ops.MoveQuantity(ownerId, camProd.Id, wh1Id, loc1Id, 7, incoming: true, "Nhập 7 camera CM035_TEST", supplierId, 550_000);
+
+                // 2. Tạo 1 Đơn lắp đặt trực tiếp 1 cái (đã hoàn thành), 1 Đơn ký gửi 2 cái đang giữ (HELD), và 1 Đơn ký gửi 3 cái đã nghiệm thu hết sang Đơn hoàn thành con (SL=3) => còn tồn kho 1 cái
+                var directSoId = v7Orders.CreateMulti(
+                    actor: ownerId,
+                    customer: customerId,
+                    items: [new V7OrderLineDraft(camProd.Id, 1, CustomUnitPrice: 650_000)],
+                    address: "Đồng Tháp",
+                    notes: "Đơn lắp lẻ 1 camera trước khi bật IMEI",
+                    cod: false,
+                    customerPhone: "0908888999",
+                    installAt: null,
+                    saleSource: "Trực tiếp",
+                    contactName: "66A50115",
+                    durationMonths: 12,
+                    warehouseId: wh1Id,
+                    partner: false,
+                    installer: "Kỹ thuật TNM",
+                    installerEmployeeId: null,
+                    deductStock: true,
+                    completeImmediately: true);
+
+                var (heldKgId, _, _) = v7Orders.CreateConsignmentOrder(
+                    actor: ownerId,
+                    holderType: "CUSTOMER",
+                    customerId: customerId,
+                    technicianEmployeeId: null,
+                    supplierId: null,
+                    partnerHolderName: null,
+                    warehouseId: wh1Id,
+                    items: [new V7OrderLineDraft(camProd.Id, 2, CustomUnitPrice: 650_000)],
+                    address: "Đồng Tháp",
+                    notes: "Ký gửi 2 camera đang giữ");
+
+                var (consumedKgId, _, _) = v7Orders.CreateConsignmentOrder(
+                    actor: ownerId,
+                    holderType: "CUSTOMER",
+                    customerId: customerId,
+                    technicianEmployeeId: null,
+                    supplierId: null,
+                    partnerHolderName: null,
+                    warehouseId: wh1Id,
+                    items: [new V7OrderLineDraft(camProd.Id, 3, CustomUnitPrice: 702_000)],
+                    address: "Đồng Tháp",
+                    notes: "Ký gửi 3 camera nghiệm thu hết");
+                var consumedKgLine = v7Orders.List().First(o => o.Id == consumedKgId).Lines.Single();
+                var batchRes = v7Orders.ConsumeConsignmentBatch(
+                    actor: ownerId,
+                    consignmentOrderId: consumedKgId,
+                    consumeItems: [new V7ConsignmentConsumeDraft(consumedKgLine.Id, 3, "", "", "", 702_000)]);
+                var childSoId = batchRes.ChildOrderId;
+                var childSoCode = batchRes.ChildOrderCode;
+                var directSoCode = v7Orders.List().First(o => o.Id == directSoId).Code;
+
+                var invCountBefore = db.Invoices().Count;
+                var childInvBefore = db.Invoices().First(i => i.Type == "SALE" && i.RefCode == childSoCode).Total;
+                var directInvBefore = db.Invoices().First(i => i.Type == "SALE" && i.RefCode == directSoCode).Total;
+
+                // 3. Tích chọn "Quản lý theo IMEI / số sê-ri" trên Danh mục sản phẩm & Lưu thay đổi
+                productMaster.Save(ownerId, new ProductMaster.ProductDraft(
+                    camProd.Id, prodGroupId, "Camera Hành trình CM035 Test", "GOODS", "Cái", UsesImei: true, WarrantyMonths: 12, CustomSku: camSku, StandardPriceVnd: 650_000, RenewalPriceVnd: 0));
+
+                var updatedProd = productMaster.Products().First(p => p.Id == camProd.Id);
+                Assert(updatedProd.UsesImei && updatedProd.StockInHand == 1,
+                    $"Sau khi nâng cấp IMEI, UsesImei phải = true và Tồn khả dụng = 1 (thực tế: UsesImei={updatedProd.UsesImei}, StockInHand={updatedProd.StockInHand}).");
+
+                var stockSum = db.ProductStockSummaries().First(s => s.ProductId == camProd.Id);
+                Assert(stockSum.IsSerialized && stockSum.InStockQty == 1 && stockSum.ConsignedOrTechQty == 2 && stockSum.InstalledQty == 4,
+                    $"Tổng hợp Kho IMEI sau chuyển đổi sai: Tồn={stockSum.InStockQty}, Ký gửi={stockSum.ConsignedOrTechQty}, Đã lắp={stockSum.InstalledQty}");
+
+                // 4. Kiểm tra các đơn đã hoàn thành chuyển sang luồng "Chờ nhập X IMEI" và tách từng dòng SL = 1
+                var allOrds = v7Orders.List();
+                var directSo = allOrds.First(o => o.Id == directSoId);
+                Assert(directSo.HasMissingImei && directSo.MissingImeiCount == 1 && directSo.Lines.Count == 1 && directSo.Lines[0].IsSerialized,
+                    $"Đơn hoàn thành 1 SP phải chuyển sang Chờ nhập 1 IMEI (thực tế: HasMissing={directSo.HasMissingImei}, Count={directSo.MissingImeiCount}).");
+
+                var childSo = allOrds.First(o => o.Id == childSoId);
+                Assert(childSo.HasMissingImei && childSo.MissingImeiCount == 3 && childSo.Lines.Count == 3 && childSo.Lines.All(l => l.Quantity == 1 && l.IsSerialized),
+                    $"Đơn hoàn thành 3 SP phải tách thành 3 dòng SL=1 Chờ nhập 3 IMEI (thực tế: Lines={childSo.Lines.Count}, Missing={childSo.MissingImeiCount}).");
+
+                var parentKg = allOrds.First(o => o.Id == consumedKgId);
+                Assert(parentKg.Lines.Count == 3 && parentKg.Lines.All(l => l.Quantity == 1 && l.ConsignmentLineStatus == "INSTALLED"),
+                    $"Đơn ký gửi cha đã tất toán phải tách thành 3 dòng INSTALLED SL=1 (thực tế: {parentKg.Lines.Count}).");
+
+                var heldKg = allOrds.First(o => o.Id == heldKgId);
+                Assert(heldKg.Lines.Count == 2 && heldKg.Lines.All(l => l.Quantity == 1 && l.ConsignmentLineStatus == "HELD" && string.IsNullOrEmpty(l.Imei)),
+                    $"Đơn ký gửi đang giữ phải tách thành 2 dòng HELD SL=1 ẩn danh IMEI (thực tế: {heldKg.Lines.Count}).");
+
+                // 5. Đối soát Kế toán không được sinh trùng bất kỳ hóa đơn NCC hay Khách hàng nào
+                db.ActorId = 0;
+                var (pRecon, sRecon, rRecon, srvRecon) = db.ReconcileAccountingData();
+                db.ActorId = ownerId;
+                Assert(pRecon == 0 && sRecon == 0 && rRecon == 0 && srvRecon == 0 && db.Invoices().Count == invCountBefore,
+                    $"Chuyển đổi sang IMEI không được sinh thêm hóa đơn trùng (p={pRecon}, s={sRecon}, totalBefore={invCountBefore}, totalAfter={db.Invoices().Count}).");
+                Assert(db.Invoices().First(i => i.Type == "SALE" && i.RefCode == childSoCode).Total == childInvBefore &&
+                       db.Invoices().First(i => i.Type == "SALE" && i.RefCode == directSoCode).Total == directInvBefore,
+                    "Tổng tiền hóa đơn SALE của các đơn đã hoàn thành phải giữ nguyên 100%.");
+
+                // 6. Thực hiện Bổ sung IMEI trên đơn đã hoàn thành 3 camera -> Kích hoạt cả 3 camera lên bảng Thiết bị & đồng bộ ngược về Đơn ký gửi cha
+                var actCount = v7Orders.SupplementCompletedOrderImeis(
+                    ownerId,
+                    childSoId,
+                    [
+                        new V7OrderLineReport(childSo.Lines[0].Id, "869935000000101", "66A-501.15", ""),
+                        new V7OrderLineReport(childSo.Lines[1].Id, "869935000000102", "66A-501.16", ""),
+                        new V7OrderLineReport(childSo.Lines[2].Id, "869935000000103", "66A-501.17", "")
+                    ],
+                    DateTime.Today.ToString("yyyy-MM-dd"));
+                Assert(actCount == 3, $"Bổ sung IMEI cho đơn 3 camera phải kích hoạt đủ 3 thiết bị (thực tế: {actCount}).");
+
+                var childAfterSup = v7Orders.List().First(o => o.Id == childSoId);
+                var parentAfterSup = v7Orders.List().First(o => o.Id == consumedKgId);
+                Assert(!childAfterSup.HasMissingImei && childAfterSup.StatusDisplay == "Đã hoàn thành", "Đơn hoàn thành sau khi bổ sung đủ 3 IMEI phải hết trạng thái Chờ nhập IMEI.");
+                Assert(parentAfterSup.Lines.All(l => !string.IsNullOrWhiteSpace(l.Imei)), "3 dòng INSTALLED của đơn ký gửi cha phải tự động nhận đủ 3 IMEI vừa bổ sung.");
+                Assert(db.Devices().Count(d => d.ProductId == camProd.Id) == 3, "Bảng Thiết bị phải xuất hiện đúng 3 camera vừa bổ sung IMEI.");
+
+                // 7. Nghiệm thu 1 dòng trên đơn ký gửi đang giữ (heldKg) với IMEI thực tế
+                var consumeHeldRes = v7Orders.ConsumeConsignmentBatch(
+                    actor: ownerId,
+                    consignmentOrderId: heldKgId,
+                    consumeItems: [new V7ConsignmentConsumeDraft(heldKg.Lines[0].Id, 1, "869935000000104", "66A-501.18", "", 650_000)]);
+                Assert(consumeHeldRes.ConsumedCount == 1 && consumeHeldRes.RemainingHeldCount == 1 && db.Devices().Count(d => d.ProductId == camProd.Id) == 4,
+                    "Nghiệm thu dòng ký gửi sau chuyển đổi IMEI phải kích hoạt thành công thiết bị thứ 4 và còn giữ 1 SP.");
+
+                return $"Nâng cấp [{camSku}] Số lượng → IMEI chuẩn xác · Tách dòng SL=1 cho đơn hoàn thành & ký gửi · Bổ sung 3 IMEI kích hoạt ngay · 0 công nợ trùng.";
+            });
         }
         finally
         {

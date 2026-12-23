@@ -1048,14 +1048,22 @@ public sealed class DemoDb
               ELSE
                 COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
             END AS in_stock_qty,
-            (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status IN ('CONSIGNED','TECHNICIAN') AND u.deleted_at IS NULL)
-              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.ref_type='V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
-                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_CONSIGN_RETURN' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)
-                     - COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0)) AS consigned_tech_qty,
-            (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='INSTALLED' AND u.deleted_at IS NULL)
-              + MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND COALESCE(qm.ref_type,'')<>'V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
-                     + COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0)
-                     - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)) AS installed_qty,
+            CASE
+              WHEN p.is_serialized = 1 THEN
+                (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status IN ('CONSIGNED','TECHNICIAN') AND u.deleted_at IS NULL)
+              ELSE
+                MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.ref_type='V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                       - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_CONSIGN_RETURN' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0)
+                       - COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0))
+            END AS consigned_tech_qty,
+            CASE
+              WHEN p.is_serialized = 1 THEN
+                (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=p.id AND u.status='INSTALLED' AND u.deleted_at IS NULL)
+              ELSE
+                MAX(0, COALESCE((SELECT ABS(SUM(qm.delta_qty)) FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.movement_type='ISSUE' AND COALESCE(qm.ref_type,'')<>'V7_CONSIGN_OUT' AND qm.deleted_at IS NULL AND ($w=0 OR qm.warehouse_id=$w)), 0)
+                       + COALESCE((SELECT SUM(l.quantity) FROM v7_order_lines l JOIN v7_orders o ON o.id=l.order_id WHERE l.product_id=p.id AND o.order_kind='CONSIGNMENT' AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND o.deleted_at IS NULL AND ($w=0 OR COALESCE(o.warehouse_id,0)=$w)), 0)
+                       - COALESCE((SELECT SUM(qm2.delta_qty) FROM quantity_movements qm2 WHERE qm2.product_id=p.id AND qm2.ref_type='V7_ORDER_CANCEL' AND qm2.deleted_at IS NULL AND ($w=0 OR qm2.warehouse_id=$w)), 0))
+            END AS installed_qty,
             (SELECT COUNT(DISTINCT o.id) FROM v7_orders o LEFT JOIN v7_order_lines l ON l.order_id=o.id AND l.deleted_at IS NULL
              WHERE o.deleted_at IS NULL AND o.status='COMPLETED' AND (o.product_id=p.id OR l.product_id=p.id)) AS completed_order_count
             FROM products p
