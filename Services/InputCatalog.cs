@@ -134,7 +134,59 @@ public sealed class InputCatalog(IWebHostEnvironment env)
         long OpenOrders = 0,
         long OpenDevices = 0,
         long TotalInstallerFeeVnd = 0,
-        string LastInstalledAt = "");
+        string LastInstalledAt = "",
+        long PaidAmountVnd = 0,
+        long DisbursementCount = 0,
+        string LastPaidAt = "")
+    {
+        public long RemainingFeeVnd => TotalInstallerFeeVnd - PaidAmountVnd;
+    }
+
+    public record InstallerDisbursementItem(
+        long PaymentId,
+        string PaymentNo,
+        string Direction,
+        string PaidAt,
+        string Method,
+        long AmountVnd,
+        string CategoryCode,
+        string CategoryName,
+        string PayeeName,
+        string ReferenceDoc,
+        string LinkedOrderCodes,
+        string LinkedInvoiceNos,
+        string Notes,
+        string CreatedByDisplay,
+        bool IsLocked)
+    {
+        public long SignedOutAmountVnd => string.Equals(Direction, "IN", StringComparison.OrdinalIgnoreCase) ? -AmountVnd : AmountVnd;
+
+        public string DirectionDisplay => string.Equals(Direction, "IN", StringComparison.OrdinalIgnoreCase)
+            ? "Thu hoàn ứng (−)"
+            : "Phiếu chi Kế toán";
+
+        public string MethodDisplay => Method switch
+        {
+            "CASH" => "Tiền mặt",
+            "BANK" => "Ngân hàng",
+            "OFFSET" => "Cấn trừ trực tiếp",
+            "SETTLE" => "Chốt tất toán = 0",
+            _ => Method
+        };
+
+        public string DisplayPaidAt => VnDateTimeHelper.FormatDisplay(PaidAt, false);
+
+        public string PeriodYm
+        {
+            get
+            {
+                var raw = (PaidAt ?? "").Trim();
+                if (raw.Length >= 7 && raw[4] == '-') return raw[..7];
+                if (ExcelExporter.TryParseDeviceDate(raw, out var dt)) return dt.ToString("yyyy-MM");
+                return "";
+            }
+        }
+    }
 
     public record InstallerWorkLogItem(
         long OrderId,
@@ -966,6 +1018,7 @@ public sealed class InputCatalog(IWebHostEnvironment env)
     public List<Installer> Installers()
     {
         using var c = Open();
+        var disbByEmp = LoadDisbursementsByInstaller(c);
         var rates = Read(c, "SELECT r.employee_id,r.product_id,p.sku,p.name,r.install_rate_vnd FROM v7_installer_product_rates r JOIN products p ON p.id=r.product_id WHERE r.deleted_at IS NULL AND p.deleted_at IS NULL AND r.install_rate_vnd > 0 ORDER BY p.sku",
             r => new { EmpId = r.GetInt64(0), Chip = new InstallerRateChip(r.GetInt64(1), Txt(r, 2), Txt(r, 3), r.GetInt64(4)) });
         var chipMap = rates.GroupBy(x => x.EmpId).ToDictionary(g => g.Key, g => g.Select(x => x.Chip).ToList());
@@ -1001,6 +1054,10 @@ public sealed class InputCatalog(IWebHostEnvironment env)
                 var id = r.GetInt64(0);
                 var chips = chipMap.TryGetValue(id, out var list) ? list : [];
                 var summary = rateMap.TryGetValue(id, out var s) && !string.IsNullOrWhiteSpace(s) ? s : "Chưa khai báo đơn giá SP";
+                var disbs = disbByEmp.TryGetValue(id, out var dList) ? dList : [];
+                var paidVnd = disbs.Sum(x => x.SignedOutAmountVnd);
+                var outCnt = disbs.Count(x => !string.Equals(x.Direction, "IN", StringComparison.OrdinalIgnoreCase));
+                var lastPaid = disbs.FirstOrDefault(x => !string.Equals(x.Direction, "IN", StringComparison.OrdinalIgnoreCase))?.DisplayPaidAt ?? "";
                 return new Installer(
                     id,
                     Txt(r, 1),
@@ -1015,8 +1072,356 @@ public sealed class InputCatalog(IWebHostEnvironment env)
                     OpenOrders: r.GetInt64(8),
                     OpenDevices: r.GetInt64(9),
                     TotalInstallerFeeVnd: r.GetInt64(10),
-                    LastInstalledAt: Txt(r, 11));
+                    LastInstalledAt: Txt(r, 11),
+                    PaidAmountVnd: paidVnd,
+                    DisbursementCount: outCnt > 0 ? outCnt : disbs.Count,
+                    LastPaidAt: lastPaid);
             });
+    }
+
+    public List<InstallerDisbursementItem> InstallerDisbursements(long employeeId)
+    {
+        if (employeeId <= 0) return [];
+        using var c = Open();
+        var map = LoadDisbursementsByInstaller(c, employeeId);
+        return map.TryGetValue(employeeId, out var list) ? list : [];
+    }
+
+    private static bool HasTable(SqliteConnection c, string table) =>
+        Num(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER($t)", ("$t", table)) > 0;
+
+    private static HashSet<string> TableCols(SqliteConnection c, string table)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!HasTable(c, table)) return set;
+        using var q = c.CreateCommand();
+        q.CommandText = $"PRAGMA table_info(\"{table.Replace("\"", "\"\"")}\")";
+        using var r = q.ExecuteReader();
+        while (r.Read()) set.Add(r.GetString(1));
+        return set;
+    }
+
+    private Dictionary<long, List<InstallerDisbursementItem>> LoadDisbursementsByInstaller(SqliteConnection c, long? onlyEmployeeId = null)
+    {
+        var result = new Dictionary<long, List<InstallerDisbursementItem>>();
+        if (!HasTable(c, "employees") || !HasTable(c, "payments"))
+            return result;
+
+        var empCols = TableCols(c, "employees");
+        var empDelCond = empCols.Contains("deleted_at") ? "WHERE deleted_at IS NULL" : "WHERE 1=1";
+        if (onlyEmployeeId is > 0)
+            empDelCond += $" AND id = {onlyEmployeeId.Value}";
+
+        var employees = Read(c, $"SELECT id, TRIM(COALESCE(code,'')), TRIM(COALESCE(full_name,'')) FROM employees {empDelCond}",
+            r => (Id: r.GetInt64(0), Code: Txt(r, 1), Name: Txt(r, 2)));
+        if (employees.Count == 0)
+            return result;
+
+        foreach (var emp in employees)
+            result[emp.Id] = [];
+
+        static long? ResolveEmployeeByText((long Id, string Code, string Name)[] empList, long? explicitEmpId, string? installerText, string? notesOrPayee, bool allowPartialCodeOrPrefix = true)
+        {
+            if (explicitEmpId is > 0)
+            {
+                foreach (var e in empList)
+                    if (e.Id == explicitEmpId.Value) return e.Id;
+            }
+            var cleanInst = (installerText ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(cleanInst))
+            {
+                foreach (var e in empList)
+                {
+                    if (!string.IsNullOrWhiteSpace(e.Name) && string.Equals(cleanInst, e.Name, StringComparison.OrdinalIgnoreCase))
+                        return e.Id;
+                    if (!string.IsNullOrWhiteSpace(e.Code) && string.Equals(cleanInst, e.Code, StringComparison.OrdinalIgnoreCase))
+                        return e.Id;
+                }
+            }
+            var cleanText = (notesOrPayee ?? "").Trim();
+            if (!string.IsNullOrWhiteSpace(cleanText))
+            {
+                foreach (var e in empList)
+                {
+                    if (!string.IsNullOrWhiteSpace(e.Name) && string.Equals(cleanText, e.Name, StringComparison.OrdinalIgnoreCase))
+                        return e.Id;
+                    if (allowPartialCodeOrPrefix)
+                    {
+                        if (!string.IsNullOrWhiteSpace(e.Name) && cleanText.StartsWith(e.Name + " —", StringComparison.OrdinalIgnoreCase))
+                            return e.Id;
+                        if (!string.IsNullOrWhiteSpace(e.Code) && cleanText.Contains(e.Code, StringComparison.OrdinalIgnoreCase))
+                            return e.Id;
+                    }
+                }
+            }
+            return null;
+        }
+
+        var empArr = employees.ToArray();
+        var payCols = TableCols(c, "payments");
+        var hasExpCats = HasTable(c, "expense_categories") && payCols.Contains("expense_category_id");
+        var hasPayAllocs = HasTable(c, "payment_allocations") && HasTable(c, "invoices");
+        var paCols = TableCols(c, "payment_allocations");
+        var invCols = TableCols(c, "invoices");
+        var ordCols = TableCols(c, "v7_orders");
+
+        // 1. Tải phân bổ thanh toán trên các hóa đơn SERVICE (Công lắp đặt kỹ thuật CL-...)
+        var serviceAllocsByPayment = new Dictionary<long, List<(long EmpId, long AllocatedVnd, string InvoiceNo, string OrderCode, bool InvLocked)>>();
+        if (hasPayAllocs)
+        {
+            var allocRows = Read(c, $@"
+                SELECT pa.payment_id,
+                       pa.allocated_vnd,
+                       i.invoice_no,
+                       COALESCE(i.notes, ''),
+                       {(invCols.Contains("is_locked") ? "COALESCE(i.is_locked,0)" : "0")},
+                       {(ordCols.Count > 0 ? "o.installer_employee_id, COALESCE(o.installer,''), COALESCE(o.code,'')" : "NULL, '', ''")}
+                FROM payment_allocations pa
+                JOIN invoices i ON i.id = pa.invoice_id
+                {(ordCols.Count > 0 ? $"LEFT JOIN v7_orders o ON o.id = i.v7_order_id {(ordCols.Contains("deleted_at") ? "AND o.deleted_at IS NULL" : "")}" : "")}
+                WHERE i.invoice_type = 'SERVICE'
+                  AND COALESCE(i.status, '') <> 'VOID'
+                  {(paCols.Contains("deleted_at") ? "AND pa.deleted_at IS NULL" : "")}
+                  {(invCols.Contains("deleted_at") ? "AND i.deleted_at IS NULL" : "")}",
+                r => (
+                    PaymentId: r.GetInt64(0),
+                    AllocVnd: r.GetInt64(1),
+                    InvNo: Txt(r, 2),
+                    InvNotes: Txt(r, 3),
+                    InvLocked: r.GetInt64(4) == 1,
+                    OrdEmpId: Opt(r, 5),
+                    OrdInstaller: Txt(r, 6),
+                    OrdCode: Txt(r, 7)));
+
+            foreach (var ar in allocRows)
+            {
+                var matchedEmp = ResolveEmployeeByText(empArr, ar.OrdEmpId, ar.OrdInstaller, ar.InvNotes, allowPartialCodeOrPrefix: true);
+                if (matchedEmp is > 0)
+                {
+                    if (!serviceAllocsByPayment.TryGetValue(ar.PaymentId, out var list))
+                    {
+                        list = [];
+                        serviceAllocsByPayment[ar.PaymentId] = list;
+                    }
+                    list.Add((matchedEmp.Value, ar.AllocVnd, ar.InvNo, ar.OrdCode, ar.InvLocked));
+                }
+            }
+        }
+
+        // 2. Tải toàn bộ Phiếu Chi (và Phiếu Thu hoàn tạm ứng nhân sự nếu có) từ bảng payments của Kế toán
+        var hasUsers = HasTable(c, "app_users") && payCols.Contains("created_by");
+        var paidAtExpr = payCols.Contains("created_at")
+            ? @"CASE
+                  WHEN length(trim(COALESCE(p.paid_at,''))) > 10 THEN replace(substr(trim(COALESCE(p.paid_at,'')),1,19),'T',' ')
+                  WHEN p.created_at IS NOT NULL AND substr(datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(COALESCE(p.paid_at,''))
+                    THEN datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours')
+                  ELSE trim(COALESCE(p.paid_at,''))
+                END"
+            : "trim(COALESCE(p.paid_at,''))";
+
+        var payRows = Read(c, $@"
+            SELECT p.id,
+                   p.payment_no,
+                   p.direction,
+                   {paidAtExpr} AS resolved_paid_at,
+                   p.method,
+                   p.amount_vnd,
+                   COALESCE(p.notes, ''),
+                   {(payCols.Contains("employee_id") ? "p.employee_id" : "NULL")},
+                   {(payCols.Contains("supplier_id") ? "p.supplier_id" : "NULL")},
+                   {(payCols.Contains("customer_id") ? "p.customer_id" : "NULL")},
+                   {(payCols.Contains("seller_id") ? "p.seller_id" : "NULL")},
+                   {(payCols.Contains("v7_order_id") ? "p.v7_order_id" : "NULL")},
+                   {(payCols.Contains("payee_name") ? "COALESCE(p.payee_name,'')" : "''")},
+                   {(payCols.Contains("reference_doc") ? "COALESCE(p.reference_doc,'')" : "''")},
+                   {(payCols.Contains("is_locked") ? "COALESCE(p.is_locked,0)" : "0")},
+                   {(hasExpCats ? "COALESCE(ec.code,''), COALESCE(ec.name,''), COALESCE(ec.target_entity,'')" : "'', '', ''")},
+                   {(ordCols.Count > 0 && payCols.Contains("v7_order_id") ? "o.installer_employee_id, COALESCE(o.installer,''), COALESCE(o.code,'')" : "NULL, '', ''")},
+                   {(hasUsers ? "CASE WHEN u.id IS NULL OR LOWER(COALESCE(u.username,''))='vanlt_it' THEN 'Kế toán / Hệ thống' ELSE COALESCE(NULLIF(TRIM(u.display_name),''), u.username) END" : "'Kế toán'")}
+            FROM payments p
+            {(hasExpCats ? "LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id" : "")}
+            {(ordCols.Count > 0 && payCols.Contains("v7_order_id") ? $"LEFT JOIN v7_orders o ON o.id = p.v7_order_id {(ordCols.Contains("deleted_at") ? "AND o.deleted_at IS NULL" : "")}" : "")}
+            {(hasUsers ? "LEFT JOIN app_users u ON u.id = p.created_by" : "")}
+            WHERE {(payCols.Contains("deleted_at") ? "p.deleted_at IS NULL" : "1=1")}
+            ORDER BY resolved_paid_at DESC, p.id DESC",
+            r => (
+                Id: r.GetInt64(0),
+                No: Txt(r, 1),
+                Dir: Txt(r, 2),
+                PaidAt: Txt(r, 3),
+                Method: Txt(r, 4),
+                Amount: r.GetInt64(5),
+                Notes: Txt(r, 6),
+                EmpId: Opt(r, 7),
+                SupId: Opt(r, 8),
+                CustId: Opt(r, 9),
+                SellerId: Opt(r, 10),
+                OrdId: Opt(r, 11),
+                Payee: Txt(r, 12),
+                RefDoc: Txt(r, 13),
+                Locked: r.GetInt64(14) == 1,
+                CatCode: Txt(r, 15),
+                CatName: Txt(r, 16),
+                CatTarget: Txt(r, 17),
+                OrdEmpId: Opt(r, 18),
+                OrdInstaller: Txt(r, 19),
+                OrdCode: Txt(r, 20),
+                CreatedBy: Txt(r, 21)));
+
+        foreach (var p in payRows)
+        {
+            serviceAllocsByPayment.TryGetValue(p.Id, out var pAllocs);
+            var catLabel = !string.IsNullOrWhiteSpace(p.CatName)
+                ? p.CatName
+                : (p.Dir == "IN" ? "Thu hoàn tạm ứng Kỹ thuật" : "Chi công kỹ thuật / Đơn vị lắp đặt");
+            var catCode = !string.IsNullOrWhiteSpace(p.CatCode)
+                ? p.CatCode
+                : (p.Dir == "IN" ? "THU_HOAN_UNG_NS" : "CHI_CONG_LAP");
+
+            if (p.EmpId is > 0 && result.TryGetValue(p.EmpId.Value, out var directList))
+            {
+                var empAllocs = pAllocs?.Where(a => a.EmpId == p.EmpId.Value).ToList() ?? [];
+                var invNos = string.Join(", ", empAllocs.Select(a => a.InvoiceNo).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+                var ordCodes = string.Join(", ", empAllocs.Select(a => a.OrderCode).Concat([p.OrdCode]).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+                var isLocked = p.Locked || empAllocs.Any(a => a.InvLocked);
+                directList.Add(new InstallerDisbursementItem(
+                    p.Id, p.No, p.Dir, p.PaidAt, p.Method, p.Amount,
+                    catCode, catLabel,
+                    string.IsNullOrWhiteSpace(p.Payee) ? (empArr.FirstOrDefault(e => e.Id == p.EmpId.Value).Name ?? "") : p.Payee,
+                    !string.IsNullOrWhiteSpace(p.RefDoc) ? p.RefDoc : invNos,
+                    ordCodes, invNos, p.Notes, p.CreatedBy, isLocked));
+                continue;
+            }
+
+            if (p.EmpId is null && pAllocs is { Count: > 0 })
+            {
+                foreach (var grp in pAllocs.GroupBy(a => a.EmpId))
+                {
+                    if (!result.TryGetValue(grp.Key, out var allocList)) continue;
+                    var invNos = string.Join(", ", grp.Select(a => a.InvoiceNo).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+                    var ordCodes = string.Join(", ", grp.Select(a => a.OrderCode).Concat([p.OrdCode]).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+                    var empName = empArr.FirstOrDefault(e => e.Id == grp.Key).Name ?? "";
+                    allocList.Add(new InstallerDisbursementItem(
+                        p.Id, p.No, p.Dir, p.PaidAt, p.Method, grp.Sum(a => a.AllocatedVnd),
+                        catCode, catLabel,
+                        string.IsNullOrWhiteSpace(p.Payee) ? empName : p.Payee,
+                        !string.IsNullOrWhiteSpace(p.RefDoc) ? p.RefDoc : invNos,
+                        ordCodes, invNos, p.Notes, p.CreatedBy, p.Locked || grp.Any(a => a.InvLocked)));
+                }
+                continue;
+            }
+
+            // Phiếu chi trực tiếp chưa gắn employee_id (VD: lập nhanh trên Sổ quỹ ghi đúng tên/mã Người lắp đặt và không phải chi NCC/KH/Sale)
+            if (p.EmpId is null && p.SupId is null && p.CustId is null && p.SellerId is null)
+            {
+                long? matchedId = null;
+                if (p.Dir == "OUT" && p.OrdId is > 0 && (p.CatTarget == "INSTALLER" || p.CatCode is "CHI_CONG_LAP" or "CHI_LUONG_THUONG"))
+                {
+                    matchedId = ResolveEmployeeByText(empArr, p.OrdEmpId, p.OrdInstaller, p.Payee, allowPartialCodeOrPrefix: true);
+                }
+                if (matchedId is null && (p.Dir == "OUT" || p.CatTarget == "INSTALLER" || p.CatCode == "THU_HOAN_UNG_NS"))
+                {
+                    matchedId = ResolveEmployeeByText(empArr, null, p.Payee, null, allowPartialCodeOrPrefix: false);
+                    if (matchedId is null && !string.IsNullOrWhiteSpace(p.Payee))
+                    {
+                        foreach (var e in empArr)
+                        {
+                            if (!string.IsNullOrWhiteSpace(e.Code) && p.Payee.Contains(e.Code, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matchedId = e.Id;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (matchedId is > 0 && result.TryGetValue(matchedId.Value, out var textMatchedList))
+                {
+                    textMatchedList.Add(new InstallerDisbursementItem(
+                        p.Id, p.No, p.Dir, p.PaidAt, p.Method, p.Amount,
+                        catCode, catLabel,
+                        p.Payee, p.RefDoc, p.OrdCode, "", p.Notes, p.CreatedBy, p.Locked));
+                }
+            }
+        }
+
+        // 3. Bổ sung các khoản Cấn trừ trực tiếp (offset_vnd) hoặc Chốt tất toán = 0 trên chứng từ SERVICE (không qua phiếu Sổ quỹ) nếu có
+        if (HasTable(c, "invoices"))
+        {
+            var hasOffset = invCols.Contains("offset_vnd");
+            var settledSrvRows = Read(c, $@"
+                SELECT i.id,
+                       i.invoice_no,
+                       i.amount_vnd,
+                       {(hasOffset ? "COALESCE(i.offset_vnd,0)" : "0")},
+                       i.status,
+                       COALESCE(i.issued_at, ''),
+                       COALESCE(i.notes, ''),
+                       {(invCols.Contains("is_locked") ? "COALESCE(i.is_locked,0)" : "0")},
+                       {(hasPayAllocs ? $"COALESCE((SELECT SUM(pa.allocated_vnd) FROM payment_allocations pa WHERE pa.invoice_id=i.id {(paCols.Contains("deleted_at") ? "AND pa.deleted_at IS NULL" : "")}), 0)" : "0")},
+                       {(ordCols.Count > 0 ? "o.installer_employee_id, COALESCE(o.installer,''), COALESCE(o.code,'')" : "NULL, '', ''")}
+                FROM invoices i
+                {(ordCols.Count > 0 ? $"LEFT JOIN v7_orders o ON o.id = i.v7_order_id {(ordCols.Contains("deleted_at") ? "AND o.deleted_at IS NULL" : "")}" : "")}
+                WHERE i.invoice_type = 'SERVICE'
+                  AND COALESCE(i.status,'') <> 'VOID'
+                  {(invCols.Contains("deleted_at") ? "AND i.deleted_at IS NULL" : "")}
+                  AND ({(hasOffset ? "COALESCE(i.offset_vnd,0) > 0 OR " : "")} i.status = 'PAID')",
+                r => (
+                    InvId: r.GetInt64(0),
+                    InvNo: Txt(r, 1),
+                    Total: r.GetInt64(2),
+                    Offset: r.GetInt64(3),
+                    Status: Txt(r, 4),
+                    IssuedAt: Txt(r, 5),
+                    Notes: Txt(r, 6),
+                    Locked: r.GetInt64(7) == 1,
+                    AllocSum: r.GetInt64(8),
+                    OrdEmpId: Opt(r, 9),
+                    OrdInstaller: Txt(r, 10),
+                    OrdCode: Txt(r, 11)));
+
+            foreach (var sr in settledSrvRows)
+            {
+                var nonCashSettled = sr.Status == "PAID"
+                    ? Math.Max(0, sr.Total - sr.AllocSum)
+                    : Math.Max(0, sr.Offset);
+                if (nonCashSettled <= 0) continue;
+
+                var matchedEmp = ResolveEmployeeByText(empArr, sr.OrdEmpId, sr.OrdInstaller, sr.Notes, allowPartialCodeOrPrefix: true);
+                if (matchedEmp is > 0 && result.TryGetValue(matchedEmp.Value, out var sList))
+                {
+                    var isOffset = sr.Offset > 0 && sr.Offset >= nonCashSettled;
+                    var empName = empArr.FirstOrDefault(e => e.Id == matchedEmp.Value).Name ?? "";
+                    sList.Add(new InstallerDisbursementItem(
+                        PaymentId: -sr.InvId,
+                        PaymentNo: isOffset ? $"CẤN-TRỪ ({sr.InvNo})" : $"CHỐT-0 ({sr.InvNo})",
+                        Direction: "OUT",
+                        PaidAt: sr.IssuedAt,
+                        Method: isOffset ? "OFFSET" : "SETTLE",
+                        AmountVnd: nonCashSettled,
+                        CategoryCode: "CHI_CONG_LAP",
+                        CategoryName: isOffset ? "Cấn trừ trực tiếp công lắp đặt" : "Tất toán chốt công nợ = 0",
+                        PayeeName: empName,
+                        ReferenceDoc: sr.InvNo,
+                        LinkedOrderCodes: sr.OrdCode,
+                        LinkedInvoiceNos: sr.InvNo,
+                        Notes: sr.Notes,
+                        CreatedByDisplay: "Kế toán",
+                        IsLocked: sr.Locked));
+                }
+            }
+        }
+
+        foreach (var kv in result)
+        {
+            kv.Value.Sort((a, b) =>
+            {
+                var cmp = string.Compare(b.PaidAt, a.PaidAt, StringComparison.OrdinalIgnoreCase);
+                return cmp != 0 ? cmp : b.PaymentId.CompareTo(a.PaymentId);
+            });
+        }
+
+        return result;
     }
 
     public List<InstallerWorkLogItem> InstallerWorkLogs(long employeeId)

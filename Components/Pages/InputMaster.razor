@@ -109,7 +109,10 @@ else
 {
     @if(CurrentSection=="installers")
     {
-        <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:16px">
+        var allTotalFee = installers.Sum(x => x.TotalInstallerFeeVnd);
+        var allPaidFee = installers.Sum(x => x.PaidAmountVnd);
+        var allRemFee = allTotalFee - allPaidFee;
+        <div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px;margin-bottom:16px">
             <div class="stat">
                 <small>Tổng người lắp đặt</small>
                 <strong>@installers.Count</strong>
@@ -122,13 +125,18 @@ else
             </div>
             <div class="stat">
                 <small>Tổng công lắp hoàn thành</small>
-                <strong style="color:#15803d">@Money(installers.Sum(x => x.TotalInstallerFeeVnd))</strong>
-                <span>Nhấp “Xem chi tiết” hoặc nhấp đúp dòng để xem nhật ký từng đơn</span>
+                <strong style="color:#15803d">@Money(allTotalFee)</strong>
+                <span>Tổng doanh thu công lắp đã hoàn thành</span>
             </div>
             <div class="stat">
-                <small>Đã cấu hình đơn giá lắp</small>
-                <strong class="orange">@installers.Count(x => (x.RateChips?.Count ?? 0) > 0) / @installers.Count</strong>
-                <span>Trên tổng @products.Count mã sản phẩm đang kinh doanh</span>
+                <small>Đã chi (Đơn chi Kế toán)</small>
+                <strong style="color:#0284c7">@Money(allPaidFee)</strong>
+                <span>@installers.Sum(x => x.DisbursementCount) đơn chi từ Sổ quỹ Kế toán</span>
+            </div>
+            <div class="stat">
+                <small>Công lắp Còn lại</small>
+                <strong style="color:@(allRemFee > 0 ? "#d97706" : allRemFee < 0 ? "#7c3aed" : "#15803d")">@Money(allRemFee)</strong>
+                <span>@(allRemFee > 0 ? "Số dư công lắp còn phải chi" : allRemFee < 0 ? $"Đã chi vượt / tạm ứng {Money(Math.Abs(allRemFee))}" : "Đã tất toán đủ 100%")</span>
             </div>
         </div>
     }
@@ -581,7 +589,8 @@ else
                         <th>Họ tên Người lắp đặt</th>
                         <th>SĐT &amp; Bộ phận</th>
                         <th>Đơn &amp; Thiết bị đã lắp</th>
-                        <th>Tổng công lắp &amp; Gần nhất</th>
+                        <th>Doanh thu Công lắp</th>
+                        <th>Đã chi (Kế toán) &amp; Còn lại</th>
                         <th>Số SP cấu hình giá</th>
                         <th>Thao tác</th>
                     </tr></thead>
@@ -589,7 +598,10 @@ else
                         @foreach(var (stt, row) in pagedCatalogRows)
                         {
                             var inst = installers.FirstOrDefault(x => x.Id == row.Id);
-                            <tr @key="row.Id" class="inv-summary-row @(selectedInstallerDetail?.Id == row.Id && showInstallerDetailModal ? "is-selected" : "")" title="Nhấp đúp hoặc bấm Xem chi tiết để xem danh sách ID đơn, sản phẩm đã lắp &amp; thời gian" @ondblclick="() => OpenInstallerDetailAsync(row.Id)">
+                            var instFee = inst?.TotalInstallerFeeVnd ?? 0;
+                            var instPaid = inst?.PaidAmountVnd ?? 0;
+                            var instRem = instFee - instPaid;
+                            <tr @key="row.Id" class="inv-summary-row @(selectedInstallerDetail?.Id == row.Id && showInstallerDetailModal ? "is-selected" : "")" title="Nhấp đúp hoặc bấm Xem chi tiết để xem nhật ký đơn lắp đặt &amp; các khoản chi của Kế toán" @ondblclick="() => OpenInstallerDetailAsync(row.Id)">
                                 <td><strong>@stt</strong></td>
                                 <td @ondblclick:stopPropagation="true"><input type="checkbox" aria-label="@($"Chọn {row.Name}")" checked="@selected.Contains(row.Id)" @onchange="e => ToggleRow(row.Id,e.Value is bool b && b)" /></td>
                                 <td><span class="chip orange-chip">@row.Code</span></td>
@@ -615,9 +627,45 @@ else
                                         <div><small style="color:#0284c7;font-weight:600">Đang xử lý: @inst!.OpenOrders đơn (@inst.OpenDevices TB)</small></div>
                                     }
                                 </td>
-                                <td>
-                                    <div><strong style="color:#15803d">@Money(inst?.TotalInstallerFeeVnd ?? 0)</strong></div>
-                                    <small style="color:#64748b">@(string.IsNullOrWhiteSpace(inst?.LastInstalledAt) ? "Chưa phát sinh đơn" : $"Gần nhất: {inst!.LastInstalledAt}")</small>
+                                <td @ondblclick:stopPropagation="true">
+                                    <div><strong style="color:#15803d">@Money(instFee)</strong></div>
+                                    <div><small style="color:#64748b">@(string.IsNullOrWhiteSpace(inst?.LastInstalledAt) ? "Chưa phát sinh đơn" : $"Gần nhất: {inst!.LastInstalledAt}")</small></div>
+                                    <button type="button"
+                                            class="btn secondary btn-sm"
+                                            style="margin-top:4px;padding:2px 8px;font-size:11.5px;color:#0369a1;border-color:#7dd3fc;background:#f0f9ff"
+                                            data-confirm="none"
+                                            title="Bấm xem danh sách các khoản chi / đơn chi của Kế toán đối với cá nhân này"
+                                            @onclick='() => OpenInstallerDetailAsync(row.Id, "DISBURSEMENTS")'>
+                                        💳 Chi tiết Doanh thu (@(inst?.DisbursementCount ?? 0) đơn chi)
+                                    </button>
+                                </td>
+                                <td @ondblclick:stopPropagation="true" style="cursor:pointer" title="Bấm xem danh sách đơn chi của Kế toán cho @row.Name" @onclick='() => OpenInstallerDetailAsync(row.Id, "DISBURSEMENTS")'>
+                                    <div>
+                                        <span style="font-size:12px;color:#475569">Đã chi:</span>
+                                        <strong style="color:#0284c7;margin-left:3px">@Money(instPaid)</strong>
+                                    </div>
+                                    <div style="margin-top:2px">
+                                        <span style="font-size:12px;color:#475569">Còn lại:</span>
+                                        <strong style="color:@(instRem > 0 ? "#d97706" : instRem < 0 ? "#7c3aed" : "#15803d");margin-left:3px">@Money(instRem)</strong>
+                                    </div>
+                                    <div style="margin-top:3px">
+                                        @if(instRem > 0)
+                                        {
+                                            <span class="chip orange-chip" style="font-size:11px;padding:1px 7px">Còn phải chi</span>
+                                        }
+                                        else if(instRem < 0)
+                                        {
+                                            <span class="chip purple-chip" style="font-size:11px;padding:1px 7px" title="Tổng phiếu chi Kế toán nhiều hơn tổng công lắp trên đơn">Chi vượt @Money(Math.Abs(instRem))</span>
+                                        }
+                                        else if(instFee > 0 || instPaid > 0)
+                                        {
+                                            <span class="chip green-chip" style="font-size:11px;padding:1px 7px">Đã tất toán đủ</span>
+                                        }
+                                        else
+                                        {
+                                            <small style="color:#94a3b8">Chưa phát sinh</small>
+                                        }
+                                    </div>
                                 </td>
                                 <td>
                                     <span class="chip @(inst?.RateChips is { Count: > 0 } ? "green-chip" : "")">
@@ -626,6 +674,7 @@ else
                                 </td>
                                 <td class="catalog-row-actions" @ondblclick:stopPropagation="true">
                                     <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenInstallerDetailAsync(row.Id)">👁 Xem chi tiết</button>
+                                    <button type="button" class="btn secondary btn-sm" style="color:#0369a1;border-color:#7dd3fc" data-confirm="none" @onclick='() => OpenInstallerDetailAsync(row.Id, "DISBURSEMENTS")'>💳 Khoản chi KT</button>
                                     @if(canViewRowLog){<button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenRecordLog(row.Id)">Xem log</button>}
                                     @if(canUpdate)
                                     {
@@ -637,7 +686,7 @@ else
                         }
                         @if(PageRows.Count==0)
                         {
-                            <tr><td colspan="9">Chưa có người lắp đặt nào. Bấm <strong>“+ Khai báo người lắp đặt”</strong> ở góc phải để thêm kỹ thuật viên hoặc đối tác lắp đặt.</td></tr>
+                            <tr><td colspan="10">Chưa có người lắp đặt nào. Bấm <strong>“+ Khai báo người lắp đặt”</strong> ở góc phải để thêm kỹ thuật viên hoặc đối tác lắp đặt.</td></tr>
                         }
                     </tbody>
                 </table>
@@ -884,6 +933,8 @@ else
     var dInst = selectedInstallerDetail;
     var filteredLogs = FilteredInstallerDetailLogs;
     var pagedLogs = installerLogPager.Slice(filteredLogs, out var totalDetailLogs);
+    var filteredDisbs = FilteredInstallerDisbursements;
+    var pagedDisbs = installerDisbPager.Slice(filteredDisbs, out var totalDetailDisbs);
     var distinctOrderIds = filteredLogs.Select(x => x.OrderId).Distinct().ToHashSet();
     var completedDistinctOrders = filteredLogs.Where(x => x.OrderStatus == "COMPLETED").Select(x => x.OrderId).Distinct().Count();
     var openDistinctOrders = distinctOrderIds.Count - completedDistinctOrders;
@@ -891,6 +942,11 @@ else
     var completedDeviceQty = filteredLogs.Where(x => x.OrderStatus == "COMPLETED").Sum(x => x.Quantity);
     var enteredImeiQty = filteredLogs.Where(x => !x.IsPendingImei).Sum(x => x.Quantity);
     var totalFeeInFilter = filteredLogs.Where(x => x.OrderStatus == "COMPLETED").Sum(x => x.InstallerFeeVnd);
+    var totalPaidAllTime = installerDetailDisbursements.Sum(x => x.SignedOutAmountVnd);
+    var totalOutVoucherCount = installerDetailDisbursements.Count(x => !string.Equals(x.Direction, "IN", StringComparison.OrdinalIgnoreCase));
+    var totalEarnedAllTime = dInst.TotalInstallerFeeVnd;
+    var remainingAllTime = totalEarnedAllTime - totalPaidAllTime;
+    var hasActiveWorkFilter = !string.IsNullOrWhiteSpace(installerLogMonthFilter) || installerLogStatusFilter != "ALL" || !string.IsNullOrWhiteSpace(installerLogSearch);
     var latestLogTime = filteredLogs.FirstOrDefault()?.DisplayTime ?? "Chưa phát sinh";
     var productBreakdown = filteredLogs
         .GroupBy(x => (x.ProductSku, x.ProductName))
@@ -901,7 +957,7 @@ else
     var curFilteredRowIdx = FilteredRows.FindIndex(r => r.Id == dInst.Id);
 
     <div class="so-modal-overlay" @onclick="CloseInstallerDetail">
-        <div class="so-modal-dialog" style="max-width:1180px;width:96vw" @onclick:stopPropagation="true">
+        <div class="so-modal-dialog" style="max-width:1220px;width:96vw" @onclick:stopPropagation="true">
             <div class="so-modal-header">
                 <div>
                     <div class="eyebrow">CHI TIẾT DÒNG DỮ LIỆU · Người lắp đặt — Chi tiết Người lắp đặt</div>
@@ -913,13 +969,20 @@ else
                             <span class="chip">📞 @dInst.Phone</span>
                         }
                     </h2>
-                    <p>Theo dõi chi tiết kỹ thuật lắp được bao nhiêu đơn hàng, bao nhiêu thiết bị / sản phẩm, mã IMEI · biển số xe và mốc thời gian thực hiện.</p>
+                    <p>Theo dõi chi tiết kỹ thuật lắp được bao nhiêu đơn hàng, tổng công lắp hoàn thành, đối chiếu các đơn chi của Kế toán và số dư còn lại.</p>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                     <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curFilteredRowIdx <= 0)" @onclick="() => StepInstallerDetailAsync(-1)">◀ Trước</button>
                     <span class="chip">@(curFilteredRowIdx >= 0 ? $"Dòng {curFilteredRowIdx + 1} / {FilteredRows.Count}" : "1 / 1")</span>
                     <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curFilteredRowIdx < 0 || curFilteredRowIdx >= FilteredRows.Count - 1)" @onclick="() => StepInstallerDetailAsync(1)">Tiếp ▶</button>
-                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportInstallerWorkLogsExcel">📥 Xuất Excel Lịch sử Lắp (@filteredLogs.Count)</button>
+                    @if(installerDetailTab == "DISBURSEMENTS")
+                    {
+                        <button type="button" class="btn btn-sm" style="background:#0369a1;border-color:#0369a1" data-confirm="none" @onclick="ExportInstallerDisbursementsExcel">📥 Xuất Excel Khoản chi KT (@filteredDisbs.Count)</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportInstallerWorkLogsExcel">📥 Xuất Excel Lịch sử Lắp (@filteredLogs.Count)</button>
+                    }
                     @if(canUpdate)
                     {
                         <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="EditFromInstallerDetail">✏️ Cấu hình &amp; Sửa</button>
@@ -930,19 +993,45 @@ else
 
             <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
                 <div class="device-summary-bar">
-                    <div class="device-summary-item total">
+                    <div class="device-summary-item total" style="cursor:pointer" title="Xem nhật ký đơn hàng &amp; sản phẩm đã lắp" @onclick='() => SwitchInstallerDetailTab("WORK_LOG")'>
                         <span>Tổng số đơn lắp:</span>
                         <strong>@distinctOrderIds.Count.ToString("N0") đơn</strong>
                         <small style="color:#64748b">(@completedDistinctOrders hoàn thành@(openDistinctOrders > 0 ? $" · {openDistinctOrders} đang xử lý" : ""))</small>
                     </div>
-                    <div class="device-summary-item">
+                    <div class="device-summary-item" style="cursor:pointer" title="Xem nhật ký thiết bị đã lắp" @onclick='() => SwitchInstallerDetailTab("WORK_LOG")'>
                         <span>Tổng số thiết bị / SP:</span>
                         <strong class="text-blue">@totalDeviceQty.ToString("N0") thiết bị</strong>
                         <small style="color:#64748b">(Hoàn thành: @completedDeviceQty · Có IMEI: @enteredImeiQty)</small>
                     </div>
-                    <div class="device-summary-item">
+                    <div class="device-summary-item"
+                         style="cursor:pointer;border:1.5px solid @(installerDetailTab == "DISBURSEMENTS" ? "#0284c7" : "#bbf7d0");background:@(installerDetailTab == "DISBURSEMENTS" ? "#f0f9ff" : "#f0fdf4")"
+                         title="Bấm xem Chi tiết Doanh thu &amp; Danh sách khoản chi của Kế toán đối với @dInst.Name"
+                         @onclick='() => SwitchInstallerDetailTab("DISBURSEMENTS")'>
                         <span>Tổng công lắp hoàn thành:</span>
-                        <strong class="text-green">@Money(totalFeeInFilter)</strong>
+                        <strong class="text-green">@Money(hasActiveWorkFilter ? totalFeeInFilter : totalEarnedAllTime)</strong>
+                        <small style="color:#0369a1;font-weight:700;text-decoration:underline">💳 Bấm xem Chi tiết Doanh thu &amp; Chi</small>
+                    </div>
+                    <div class="device-summary-item"
+                         style="cursor:pointer;border:1.5px solid @(installerDetailTab == "DISBURSEMENTS" ? "#0284c7" : "#bae6fd");background:#f0f9ff"
+                         title="Bấm xem danh sách các Đơn chi / Phiếu chi của Kế toán đối với @dInst.Name"
+                         @onclick='() => SwitchInstallerDetailTab("DISBURSEMENTS")'>
+                        <span>Đã chi (Đơn chi Kế toán):</span>
+                        <strong class="text-blue">@Money(totalPaidAllTime)</strong>
+                        <small style="color:#0369a1;font-weight:600">(@(totalOutVoucherCount > 0 ? totalOutVoucherCount : installerDetailDisbursements.Count) đơn chi · Bấm xem danh sách)</small>
+                    </div>
+                    <div class="device-summary-item"
+                         style="cursor:pointer;border:1.5px solid @(remainingAllTime > 0 ? "#fed7aa" : remainingAllTime < 0 ? "#ddd6fe" : "#bbf7d0");background:@(remainingAllTime > 0 ? "#fff7ed" : remainingAllTime < 0 ? "#f5f3ff" : "#f0fdf4")"
+                         title="Công lắp hoàn thành (@Money(totalEarnedAllTime)) trừ Đã chi Kế toán (@Money(totalPaidAllTime))"
+                         @onclick='() => SwitchInstallerDetailTab("DISBURSEMENTS")'>
+                        <span>Còn lại:</span>
+                        <strong style="color:@(remainingAllTime > 0 ? "#d97706" : remainingAllTime < 0 ? "#7c3aed" : "#15803d")">@Money(remainingAllTime)</strong>
+                        <small style="color:#64748b">
+                            @(remainingAllTime > 0
+                                ? "Số dư còn phải chi"
+                                : remainingAllTime < 0
+                                    ? $"Đã chi vượt {Money(Math.Abs(remainingAllTime))}"
+                                    : "Đã tất toán đủ")
+                        </small>
                     </div>
                     <div class="device-summary-item">
                         <span>Thời gian lắp gần nhất:</span>
@@ -950,7 +1039,7 @@ else
                     </div>
                 </div>
 
-                @if(productBreakdown.Count > 0)
+                @if(installerDetailTab == "WORK_LOG" && productBreakdown.Count > 0)
                 {
                     <div style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
                         <div style="font-size:12.5px;font-weight:750;color:#1e293b;margin-bottom:6px">📦 Tổng hợp sản phẩm đã lắp đặt theo mặt hàng (@productBreakdown.Count mặt hàng):</div>
@@ -970,10 +1059,13 @@ else
 
                 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                     <div class="tabs">
-                        <button type="button" class="@(installerDetailTab == "WORK_LOG" ? "selected" : "")" data-confirm="none" @onclick='() => installerDetailTab = "WORK_LOG"'>
+                        <button type="button" class="@(installerDetailTab == "WORK_LOG" ? "selected" : "")" data-confirm="none" @onclick='() => SwitchInstallerDetailTab("WORK_LOG")'>
                             📋 Nhật ký Đơn hàng &amp; Sản phẩm đã lắp (@installerDetailLogs.Count)
                         </button>
-                        <button type="button" class="@(installerDetailTab == "RATES" ? "selected" : "")" data-confirm="none" @onclick='() => installerDetailTab = "RATES"'>
+                        <button type="button" class="@(installerDetailTab == "DISBURSEMENTS" ? "selected" : "")" data-confirm="none" @onclick='() => SwitchInstallerDetailTab("DISBURSEMENTS")'>
+                            💳 Chi tiết Doanh thu &amp; Khoản chi Kế toán (@installerDetailDisbursements.Count)
+                        </button>
+                        <button type="button" class="@(installerDetailTab == "RATES" ? "selected" : "")" data-confirm="none" @onclick='() => SwitchInstallerDetailTab("RATES")'>
                             💵 Định mức đơn giá công lắp theo SP (@(dInst.RateChips?.Count ?? 0))
                         </button>
                     </div>
@@ -997,6 +1089,23 @@ else
                             @if(!string.IsNullOrWhiteSpace(installerLogMonthFilter) || installerLogStatusFilter != "ALL" || !string.IsNullOrWhiteSpace(installerLogSearch))
                             {
                                 <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetInstallerDetailFilters">✕ Xóa lọc</button>
+                            }
+                        </div>
+                    }
+                    else if(installerDetailTab == "DISBURSEMENTS")
+                    {
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                            <select class="search-input" style="min-width:195px;width:auto" @bind="installerDisbMonthFilter" @bind:after="() => installerDisbPager.Reset()">
+                                <option value="">— Tất cả các tháng chi —</option>
+                                @foreach(var dm in InstallerDisbursementMonthOptions)
+                                {
+                                    <option value="@dm.Ym">📅 Tháng @dm.Label (@dm.Count đơn chi · @Money(dm.TotalVnd))</option>
+                                }
+                            </select>
+                            <input class="search-input" style="min-width:260px" @bind="installerDisbSearch" @bind:event="oninput" @bind:after="() => installerDisbPager.Reset()" placeholder="🔍 Tìm mã phiếu PC-..., nội dung chi, quỹ TM/NH..." />
+                            @if(!string.IsNullOrWhiteSpace(installerDisbMonthFilter) || !string.IsNullOrWhiteSpace(installerDisbSearch))
+                            {
+                                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetInstallerDisbursementFilters">✕ Xóa lọc</button>
                             }
                         </div>
                     }
@@ -1101,6 +1210,148 @@ else
                         </table>
                     </div>
                     <TablePager Pager="installerLogPager" TotalCount="totalDetailLogs" OnChange="StateHasChanged" />
+                }
+                else if(installerDetailTab == "DISBURSEMENTS")
+                {
+                    var filteredDisbSum = filteredDisbs.Sum(x => x.SignedOutAmountVnd);
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;padding:12px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px">
+                        <div style="padding:8px 12px;background:#fff;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:8px">
+                            <div style="font-size:11.5px;color:#166534;font-weight:700">1. TỔNG DOANH THU CÔNG LẮP HOÀN THÀNH</div>
+                            <div style="font-size:1.15rem;font-weight:800;color:#15803d;margin-top:2px">@Money(totalEarnedAllTime)</div>
+                            <small style="color:#64748b">@dInst.CompletedOrders đơn hoàn thành · @dInst.CompletedDevices thiết bị</small>
+                        </div>
+                        <div style="padding:8px 12px;background:#fff;border:1px solid #bae6fd;border-left:4px solid #0284c7;border-radius:8px">
+                            <div style="font-size:11.5px;color:#0369a1;font-weight:700">2. ĐÃ CHI (THEO ĐƠN CHI CỦA KẾ TOÁN)</div>
+                            <div style="font-size:1.15rem;font-weight:800;color:#0284c7;margin-top:2px">@Money(totalPaidAllTime)</div>
+                            <small style="color:#64748b">
+                                Tổng @installerDetailDisbursements.Count khoản chi trên Sổ quỹ Kế toán
+                                @if(!string.IsNullOrWhiteSpace(installerDisbMonthFilter) || !string.IsNullOrWhiteSpace(installerDisbSearch))
+                                {
+                                    <span> · Đang lọc: <strong>@Money(filteredDisbSum)</strong></span>
+                                }
+                            </small>
+                        </div>
+                        <div style="padding:8px 12px;background:#fff;border:1px solid @(remainingAllTime > 0 ? "#fed7aa" : remainingAllTime < 0 ? "#ddd6fe" : "#bbf7d0");border-left:4px solid @(remainingAllTime > 0 ? "#ea580c" : remainingAllTime < 0 ? "#7c3aed" : "#16a34a");border-radius:8px">
+                            <div style="font-size:11.5px;color:#334155;font-weight:700">3. CÒN LẠI (CÔNG LẮP − ĐÃ CHI)</div>
+                            <div style="font-size:1.15rem;font-weight:800;color:@(remainingAllTime > 0 ? "#d97706" : remainingAllTime < 0 ? "#7c3aed" : "#15803d");margin-top:2px">@Money(remainingAllTime)</div>
+                            <small style="color:#64748b">
+                                @(remainingAllTime > 0
+                                    ? "Số tiền công lắp còn phải thanh toán cho cá nhân này"
+                                    : remainingAllTime < 0
+                                        ? $"Kế toán đã chi vượt / lương & tạm ứng thêm {Money(Math.Abs(remainingAllTime))}"
+                                        : "Đã thanh toán khớp đủ 100% công lắp hoàn thành")
+                            </small>
+                        </div>
+                    </div>
+
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width:52px">STT</th>
+                                    <th>MÃ ĐƠN CHI / PHIẾU CHI</th>
+                                    <th>THỜI GIAN KẾ TOÁN CHI</th>
+                                    <th>LOẠI KHOẢN CHI</th>
+                                    <th>NGUỒN QUỸ</th>
+                                    <th>CHỨNG TỪ / ĐƠN LIÊN KẾT</th>
+                                    <th>NỘI DUNG / DIỄN GIẢI CỦA KẾ TOÁN</th>
+                                    <th>NGƯỜI LẬP</th>
+                                    <th style="text-align:right">SỐ TIỀN ĐÃ CHI</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if(pagedDisbs.Count == 0)
+                                {
+                                    <tr>
+                                        <td colspan="9" style="text-align:center;padding:24px;color:#64748b">
+                                            @if(installerDetailDisbursements.Count == 0)
+                                            {
+                                                <span>Hiện chưa có Đơn chi / Phiếu chi nào từ Kế toán cho <strong>@dInst.Name (@dInst.Code)</strong>. Kế toán có thể lập Phiếu Chi tại <a href="/finance?tab=PAYMENTS" style="color:#0284c7;font-weight:700;text-decoration:underline">Sổ quỹ Thu / Chi</a> (chọn Khoản chi <em>Chi công kỹ thuật / Đơn vị lắp đặt</em>).</span>
+                                            }
+                                            else
+                                            {
+                                                <span>Không có khoản chi nào phù hợp với tháng / từ khóa đang lọc.</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                                else
+                                {
+                                    @foreach(var (stt, dbItem) in pagedDisbs)
+                                    {
+                                        var isRefundIn = string.Equals(dbItem.Direction, "IN", StringComparison.OrdinalIgnoreCase);
+                                        <tr>
+                                            <td><strong>@stt</strong></td>
+                                            <td>
+                                                @if(dbItem.PaymentId > 0)
+                                                {
+                                                    <a href="/finance?tab=PAYMENTS" style="font-weight:800;color:#0369a1;text-decoration:underline;text-underline-offset:2px" title="Mở Sổ quỹ Thu / Chi bên Kế toán">@dbItem.PaymentNo</a>
+                                                }
+                                                else
+                                                {
+                                                    <strong>@dbItem.PaymentNo</strong>
+                                                }
+                                                <div style="margin-top:2px">
+                                                    @if(dbItem.IsLocked)
+                                                    {
+                                                        <span class="chip orange-chip" style="font-size:10.5px;padding:1px 6px">🔒 Đã khóa sổ</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <small style="color:#64748b">@dbItem.DirectionDisplay</small>
+                                                    }
+                                                </div>
+                                            </td>
+                                            <td>
+                                                <div><strong>@dbItem.DisplayPaidAt</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(dbItem.PeriodYm) && dbItem.PeriodYm.Length == 7)
+                                                {
+                                                    <small style="color:#64748b">Kỳ chi: Tháng @($"{dbItem.PeriodYm[5..7]}/{dbItem.PeriodYm[..4]}")</small>
+                                                }
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <span class="chip @(isRefundIn ? "orange-chip" : "blue-chip")">@dbItem.CategoryName</span>
+                                            </td>
+                                            <td>
+                                                <span class="chip @(dbItem.Method == "BANK" ? "blue-chip" : "green-chip")">
+                                                    @(dbItem.Method == "BANK" ? "🏦 Ngân hàng" : dbItem.Method == "CASH" ? "💵 Tiền mặt" : dbItem.MethodDisplay)
+                                                </span>
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <div><strong>@(string.IsNullOrWhiteSpace(dbItem.PayeeName) ? dInst.Name : dbItem.PayeeName)</strong></div>
+                                                @if(!string.IsNullOrWhiteSpace(dbItem.LinkedOrderCodes))
+                                                {
+                                                    <div><small style="color:#1d4ed8;font-weight:700">Đơn: @dbItem.LinkedOrderCodes</small></div>
+                                                }
+                                                @if(!string.IsNullOrWhiteSpace(dbItem.ReferenceDoc))
+                                                {
+                                                    <div><small style="color:#64748b">CT: @dbItem.ReferenceDoc</small></div>
+                                                }
+                                            </td>
+                                            <td class="wrap-cell">
+                                                <strong>@(string.IsNullOrWhiteSpace(dbItem.Notes) ? "—" : dbItem.Notes)</strong>
+                                            </td>
+                                            <td>
+                                                <small style="color:#334155;font-weight:600">@(string.IsNullOrWhiteSpace(dbItem.CreatedByDisplay) ? "Kế toán" : dbItem.CreatedByDisplay)</small>
+                                            </td>
+                                            <td style="text-align:right">
+                                                <strong style="font-size:0.98rem;color:@(isRefundIn ? "#dc2626" : "#0284c7")">
+                                                    @(isRefundIn ? $"-{Money(dbItem.AmountVnd)}" : Money(dbItem.AmountVnd))
+                                                </strong>
+                                            </td>
+                                        </tr>
+                                    }
+                                    <tr style="background:#f0f9ff;font-weight:800;border-top:2px solid #7dd3fc">
+                                        <td colspan="8" style="text-align:right;color:#0f172a">
+                                            TỔNG ĐÃ CHI TRONG DANH SÁCH (@filteredDisbs.Count khoản) · <span style="color:#15803d">Tổng công lắp: @Money(totalEarnedAllTime)</span> · <span style="color:@(remainingAllTime > 0 ? "#d97706" : remainingAllTime < 0 ? "#7c3aed" : "#15803d")">Còn lại: @Money(remainingAllTime)</span>:
+                                        </td>
+                                        <td style="text-align:right;color:#0284c7;font-size:1.02rem">@Money(filteredDisbSum)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <TablePager Pager="installerDisbPager" TotalCount="totalDetailDisbs" OnChange="StateHasChanged" />
                 }
                 else
                 {
@@ -1999,6 +2250,7 @@ else
     private readonly PagerState instProdPager = new();
     private readonly PagerState catalogPager = new();
     private readonly PagerState installerLogPager = new() { PageSize = 15 };
+    private readonly PagerState installerDisbPager = new() { PageSize = 15 };
     private readonly PagerState sellerLogPager = new() { PageSize = 15 };
     private readonly PagerState productGroupDetailPager = new() { PageSize = 15 };
     private readonly PagerState customerGroupDetailPager = new() { PageSize = 15 };
@@ -2029,10 +2281,13 @@ else
     private bool showInstallerDetailModal;
     private InputCatalog.Installer? selectedInstallerDetail;
     private List<InputCatalog.InstallerWorkLogItem> installerDetailLogs = [];
+    private List<InputCatalog.InstallerDisbursementItem> installerDetailDisbursements = [];
     private string installerDetailTab = "WORK_LOG";
     private string installerLogMonthFilter = "";
     private string installerLogStatusFilter = "ALL";
     private string installerLogSearch = "";
+    private string installerDisbMonthFilter = "";
+    private string installerDisbSearch = "";
     private long? editingId,pendingDelete;
     private CatalogRow? viewingCatalogRow;
     private void ViewRow(CatalogRow row)
@@ -2441,7 +2696,7 @@ else
         "suppliers"=>suppliers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Group,$"{(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · MST {(string.IsNullOrWhiteSpace(x.TaxCode)?"—":x.TaxCode)}{(string.IsNullOrWhiteSpace(x.Address)?"":$" · ĐC: {x.Address}")}{(string.IsNullOrWhiteSpace(x.BankAccountNumber) && string.IsNullOrWhiteSpace(x.BankName)?"":$" · NH: {x.BankName} - {x.BankAccountHolder} - {x.BankAccountNumber}")}")).ToList(),
         "customers"=>customers.Select(x=>new CatalogRow(x.Id,x.Code,x.B2BDisplayName,x.FullGroupDisplay,$"{(string.IsNullOrWhiteSpace(x.Phone)?"Chưa có SĐT":x.Phone)}{(string.IsNullOrWhiteSpace(x.RepresentativeName)?"":$" · Người đại diện: {x.RepresentativeName}")}{(x.SubGroupId.HasValue?$" · Nhóm giá con: {x.SubGroupName}":"")} · NV bán hàng: {(string.IsNullOrWhiteSpace(x.SourceName)?"Chưa gán NV bán hàng":x.SourceName)}{(string.IsNullOrWhiteSpace(x.Address)?"":$" · {x.Address}")}")).ToList(),
         "sellers"=>sellers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · KH: {x.CustomerCount} · Đơn HT: {x.CompletedOrders} ({x.CompletedDevices} TB, {Money(x.SalesRevenueVnd)}) · Gia hạn: {x.RenewalCount} ({Money(x.RenewalRevenueVnd)}) · HH dự kiến: {Money(x.EstimatedCommissionVnd)}")).ToList(),
-        "installers"=>installers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · Đơn giá lắp: {x.RateSummary}")).ToList(),
+        "installers"=>installers.Select(x=>new CatalogRow(x.Id,x.Code,x.Name,x.Department,$"SĐT: {(string.IsNullOrWhiteSpace(x.Phone)?"—":x.Phone)} · Công lắp: {Money(x.TotalInstallerFeeVnd)} · Đã chi: {Money(x.PaidAmountVnd)} · Còn lại: {Money(x.RemainingFeeVnd)} · Đơn giá lắp: {x.RateSummary}")).ToList(),
         "installer-rates"=>installerRates.Select(x=>new CatalogRow(x.Id,x.EmployeeCode,$"{x.EmployeeName} → {x.Product}",x.EmployeeName,$"Đơn giá đi lắp: {Money(x.InstallRate)} · hiệu lực {x.EffectiveFrom}")).ToList(),
         "warehouses"=>warehouses.Select(x=>new CatalogRow(
             x.Id,
@@ -2755,11 +3010,11 @@ else
             }
             case "installers":
             {
-                headers = ["STT", "Mã KT", "Họ tên Người lắp đặt", "Số điện thoại", "Bộ phận / Phân loại", "Tổng số đơn", "Đơn hoàn thành", "Tổng thiết bị đã lắp", "Tổng công lắp (VND)", "Lần lắp gần nhất", "Định mức công lắp theo sản phẩm", "Ghi chú"];
+                headers = ["STT", "Mã KT", "Họ tên Người lắp đặt", "Số điện thoại", "Bộ phận / Phân loại", "Tổng số đơn", "Đơn hoàn thành", "Tổng thiết bị đã lắp", "Tổng công lắp hoàn thành (VND)", "Đã chi theo Đơn chi KT (VND)", "Số đơn chi KT", "Công lắp còn lại (VND)", "Lần lắp gần nhất", "Định mức công lắp theo sản phẩm", "Ghi chú"];
                 var items = installers.Where(i => rowIds.Contains(i.Id)).ToList();
                 dataRows = items.Select((x, idx) => new object?[]
                 {
-                    idx + 1, x.Code, x.Name, x.Phone, x.Department, x.TotalOrders, x.CompletedOrders, x.CompletedDevices, x.TotalInstallerFeeVnd, x.LastInstalledAt, x.RateSummary, ""
+                    idx + 1, x.Code, x.Name, x.Phone, x.Department, x.TotalOrders, x.CompletedOrders, x.CompletedDevices, x.TotalInstallerFeeVnd, x.PaidAmountVnd, x.DisbursementCount, x.RemainingFeeVnd, x.LastInstalledAt, x.RateSummary, ""
                 });
                 break;
             }
@@ -2828,23 +3083,34 @@ else
         await ExcelExporter.DownloadAsync(JS, CurrentSection, Title, headers, dataRows);
         message=$"Đã xuất file Excel (.xlsx) gồm {rows.Count} bản ghi {(selected.Count>0?"đã chọn":"phù hợp bộ lọc")}.";
     }
-    private async Task OpenInstallerDetailAsync(long installerId)
+    private async Task OpenInstallerDetailAsync(long installerId, string initialTab = "WORK_LOG")
     {
         var target = installers.FirstOrDefault(x => x.Id == installerId);
         if (target is null) return;
         selectedInstallerDetail = target;
         installerDetailLogs = Catalog.InstallerWorkLogs(installerId);
-        installerDetailTab = "WORK_LOG";
+        installerDetailDisbursements = Catalog.InstallerDisbursements(installerId);
+        installerDetailTab = initialTab is "DISBURSEMENTS" or "RATES" ? initialTab : "WORK_LOG";
         installerLogMonthFilter = "";
         installerLogStatusFilter = "ALL";
         installerLogSearch = "";
+        installerDisbMonthFilter = "";
+        installerDisbSearch = "";
         installerLogPager.Reset();
+        installerDisbPager.Reset();
         showInstallerDetailModal = true;
         try
         {
             await JS.InvokeVoidAsync("eval", "if(window.tnmCloseRowDetail){window.tnmCloseRowDetail();}var rd=document.getElementById('tnm-row-detail-overlay');if(rd){rd.hidden=true;}");
         }
         catch { }
+    }
+
+    private void SwitchInstallerDetailTab(string tab)
+    {
+        installerDetailTab = tab;
+        if (tab == "DISBURSEMENTS") installerDisbPager.Reset();
+        else if (tab == "WORK_LOG") installerLogPager.Reset();
     }
 
     private void CloseInstallerDetail()
@@ -2860,7 +3126,7 @@ else
         var nextIdx = idx + delta;
         if (nextIdx >= 0 && nextIdx < rows.Count)
         {
-            await OpenInstallerDetailAsync(rows[nextIdx].Id);
+            await OpenInstallerDetailAsync(rows[nextIdx].Id, installerDetailTab);
         }
     }
 
@@ -2913,6 +3179,91 @@ else
             }
             return q.ToList();
         }
+    }
+
+    private void ResetInstallerDisbursementFilters()
+    {
+        installerDisbMonthFilter = "";
+        installerDisbSearch = "";
+        installerDisbPager.Reset();
+    }
+
+    private IEnumerable<(string Ym, string Label, int Count, long TotalVnd)> InstallerDisbursementMonthOptions =>
+        installerDetailDisbursements
+            .Where(x => !string.IsNullOrWhiteSpace(x.PeriodYm))
+            .GroupBy(x => x.PeriodYm)
+            .OrderByDescending(g => g.Key)
+            .Select(g =>
+            {
+                var ym = g.Key;
+                var lbl = ym.Length == 7 ? $"{ym[5..7]}/{ym[..4]}" : ym;
+                return (Ym: ym, Label: lbl, Count: g.Count(), TotalVnd: g.Sum(x => x.SignedOutAmountVnd));
+            });
+
+    private List<InputCatalog.InstallerDisbursementItem> FilteredInstallerDisbursements
+    {
+        get
+        {
+            IEnumerable<InputCatalog.InstallerDisbursementItem> q = installerDetailDisbursements;
+            if (!string.IsNullOrWhiteSpace(installerDisbMonthFilter))
+                q = q.Where(x => x.PeriodYm == installerDisbMonthFilter);
+            if (!string.IsNullOrWhiteSpace(installerDisbSearch))
+            {
+                var kw = installerDisbSearch.Trim();
+                q = q.Where(x => ($"{x.PaymentNo} {x.CategoryName} {x.MethodDisplay} {x.PayeeName} {x.ReferenceDoc} {x.LinkedOrderCodes} {x.LinkedInvoiceNos} {x.Notes} {x.DisplayPaidAt} {x.CreatedByDisplay}")
+                    .Contains(kw, StringComparison.OrdinalIgnoreCase));
+            }
+            return q.ToList();
+        }
+    }
+
+    private async Task ExportInstallerDisbursementsExcel()
+    {
+        if (selectedInstallerDetail is null) return;
+        var dInst = selectedInstallerDetail;
+        var list = FilteredInstallerDisbursements;
+        var totalEarned = dInst.TotalInstallerFeeVnd;
+        var totalPaid = installerDetailDisbursements.Sum(x => x.SignedOutAmountVnd);
+        var rem = totalEarned - totalPaid;
+
+        var summaryHeaders = new[] { "STT", "Mã Kỹ thuật", "Họ tên Người lắp đặt", "Số điện thoại", "Bộ phận", "Đơn lắp hoàn thành", "Thiết bị đã lắp", "Tổng công lắp hoàn thành (VND)", "Đã chi theo Đơn chi KT (VND)", "Số khoản chi KT", "Còn lại (VND)", "Ghi chú" };
+        var summaryRows = new List<object?[]>
+        {
+            new object?[]
+            {
+                1, dInst.Code, dInst.Name, dInst.Phone, dInst.Department,
+                dInst.CompletedOrders, dInst.CompletedDevices,
+                totalEarned, totalPaid, installerDetailDisbursements.Count, rem,
+                rem > 0 ? "Còn phải chi" : rem < 0 ? $"Đã chi vượt {Math.Abs(rem):N0} VND" : "Đã thanh toán đủ"
+            }
+        };
+
+        var detailHeaders = new[] { "STT", "Mã Đơn chi / Phiếu chi", "Loại giao dịch", "Thời gian Kế toán chi", "Loại khoản chi", "Nguồn quỹ", "Người nhận", "Đơn hàng liên kết", "Chứng từ tham chiếu", "Nội dung / Diễn giải Kế toán", "Người lập", "Số tiền tính vào Đã chi (VND)", "Ghi chú" };
+        var detailRows = list.Select((x, idx) => new object?[]
+        {
+            idx + 1,
+            x.PaymentNo,
+            x.DirectionDisplay,
+            x.DisplayPaidAt,
+            x.CategoryName,
+            x.MethodDisplay,
+            string.IsNullOrWhiteSpace(x.PayeeName) ? dInst.Name : x.PayeeName,
+            x.LinkedOrderCodes,
+            x.ReferenceDoc,
+            x.Notes,
+            x.CreatedByDisplay,
+            x.SignedOutAmountVnd,
+            x.IsLocked ? "Đã khóa sổ KT" : ""
+        }).ToList();
+
+        var xlsxBytes = ExcelExporter.BuildTwoSheetWorkbook(
+            $"BẢNG ĐỐI CHIẾU CÔNG LẮP & KHOẢN CHI KẾ TOÁN — {dInst.Code} ({dInst.Name})",
+            $"Kỹ thuật: {dInst.Code} — {dInst.Name} · Tổng công lắp: {totalEarned:N0} ₫ · Đã chi: {totalPaid:N0} ₫ · Còn lại: {rem:N0} ₫",
+            summaryHeaders,
+            summaryRows,
+            detailHeaders,
+            detailRows);
+        await JS.InvokeVoidAsync("tnmDownloadExcel", $"khoan-chi-ke-toan-{dInst.Code.ToLowerInvariant()}-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx", Convert.ToBase64String(xlsxBytes));
     }
 
     private async Task ExportInstallerWorkLogsExcel()

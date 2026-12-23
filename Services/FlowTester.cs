@@ -1063,6 +1063,18 @@ public static class FlowTester
                 Assert(instStats.CompletedOrders > 0 && instStats.CompletedDevices > 0 && instLogs.Count >= instStats.CompletedOrders && instLogs.Any(x => x.OrderId > 0 && !string.IsNullOrWhiteSpace(x.OrderCode) && !string.IsNullOrWhiteSpace(x.DisplayTime)),
                     $"Chi tiết Người lắp đặt phải thống kê đầy đủ số đơn ({instStats.CompletedOrders}), số thiết bị ({instStats.CompletedDevices}) và nhật ký từng đơn/sản phẩm/thời gian ({instLogs.Count} dòng).");
 
+                // Kiểm chứng đối chiếu Công lắp hoàn thành vs Đã chi (Đơn chi Kế toán) - Còn lại & Danh sách khoản chi cá nhân Kỹ thuật
+                var paidBeforeExtra = instStats.PaidAmountVnd;
+                var techCatId = db.ExpenseCategories(false, "OUT").First(c => c.Code == "CHI_CONG_LAP").Id;
+                var extraTechVoucherId = db.SaveExpenseVoucher(null, techCatId, "CASH", 100_000, null, instStats.Name, null, null, null, installerId, null, null, "DOT-T12", "Chi bổ sung công lắp đặt đợt T12", "OUT");
+                var instStatsAfterPay = catalog.Installers().First(i => i.Id == installerId);
+                var instDisbs = catalog.InstallerDisbursements(installerId);
+                Assert(paidBeforeExtra >= 300_000 &&
+                       instStatsAfterPay.PaidAmountVnd == paidBeforeExtra + 100_000 &&
+                       instStatsAfterPay.RemainingFeeVnd == instStatsAfterPay.TotalInstallerFeeVnd - instStatsAfterPay.PaidAmountVnd &&
+                       instDisbs.Any(d => d.PaymentId == extraTechVoucherId && d.AmountVnd == 100_000 && d.Notes.Contains("Chi bổ sung công lắp đặt đợt T12")),
+                    $"Đối chiếu Đã chi & Còn lại cho Người lắp đặt không khớp: Fee={instStatsAfterPay.TotalInstallerFeeVnd}, Paid={instStatsAfterPay.PaidAmountVnd}, Rem={instStatsAfterPay.RemainingFeeVnd}, Disbs={instDisbs.Count}");
+
                 // F12. Kiểm chứng luồng đối khớp 2 chiều giữa Kế toán (nhập lô IMEI / đơn lô CHỜ-NHẬP-IMEI) và CSKH (báo đơn trước -> lắp thực xong mới có BSX + IMEI)
                 var sp19BaseStock = db.Products().First(p => p.Id == nasaProdAId).StockInHand; // = 1 (1200009999)
 

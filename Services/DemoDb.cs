@@ -4684,8 +4684,17 @@ public sealed class DemoDb
 
             var cleanPartner = string.IsNullOrWhiteSpace(partnerName) ? "Đối tác" : partnerName.Trim();
             var fullNote = string.IsNullOrWhiteSpace(note) ? $"{catLabel} — {cleanPartner}" : note.Trim();
-            Exec(c, t, "INSERT INTO payments(payment_no,direction,paid_at,method,amount_vnd,notes,expense_category_id,payee_name) VALUES($n,$d,datetime('now','+7 hours'),$m,$a,$note,$cat,$payee)",
-                ("$n", no), ("$d", direction), ("$m", method), ("$a", amount), ("$note", fullNote), ("$cat", expCatId), ("$payee", cleanPartner));
+            long? resolvedEmpId = null;
+            if (!string.IsNullOrWhiteSpace(partnerName))
+            {
+                var matchedEmp = N(c, t, @"SELECT COALESCE((SELECT id FROM employees
+                    WHERE deleted_at IS NULL
+                      AND (LOWER(TRIM(full_name))=LOWER(TRIM($p)) OR LOWER(TRIM(code))=LOWER(TRIM($p)))
+                    ORDER BY id ASC LIMIT 1), 0)", ("$p", cleanPartner));
+                if (matchedEmp > 0) resolvedEmpId = matchedEmp;
+            }
+            Exec(c, t, "INSERT INTO payments(payment_no,direction,paid_at,method,amount_vnd,notes,expense_category_id,employee_id,payee_name) VALUES($n,$d,datetime('now','+7 hours'),$m,$a,$note,$cat,$emp,$payee)",
+                ("$n", no), ("$d", direction), ("$m", method), ("$a", amount), ("$note", fullNote), ("$cat", expCatId), ("$emp", resolvedEmpId), ("$payee", cleanPartner));
             var pid = N(c, t, "SELECT last_insert_rowid()");
             Log(c, t, "CASHBOOK", "PAYMENT", pid, $"{no} ({direction}/{method}): {amount:N0} VND - {fullNote}");
             return pid;
