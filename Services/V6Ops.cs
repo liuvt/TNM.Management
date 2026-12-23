@@ -129,6 +129,35 @@ public sealed class V6Ops(IWebHostEnvironment environment)
         using var c = Open(); return Read(c, @"SELECT p.id,p.sku||' · '||p.name FROM products p LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
         WHERE p.is_active=1 AND p.deleted_at IS NULL AND p.is_serialized=0 AND COALESCE(m.product_kind,'GOODS')='GOODS' ORDER BY p.sku", r => new Pick(r.GetInt64(0), Text(r, 1)));
     }
+    public List<Pick> StocktakeProducts()
+    {
+        using var c = Open(); return Read(c, @"SELECT p.id,p.sku||' · '||p.name FROM products p LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
+        WHERE p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS' ORDER BY p.sku", r => new Pick(r.GetInt64(0), Text(r, 1)));
+    }
+    public Dictionary<long, int> WarehouseInStockProductCounts(long user)
+    {
+        using var c = Open();
+        var defWh = Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
+        var rows = Read(c, @"
+            SELECT wid, COUNT(DISTINCT pid) FROM (
+                SELECT q.warehouse_id AS wid, q.product_id AS pid
+                FROM quantity_movements q
+                JOIN products p ON p.id=q.product_id
+                WHERE q.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_active=1 AND p.is_serialized=0
+                GROUP BY q.warehouse_id, q.product_id
+                HAVING COALESCE(SUM(q.delta_qty), 0) > 0
+                UNION ALL
+                SELECT COALESCE(u.warehouse_id, $defWh) AS wid, u.product_id AS pid
+                FROM stock_units u
+                JOIN products p ON p.id=u.product_id
+                WHERE u.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_active=1 AND p.is_serialized=1 AND u.status='IN_STOCK'
+                GROUP BY COALESCE(u.warehouse_id, $defWh), u.product_id
+                HAVING COUNT(*) > 0
+            )
+            GROUP BY wid",
+            r => (Wid: r.GetInt64(0), Cnt: (int)r.GetInt64(1)), ("$defWh", defWh));
+        return rows.Where(x => CanWarehouse(c, user, x.Wid)).ToDictionary(x => x.Wid, x => x.Cnt);
+    }
     public List<QuantityBalance> Balances(long user)
     {
         using var c = Open(); var rows = Read(c, @"
@@ -178,6 +207,47 @@ public sealed class V6Ops(IWebHostEnvironment environment)
     {
         if (Scalar(c, @"SELECT COUNT(*) FROM products p LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
         WHERE p.id=$id AND p.is_serialized=0 AND p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS' ", ("$id", product)) == 0) throw new InvalidOperationException("Chỉ thực hiện trên sản phẩm không IMEI đang hoạt động.");
+    }
+    private static void CheckCountableProduct(SqliteConnection c, long product)
+    {
+        if (Scalar(c, @"SELECT COUNT(*) FROM products p LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
+        WHERE p.id=$id AND p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS'", ("$id", product)) == 0)
+            throw new InvalidOperationException("Sản phẩm không hợp lệ hoặc đã ngừng kinh doanh.");
+    }
+    private static void EnsureStocktakeAdjustmentSchema(SqliteConnection c)
+    {
+        Execute(c, @"CREATE TABLE IF NOT EXISTS stock_count_unit_adjustments(
+            id INTEGER PRIMARY KEY,
+            count_id INTEGER NOT NULL REFERENCES quantity_counts(id),
+            product_id INTEGER NOT NULL REFERENCES products(id),
+            stock_unit_id INTEGER NOT NULL REFERENCES stock_units(id),
+            action TEXT NOT NULL CHECK(action IN ('ADDED','REMOVED')),
+            original_imei TEXT NOT NULL DEFAULT '',
+            warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+            created_at TEXT NOT NULL DEFAULT (datetime('now','+7 hours')),
+            reversed_at TEXT
+        )");
+    }
+    private static long ResolveDefaultLocation(SqliteConnection c, long warehouse)
+    {
+        var loc = Scalar(c, @"SELECT COALESCE((
+            SELECT id FROM warehouse_locations
+            WHERE warehouse_id=$w AND is_active=1 AND deleted_at IS NULL
+            ORDER BY CASE WHEN UPPER(code)='MAIN' THEN 0 ELSE 1 END, id ASC LIMIT 1), 0)", ("$w", warehouse));
+        if (loc > 0) return loc;
+        Execute(c, "INSERT INTO warehouse_locations(warehouse_id,code,name) VALUES($w,'MAIN','Vị trí chính')", ("$w", warehouse));
+        return InsertId(c);
+    }
+    private static long CurrentProductBookStock(SqliteConnection c, long product, long warehouse, long location)
+    {
+        var isSer = Scalar(c, "SELECT COALESCE(is_serialized,0) FROM products WHERE id=$p", ("$p", product)) == 1;
+        if (!isSer)
+            return Current(c, product, warehouse, location);
+        var defWh = Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
+        return Scalar(c, @"SELECT COUNT(*) FROM stock_units
+            WHERE product_id=$p AND status='IN_STOCK' AND deleted_at IS NULL
+              AND COALESCE(warehouse_id, $defWh)=$w",
+            ("$p", product), ("$w", warehouse), ("$defWh", defWh));
     }
     private static long RecordMovement(SqliteConnection c, long user, long product, long warehouse, long location, long delta, string type, string note, string? refType = null, long? refId = null)
     {
@@ -457,20 +527,24 @@ public sealed class V6Ops(IWebHostEnvironment environment)
             r => (W: r.GetInt64(0), L: r.GetInt64(1)), ("$id", countId)).FirstOrDefault();
         if (hdr.W == 0) return [];
         EnsureWarehouse(c, user, hdr.W);
+        var defWh = Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
         return Read(c, @"
             SELECT l.id, l.product_id, p.sku, p.name, l.book_qty, l.counted_qty,
                    COALESCE(l.line_note,''), COALESCE(l.is_counted,1),
-                   COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=l.product_id AND qm.warehouse_id=$w AND qm.location_id=$loc AND qm.deleted_at IS NULL), 0),
+                   CASE WHEN p.is_serialized=1
+                        THEN (SELECT COUNT(*) FROM stock_units u WHERE u.product_id=l.product_id AND u.status='IN_STOCK' AND u.deleted_at IS NULL AND COALESCE(u.warehouse_id,$defWh)=$w)
+                        ELSE COALESCE((SELECT SUM(qm.delta_qty) FROM quantity_movements qm WHERE qm.product_id=l.product_id AND qm.warehouse_id=$w AND qm.location_id=$loc AND qm.deleted_at IS NULL), 0)
+                   END,
                    COALESCE(m.unit, 'Cái')
             FROM quantity_count_lines l
             JOIN products p ON p.id=l.product_id
             LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
             WHERE l.count_id=$id AND l.deleted_at IS NULL
-            ORDER BY CASE WHEN l.counted_qty <> l.book_qty THEN 0 ELSE 1 END, p.sku",
+            ORDER BY p.sku ASC",
             r => new QuantityCountLine(
                 r.GetInt64(0), r.GetInt64(1), Text(r, 2), Text(r, 3),
                 r.GetInt64(4), r.GetInt64(5), Text(r, 6), r.GetInt64(7) == 1, r.GetInt64(8), Text(r, 9)),
-            ("$id", countId), ("$w", hdr.W), ("$loc", hdr.L));
+            ("$id", countId), ("$w", hdr.W), ("$loc", hdr.L), ("$defWh", defWh));
     }
 
     public List<StockCountImeiLine> CountImeiLines(long user, long countId)
@@ -496,27 +570,20 @@ public sealed class V6Ops(IWebHostEnvironment environment)
 
     private static void PopulateQuantitySnapshotTx(SqliteConnection c, long countId, long warehouse, long location, bool includeAllCatalogProducts)
     {
-        var products = Read(c, @"
+        var allGoods = Read(c, @"
             SELECT p.id
             FROM products p
             LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
-            WHERE p.is_active=1 AND p.deleted_at IS NULL AND p.is_serialized=0 AND COALESCE(m.product_kind,'GOODS')='GOODS'
-              AND ($all=1
-                   OR EXISTS (SELECT 1 FROM quantity_movements qm WHERE qm.product_id=p.id AND qm.warehouse_id=$w AND qm.location_id=$l AND qm.deleted_at IS NULL))
+            WHERE p.is_active=1 AND p.deleted_at IS NULL AND COALESCE(m.product_kind,'GOODS')='GOODS'
             ORDER BY p.sku",
-            r => r.GetInt64(0),
-            ("$all", includeAllCatalogProducts ? 1 : 0), ("$w", warehouse), ("$l", location));
+            r => r.GetInt64(0));
 
-        if (products.Count == 0 && !includeAllCatalogProducts)
+        foreach (var pid in allGoods)
         {
-            products = Read(c, @"SELECT p.id FROM products p LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
-                WHERE p.is_active=1 AND p.deleted_at IS NULL AND p.is_serialized=0 AND COALESCE(m.product_kind,'GOODS')='GOODS'
-                ORDER BY p.sku", r => r.GetInt64(0));
-        }
+            var book = Math.Max(0, CurrentProductBookStock(c, pid, warehouse, location));
+            if (!includeAllCatalogProducts && book <= 0)
+                continue;
 
-        foreach (var pid in products)
-        {
-            var book = Math.Max(0, Current(c, pid, warehouse, location));
             Execute(c, @"INSERT INTO quantity_count_lines(count_id,product_id,book_qty,counted_qty,line_note,is_counted)
                 VALUES($id,$p,$b,$b,'',0)
                 ON CONFLICT(count_id,product_id) DO UPDATE SET book_qty=excluded.book_qty, deleted_at=NULL, deleted_by=NULL",
@@ -565,22 +632,24 @@ public sealed class V6Ops(IWebHostEnvironment environment)
 
         return Transact(user, c =>
         {
+            EnsureStocktakeAdjustmentSchema(c);
             RequireCountPermission(c, user, Permissions.QuantityCountCreate, "Tài khoản không có quyền mở phiên kiểm kê kho.");
             EnsureStockCountFeatureUnlocked(c);
             EnsureWarehouse(c, user, warehouse);
-            CheckLocation(c, warehouse, location);
+            var effLocation = location > 0 ? location : ResolveDefaultLocation(c, warehouse);
+            CheckLocation(c, warehouse, effLocation);
 
             var openExisting = Read(c, @"SELECT count_no FROM quantity_counts
                 WHERE warehouse_id=$w AND location_id=$l AND status='DRAFT' AND deleted_at IS NULL
                 ORDER BY id DESC LIMIT 1",
-                r => Text(r, 0), ("$w", warehouse), ("$l", location)).FirstOrDefault();
+                r => Text(r, 0), ("$w", warehouse), ("$l", effLocation)).FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(openExisting))
-                throw new InvalidOperationException($"Kho & Vị trí này đang có phiên kiểm kê {openExisting} chưa hoàn tất. Vui lòng tiếp tục đếm trên phiên đó hoặc hoàn tất / hủy trước khi mở phiên mới.");
+                throw new InvalidOperationException($"Kho này đang có phiếu kiểm kê {openExisting} chưa hoàn tất. Vui lòng tiếp tục nhập trên phiếu đó hoặc hoàn tất / hủy trước khi mở phiếu mới.");
 
             var countCode = "KK-" + VnDateTimeHelper.NowVn.ToString("yyMMdd") + "-" + Guid.NewGuid().ToString("N")[..4].ToUpperInvariant();
             Execute(c, @"INSERT INTO quantity_counts(count_no,warehouse_id,location_id,status,workflow_stage,count_scope,freeze_warehouse,note,created_by,created_at)
                 VALUES($code,$w,$l,'DRAFT','DRAFT',$sc,$fr,$n,$u,datetime('now','+7 hours'))",
-                ("$code", countCode), ("$w", warehouse), ("$l", location),
+                ("$code", countCode), ("$w", warehouse), ("$l", effLocation),
                 ("$sc", normScope), ("$fr", freezeWarehouse ? 1 : 0),
                 ("$n", (note ?? "").Trim()), ("$u", user));
             var id = InsertId(c);
@@ -588,7 +657,7 @@ public sealed class V6Ops(IWebHostEnvironment environment)
             if (autoPopulate)
             {
                 if (normScope is "ALL" or "QUANTITY")
-                    PopulateQuantitySnapshotTx(c, id, warehouse, location, includeAllZeroProducts);
+                    PopulateQuantitySnapshotTx(c, id, warehouse, effLocation, includeAllZeroProducts);
                 if (normScope is "ALL" or "IMEI")
                     PopulateImeiSnapshotTx(c, id, warehouse);
             }
@@ -624,9 +693,9 @@ public sealed class V6Ops(IWebHostEnvironment environment)
         {
             RequireCountPermission(c, user, Permissions.QuantityCountCreate, "Bạn không có quyền ghi số thực kiểm.");
             var hdr = RequireEditableCountSession(c, user, countId);
-            CheckProduct(c, product);
+            CheckCountableProduct(c, product);
             var existingBook = NullableLongValue(c, "SELECT book_qty FROM quantity_count_lines WHERE count_id=$id AND product_id=$p AND deleted_at IS NULL", ("$id", countId), ("$p", product));
-            var book = existingBook ?? Math.Max(0, Current(c, product, hdr.W, hdr.L));
+            var book = existingBook ?? Math.Max(0, CurrentProductBookStock(c, product, hdr.W, hdr.L));
             Execute(c, @"INSERT INTO quantity_count_lines(count_id,product_id,book_qty,counted_qty,line_note,is_counted)
                 VALUES($id,$p,$b,$q,$n,1)
                 ON CONFLICT(count_id,product_id) DO UPDATE SET counted_qty=excluded.counted_qty, line_note=excluded.line_note, is_counted=1, deleted_at=NULL, deleted_by=NULL",
@@ -643,37 +712,44 @@ public sealed class V6Ops(IWebHostEnvironment environment)
         return val is null or DBNull ? null : Convert.ToInt64(val);
     }
 
-    public void SaveCountLinesBatch(long user, long countId, IReadOnlyList<(long LineId, long ProductId, long CountedQty, string LineNote, bool IsCounted)> updates)
+    public void SaveCountLinesBatch(long user, long countId, IReadOnlyList<(long LineId, long ProductId, long CountedQty, string LineNote, bool IsCounted)> updates, string? generalNote = null)
     {
-        if (updates is null || updates.Count == 0) return;
-        if (updates.Any(u => u.CountedQty < 0))
+        if ((updates is null || updates.Count == 0) && generalNote is null) return;
+        if (updates is not null && updates.Any(u => u.CountedQty < 0))
             throw new InvalidOperationException("Số lượng thực kiểm không được nhỏ hơn 0.");
 
         Transact(user, c =>
         {
             RequireCountPermission(c, user, Permissions.QuantityCountCreate, "Bạn không có quyền cập nhật bảng thực kiểm.");
             var hdr = RequireEditableCountSession(c, user, countId);
-            foreach (var item in updates)
+            if (updates is not null)
             {
-                if (item.LineId > 0)
+                foreach (var item in updates)
                 {
-                    Execute(c, @"UPDATE quantity_count_lines
-                        SET counted_qty=$q, line_note=$n, is_counted=$ic
-                        WHERE id=$lid AND count_id=$cid AND deleted_at IS NULL",
-                        ("$q", item.CountedQty), ("$n", (item.LineNote ?? "").Trim()),
-                        ("$ic", item.IsCounted ? 1 : 0), ("$lid", item.LineId), ("$cid", countId));
-                }
-                else if (item.ProductId > 0)
-                {
-                    CheckProduct(c, item.ProductId);
-                    var book = Math.Max(0, Current(c, item.ProductId, hdr.W, hdr.L));
-                    Execute(c, @"INSERT INTO quantity_count_lines(count_id,product_id,book_qty,counted_qty,line_note,is_counted)
-                        VALUES($cid,$p,$b,$q,$n,1)
-                        ON CONFLICT(count_id,product_id) DO UPDATE SET counted_qty=excluded.counted_qty, line_note=excluded.line_note, is_counted=1, deleted_at=NULL, deleted_by=NULL",
-                        ("$cid", countId), ("$p", item.ProductId), ("$b", book), ("$q", item.CountedQty), ("$n", (item.LineNote ?? "").Trim()));
+                    if (item.LineId > 0)
+                    {
+                        Execute(c, @"UPDATE quantity_count_lines
+                            SET counted_qty=$q, line_note=$n, is_counted=$ic
+                            WHERE id=$lid AND count_id=$cid AND deleted_at IS NULL",
+                            ("$q", item.CountedQty), ("$n", (item.LineNote ?? "").Trim()),
+                            ("$ic", item.IsCounted ? 1 : 0), ("$lid", item.LineId), ("$cid", countId));
+                    }
+                    else if (item.ProductId > 0)
+                    {
+                        CheckCountableProduct(c, item.ProductId);
+                        var book = Math.Max(0, CurrentProductBookStock(c, item.ProductId, hdr.W, hdr.L));
+                        Execute(c, @"INSERT INTO quantity_count_lines(count_id,product_id,book_qty,counted_qty,line_note,is_counted)
+                            VALUES($cid,$p,$b,$q,$n,1)
+                            ON CONFLICT(count_id,product_id) DO UPDATE SET counted_qty=excluded.counted_qty, line_note=excluded.line_note, is_counted=1, deleted_at=NULL, deleted_by=NULL",
+                            ("$cid", countId), ("$p", item.ProductId), ("$b", book), ("$q", item.CountedQty), ("$n", (item.LineNote ?? "").Trim()));
+                    }
                 }
             }
-            Audit(c, user, "COUNT_EDIT", "COUNT", countId, $"Lưu hàng loạt {updates.Count} dòng thực kiểm phiên {hdr.Code}");
+            if (generalNote is not null)
+            {
+                Execute(c, "UPDATE quantity_counts SET note=$n WHERE id=$id", ("$n", generalNote.Trim()), ("$id", countId));
+            }
+            Audit(c, user, "COUNT_EDIT", "COUNT", countId, $"Lưu bảng thực kiểm phiếu {hdr.Code} ({updates?.Count ?? 0} dòng)");
             return 0;
         });
     }
@@ -686,9 +762,9 @@ public sealed class V6Ops(IWebHostEnvironment environment)
             var hdr = RequireEditableCountSession(c, user, countId);
             Execute(c, @"UPDATE quantity_count_lines
                 SET counted_qty=book_qty, is_counted=1
-                WHERE count_id=$cid AND deleted_at IS NULL AND COALESCE(is_counted,0)=0",
+                WHERE count_id=$cid AND deleted_at IS NULL",
                 ("$cid", countId));
-            Audit(c, user, "COUNT_EDIT", "COUNT", countId, $"Điền khớp tồn sổ cho các dòng chưa đếm phiên {hdr.Code}");
+            Audit(c, user, "COUNT_EDIT", "COUNT", countId, $"Điền khớp số lượng trong kho cho phiếu {hdr.Code}");
             return 0;
         });
     }
@@ -705,9 +781,10 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                 r => (Id: r.GetInt64(0), ProdId: r.GetInt64(1)), ("$cid", countId));
             foreach (var l in lines)
             {
-                var liveBook = Math.Max(0, Current(c, l.ProdId, hdr.W, hdr.L));
+                var liveBook = Math.Max(0, CurrentProductBookStock(c, l.ProdId, hdr.W, hdr.L));
                 Execute(c, "UPDATE quantity_count_lines SET book_qty=$b WHERE id=$id", ("$b", liveBook), ("$id", l.Id));
             }
+            PopulateQuantitySnapshotTx(c, countId, hdr.W, hdr.L, false);
 
             if (hdr.Scope is "ALL" or "IMEI")
             {
@@ -964,10 +1041,12 @@ public sealed class V6Ops(IWebHostEnvironment environment)
         });
     }
 
-    public void ApproveCount(long user, long countId)
+    public void ApproveCount(long user, long countId, string? generalNote = null)
     {
+        bool anySerializedAdjusted = false;
         Transact(user, c =>
         {
+            EnsureStocktakeAdjustmentSchema(c);
             RequireCountPermission(c, user, Permissions.QuantityCountApprove, "Bạn không có quyền phê duyệt chênh lệch kiểm kê (yêu cầu Role Quản lý / Admin / Chủ sở hữu).");
             EnsureStockCountFeatureUnlocked(c);
 
@@ -977,40 +1056,101 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                 throw new InvalidOperationException("Phiên không tồn tại hoặc đã được xử lý.");
             EnsureWarehouse(c, user, header.W);
 
-            var lines = Read(c, @"SELECT l.product_id, l.book_qty, l.counted_qty, p.sku
+            var lines = Read(c, @"SELECT l.product_id, l.book_qty, l.counted_qty, p.sku, COALESCE(p.is_serialized,0)
                 FROM quantity_count_lines l
                 JOIN products p ON p.id=l.product_id
                 WHERE l.count_id=$id AND l.deleted_at IS NULL",
-                r => (P: r.GetInt64(0), Book: r.GetInt64(1), Counted: r.GetInt64(2), Sku: Text(r, 3)), ("$id", countId));
+                r => (P: r.GetInt64(0), Book: r.GetInt64(1), Counted: r.GetInt64(2), Sku: Text(r, 3), IsSer: r.GetInt64(4) == 1), ("$id", countId));
             var imeiCount = Scalar(c, "SELECT COUNT(*) FROM stock_count_imei_lines WHERE count_id=$id AND deleted_at IS NULL", ("$id", countId));
 
             if (lines.Count == 0 && imeiCount == 0)
-                throw new InvalidOperationException("Chưa ghi nhận mặt hàng hoặc thiết bị IMEI kiểm kê.");
+                throw new InvalidOperationException("Chưa có sản phẩm nào trong bảng kiểm kê.");
 
+            var defWh = Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
+            var stamp = VnDateTimeHelper.NowVn.ToString("yyMMddHHmmss");
             int adjustedCount = 0;
+
             foreach (var line in lines)
             {
-                var now = Current(c, line.P, header.W, header.L);
+                var now = CurrentProductBookStock(c, line.P, header.W, header.L);
                 if (now != line.Book)
-                    throw new InvalidOperationException($"Tồn sổ mặt hàng [{line.Sku}] đã biến động từ {line.Book:N0} sang {now:N0} trong lúc kiểm đếm. Vui lòng bấm '🔄 Cập nhật lại tồn sổ' và kiểm tra lại trước khi phê duyệt.");
+                    throw new InvalidOperationException($"Số lượng trong kho của mã [{line.Sku}] đã thay đổi từ {line.Book:N0} sang {now:N0} trong lúc kiểm đếm. Vui lòng bấm '🔄 Cập nhật lại SL trong kho' và kiểm tra lại trước khi duyệt.");
                 var delta = line.Counted - line.Book;
-                if (delta != 0)
+                if (delta == 0) continue;
+
+                if (!line.IsSer)
                 {
                     RecordMovement(c, user, line.P, header.W, header.L, delta, "ADJUST", $"Duyệt kiểm kê {header.Code}", "COUNT", countId);
                     adjustedCount++;
                 }
+                else
+                {
+                    if (delta > 0)
+                    {
+                        for (long i = 1; i <= delta; i++)
+                        {
+                            var slotImei = $"KHO-{line.P}-KK{countId}-{stamp}-{i:D3}";
+                            Execute(c, @"INSERT INTO stock_units(product_id,imei,supplier_id,status,warehouse_id,notes)
+                                VALUES($p,$im,NULL,'IN_STOCK',$w,$n)",
+                                ("$p", line.P), ("$im", slotImei), ("$w", header.W),
+                                ("$n", $"Điều chỉnh tăng kiểm kê {header.Code}"));
+                            var newUid = InsertId(c);
+                            Execute(c, @"INSERT INTO stock_count_unit_adjustments(count_id,product_id,stock_unit_id,action,original_imei,warehouse_id)
+                                VALUES($cid,$p,$uid,'ADDED',$im,$w)",
+                                ("$cid", countId), ("$p", line.P), ("$uid", newUid), ("$im", slotImei), ("$w", header.W));
+                        }
+                    }
+                    else
+                    {
+                        var needRemove = (int)(-delta);
+                        var pickUnits = Read(c, @"SELECT id, imei, COALESCE(warehouse_id, $defWh)
+                            FROM stock_units
+                            WHERE product_id=$p AND status='IN_STOCK' AND deleted_at IS NULL AND COALESCE(warehouse_id,$defWh)=$w
+                            ORDER BY CASE WHEN imei LIKE 'KHO-%' THEN 0 ELSE 1 END,
+                                     CASE WHEN supplier_id IS NULL THEN 0 ELSE 1 END,
+                                     id DESC
+                            LIMIT $lim",
+                            r => (Uid: r.GetInt64(0), Imei: Text(r, 1), Wh: r.GetInt64(2)),
+                            ("$p", line.P), ("$w", header.W), ("$defWh", defWh), ("$lim", needRemove));
+
+                        if (pickUnits.Count < needRemove)
+                            throw new InvalidOperationException($"Mã [{line.Sku}] hiện chỉ còn {pickUnits.Count:N0} thiết bị khả dụng trong kho để điều chỉnh giảm ({needRemove:N0}).");
+
+                        foreach (var pu in pickUnits)
+                        {
+                            var archImei = $"{pu.Imei}#KKDEL#{pu.Uid}";
+                            Execute(c, @"UPDATE stock_units
+                                SET imei=$arch, deleted_at=CURRENT_TIMESTAMP, deleted_by=$u, updated_at=CURRENT_TIMESTAMP, updated_by=$u
+                                WHERE id=$uid AND deleted_at IS NULL",
+                                ("$arch", archImei), ("$u", user), ("$uid", pu.Uid));
+                            Execute(c, @"INSERT INTO stock_count_unit_adjustments(count_id,product_id,stock_unit_id,action,original_imei,warehouse_id)
+                                VALUES($cid,$p,$uid,'REMOVED',$orig,$w)",
+                                ("$cid", countId), ("$p", line.P), ("$uid", pu.Uid), ("$orig", pu.Imei), ("$w", pu.Wh));
+                        }
+                    }
+                    Audit(c, user, "QTY_ADJUST", "PRODUCT", line.P, $"Kho {header.W}, điều chỉnh kiểm kê {(delta > 0 ? "+" : "")}{delta}. Duyệt kiểm kê {header.Code}");
+                    anySerializedAdjusted = true;
+                    adjustedCount++;
+                }
             }
 
+            if (generalNote is not null)
+            {
+                Execute(c, "UPDATE quantity_counts SET note=$n WHERE id=$id", ("$n", generalNote.Trim()), ("$id", countId));
+            }
             Execute(c, "UPDATE quantity_count_lines SET is_counted=1 WHERE count_id=$id AND deleted_at IS NULL", ("$id", countId));
             Execute(c, @"UPDATE quantity_counts
-                SET status='APPROVED', workflow_stage='APPROVED', freeze_warehouse=0,
+                SET status='APPROVED', workflow_stage='APPROVED', freeze_warehouse=0, is_session_locked=0,
                     approved_by=$u, approved_at=datetime('now','+7 hours')
                 WHERE id=$id AND status='DRAFT'",
                 ("$u", user), ("$id", countId));
 
-            Audit(c, user, "COUNT_APPROVE", "COUNT", countId, $"Duyệt phiên {header.Code}: {lines.Count} mã SL (điều chỉnh {adjustedCount} mã lệch), {imeiCount} dòng IMEI");
+            Audit(c, user, "COUNT_APPROVE", "COUNT", countId, $"Duyệt phiếu kiểm kê {header.Code}: {lines.Count} danh mục SP (cân bằng {adjustedCount} mã lệch)");
             return 0;
         });
+
+        if (anySerializedAdjusted)
+            DemoDb.NotifyDevicesChanged();
     }
 
     public void SetCountSessionLock(long user, long countId, bool lockSession)
@@ -1046,8 +1186,10 @@ public sealed class V6Ops(IWebHostEnvironment environment)
         if (string.IsNullOrWhiteSpace(cleanReason))
             throw new InvalidOperationException("Vui lòng nhập lý do mở kiểm kê lại (bắt buộc để lưu vết kiểm toán).");
 
-        return Transact(user, c =>
+        bool anySerReversed = false;
+        var resMsg = Transact(user, c =>
         {
+            EnsureStocktakeAdjustmentSchema(c);
             RequireCountPermission(c, user, Permissions.QuantityCountReopen, "Chỉ vai trò Kế toán, Admin hoặc Chủ sở hữu mới có quyền Mở kiểm kê lại phiên đã duyệt.");
             EnsureStockCountFeatureUnlocked(c);
 
@@ -1067,12 +1209,12 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                 WHERE warehouse_id=$w AND location_id=$l AND status='DRAFT' AND id<>$id AND deleted_at IS NULL
                 LIMIT 1", r => Text(r, 0), ("$w", hdr.W), ("$l", hdr.L), ("$id", countId)).FirstOrDefault();
             if (!string.IsNullOrWhiteSpace(otherOpen))
-                throw new InvalidOperationException($"Kho / Vị trí này đang có một phiên kiểm kê khác đang mở ({otherOpen}). Vui lòng hoàn tất hoặc hủy phiên đó trước khi mở kiểm kê lại phiên {hdr.Code}.");
+                throw new InvalidOperationException($"Kho này đang có một phiếu kiểm kê khác đang mở ({otherOpen}). Vui lòng hoàn tất hoặc hủy phiếu đó trước khi mở kiểm kê lại {hdr.Code}.");
 
             int reversedItems = 0;
             if (hdr.Status == "APPROVED")
             {
-                // Tính tổng chênh lệch ADJUST ròng đã ghi của phiên này (gồm cả COUNT và các lần COUNT_REOPEN trước)
+                // 1. Đảo chênh lệch sản phẩm Số lượng (quantity_movements)
                 var netAdjs = Read(c, @"SELECT qm.product_id, qm.warehouse_id, qm.location_id, COALESCE(SUM(qm.delta_qty),0), p.sku
                     FROM quantity_movements qm
                     JOIN products p ON p.id=qm.product_id
@@ -1082,7 +1224,6 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                     r => (ProdId: r.GetInt64(0), WhId: r.GetInt64(1), LocId: r.GetInt64(2), NetDelta: r.GetInt64(3), Sku: Text(r, 4)),
                     ("$cid", countId));
 
-                // Kiểm tra trước toàn bộ để đảm bảo không mặt hàng nào bị âm tồn khi đảo bút toán
                 foreach (var adj in netAdjs)
                 {
                     var rev = -adj.NetDelta;
@@ -1090,32 +1231,72 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                     {
                         var curStock = Current(c, adj.ProdId, adj.WhId, adj.LocId);
                         if (curStock + rev < 0)
-                            throw new InvalidOperationException($"Không thể đảo bút toán kiểm kê cũ của mã [{adj.Sku}]: Lượng tồn tăng thêm (+{adj.NetDelta:N0}) từ lần duyệt trước đã được xuất cho đơn hàng (tồn hiện tại: {curStock:N0}).");
+                            throw new InvalidOperationException($"Không thể đảo điều chỉnh kiểm kê cũ của mã [{adj.Sku}]: Lượng tồn tăng thêm (+{adj.NetDelta:N0}) từ lần duyệt trước đã được xuất cho đơn hàng (tồn hiện tại: {curStock:N0}).");
                     }
                 }
 
-                // Ghi bút toán đảo đối ứng minh bạch trên sổ cái (COUNT_REOPEN)
                 foreach (var adj in netAdjs)
                 {
                     var rev = -adj.NetDelta;
                     RecordMovement(c, user, adj.ProdId, adj.WhId, adj.LocId, rev, "ADJUST",
-                        $"Đảo điều chỉnh do Kế toán mở kiểm kê lại {hdr.Code}: {cleanReason}", "COUNT_REOPEN", countId);
+                        $"Đảo điều chỉnh do mở kiểm kê lại {hdr.Code}: {cleanReason}", "COUNT_REOPEN", countId);
                     reversedItems++;
                 }
+
+                // 2. Đảo chênh lệch sản phẩm Thiết bị IMEI theo số lượng (stock_count_unit_adjustments)
+                var unitAdjs = Read(c, @"SELECT a.id, a.product_id, a.stock_unit_id, a.action, a.original_imei, a.warehouse_id, p.sku
+                    FROM stock_count_unit_adjustments a
+                    JOIN products p ON p.id=a.product_id
+                    WHERE a.count_id=$cid AND a.reversed_at IS NULL
+                    ORDER BY a.id ASC",
+                    r => (AdjId: r.GetInt64(0), ProdId: r.GetInt64(1), Uid: r.GetInt64(2), Act: Text(r, 3), OrigImei: Text(r, 4), WhId: r.GetInt64(5), Sku: Text(r, 6)),
+                    ("$cid", countId));
+
+                foreach (var ua in unitAdjs.Where(x => x.Act == "ADDED"))
+                {
+                    var st = Read(c, "SELECT COALESCE(status,''), deleted_at IS NOT NULL FROM stock_units WHERE id=$id",
+                        r => (St: Text(r, 0), Del: r.GetInt64(1) == 1), ("$id", ua.Uid)).FirstOrDefault();
+                    if (!st.Del && st.St != "IN_STOCK")
+                        throw new InvalidOperationException($"Không thể đảo điều chỉnh kiểm kê cũ của mã [{ua.Sku}]: Thiết bị tăng thêm từ lần kiểm kê trước đã được xuất/lắp đặt.");
+                }
+
+                foreach (var ua in unitAdjs)
+                {
+                    if (ua.Act == "ADDED")
+                    {
+                        Execute(c, @"UPDATE stock_units
+                            SET imei=imei||'#KKREV#'||id, deleted_at=CURRENT_TIMESTAMP, deleted_by=$u, updated_at=CURRENT_TIMESTAMP, updated_by=$u
+                            WHERE id=$uid AND deleted_at IS NULL",
+                            ("$u", user), ("$uid", ua.Uid));
+                    }
+                    else if (ua.Act == "REMOVED")
+                    {
+                        var restoreImei = ua.OrigImei;
+                        if (Scalar(c, "SELECT COUNT(*) FROM stock_units WHERE LOWER(TRIM(imei))=LOWER($im) AND id<>$uid AND deleted_at IS NULL", ("$im", restoreImei), ("$uid", ua.Uid)) > 0)
+                            restoreImei = $"KHO-{ua.ProdId}-REV-{ua.Uid}";
+                        Execute(c, @"UPDATE stock_units
+                            SET imei=$im, status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL,
+                                deleted_at=NULL, deleted_by=NULL, updated_at=CURRENT_TIMESTAMP, updated_by=$u
+                            WHERE id=$uid",
+                            ("$im", restoreImei), ("$w", ua.WhId), ("$u", user), ("$uid", ua.Uid));
+                    }
+                    Execute(c, "UPDATE stock_count_unit_adjustments SET reversed_at=datetime('now','+7 hours') WHERE id=$aid", ("$aid", ua.AdjId));
+                    anySerReversed = true;
+                }
+                if (unitAdjs.Count > 0)
+                    reversedItems += unitAdjs.Select(x => x.ProdId).Distinct().Count();
             }
 
-            // Làm mới tồn sổ book_qty theo số dư thực tại sau khi hoàn tác để Kho đếm lại chuẩn xác
+            // Làm mới số lượng trong kho (book_qty) theo số dư thực tại sau khi hoàn tác để đếm lại chuẩn xác
             var lines = Read(c, "SELECT id, product_id FROM quantity_count_lines WHERE count_id=$cid AND deleted_at IS NULL",
                 r => (Id: r.GetInt64(0), ProdId: r.GetInt64(1)), ("$cid", countId));
             foreach (var l in lines)
             {
-                var curBook = Math.Max(0, Current(c, l.ProdId, hdr.W, hdr.L));
+                var curBook = Math.Max(0, CurrentProductBookStock(c, l.ProdId, hdr.W, hdr.L));
                 Execute(c, "UPDATE quantity_count_lines SET book_qty=$b, is_counted=0 WHERE id=$id",
                     ("$b", curBook), ("$id", l.Id));
             }
-
-            if (hdr.Scope is "ALL" or "IMEI")
-                PopulateImeiSnapshotTx(c, countId, hdr.W);
+            PopulateQuantitySnapshotTx(c, countId, hdr.W, hdr.L, false);
 
             var nextReopenNo = hdr.Reopens + 1;
             Execute(c, @"UPDATE quantity_counts
@@ -1131,10 +1312,14 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                 ("$fr", freezeWarehouse ? 1 : 0), ("$rc", nextReopenNo), ("$u", user), ("$rr", cleanReason), ("$id", countId));
 
             Audit(c, user, "COUNT_REOPEN", "COUNT", countId,
-                $"Mở kiểm kê lại lần #{nextReopenNo} phiên {hdr.Code} (đảo {reversedItems} bút toán điều chỉnh cũ): {cleanReason}");
+                $"Mở kiểm kê lại lần #{nextReopenNo} phiếu {hdr.Code} (đảo {reversedItems} danh mục điều chỉnh cũ): {cleanReason}");
 
-            return $"Đã mở kiểm kê lại phiên {hdr.Code} (Lần mở lại #{nextReopenNo} · Đã đảo {reversedItems} bút toán điều chỉnh cũ và cập nhật lại tồn sổ mới nhất).";
+            return $"Đã mở kiểm kê lại phiếu {hdr.Code} (Lần mở lại #{nextReopenNo} · Đã đảo {reversedItems} danh mục điều chỉnh cũ và nạp lại số lượng trong kho mới nhất).";
         });
+
+        if (anySerReversed)
+            DemoDb.NotifyDevicesChanged();
+        return resMsg;
     }
     public List<WarrantyRow> Warranties()
     {

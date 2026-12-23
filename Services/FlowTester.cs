@@ -1853,11 +1853,39 @@ public static class FlowTester
                 Assert(reopenedHdr.EffectiveStage == "DRAFT" && !reopenedHdr.IsSessionLocked && reopenedHdr.ReopenCount == 1 && afterReopenWh2 == preBookWh2,
                     $"Sau khi Kế toán Mở kiểm kê lại, phiên phải về DRAFT (ReopenCount=1) và tồn kho đảo về đúng {preBookWh2} (thực tế: Stage={reopenedHdr.EffectiveStage}, Reopen={reopenedHdr.ReopenCount}, Stock={afterReopenWh2}).");
 
-                // Chốt lại đúng số gốc (0 lệch) để khép kín biên bản sạch sẽ
+                // Chốt lại đúng số gốc (0 lệch) để khép kín biên bản sạch sẽ (không cần khóa sổ kế toán)
                 ops.SetCountLine(staffUserId, entCountId, qtyProdId, preBookWh2, "Đếm lại khớp 100% sổ gốc");
                 ops.SubmitCountForApproval(staffUserId, entCountId);
-                ops.ApproveCount(mgrUserId, entCountId);
-                ops.SetCountSessionLock(keToanUserId, entCountId, true);
+                ops.ApproveCount(mgrUserId, entCountId, "Ghi chú tổng: Đã đối chiếu khớp tồn kho");
+
+                // 8d. Kiểm chứng Mẫu Kiểm kê tổng hợp danh mục đang tồn trong kho (gồm cả SP Số lượng & Thiết bị IMEI theo số lượng + Ghi chú tổng):
+                var nasaBookBeforeUni = db.Products().First(p => p.Id == nasaProdAId).StockInHand;
+                var uniCountId = ops.StartCount(ownerId, wh1Id, 0, "", "QUANTITY", autoPopulate: true);
+                var uniLines = ops.CountLines(ownerId, uniCountId);
+                var uniNasaLine = uniLines.FirstOrDefault(l => l.ProductId == nasaProdAId);
+                var uniQtyLine = uniLines.FirstOrDefault(l => l.ProductId == qtyProdId);
+                Assert(uniNasaLine is not null && uniNasaLine.Book == nasaBookBeforeUni && uniQtyLine is not null && uniLines.All(l => l.Book > 0),
+                    "Phiếu kiểm kê mới phải tự động nạp đầy đủ cả sản phẩm Số lượng và Thiết bị IMEI đang tồn > 0 trong kho.");
+
+                ops.SaveCountLinesBatch(
+                    ownerId,
+                    uniCountId,
+                    uniLines.Select(l => (l.Id, l.ProductId, l.ProductId == nasaProdAId ? nasaBookBeforeUni + 2 : l.Book, l.ProductId == nasaProdAId ? "Thừa 2 hộp trên kệ" : "", true)).ToList(),
+                    generalNote: "Ghi chú tổng: Kiểm kê khớp thực tế kệ A1");
+                ops.ApproveCount(ownerId, uniCountId, "Ghi chú tổng: Kiểm kê khớp thực tế kệ A1");
+
+                var nasaAfterUniPlus = db.Products().First(p => p.Id == nasaProdAId).StockInHand;
+                Assert(nasaAfterUniPlus == nasaBookBeforeUni + 2 &&
+                       ops.Counts(ownerId).First(c => c.Id == uniCountId).Note == "Ghi chú tổng: Kiểm kê khớp thực tế kệ A1",
+                    $"Sau khi duyệt kiểm kê thừa +2 thiết bị IMEI, tồn kho phải khớp {nasaBookBeforeUni + 2} (thực tế: {nasaAfterUniPlus}) và lưu đúng Ghi chú tổng.");
+
+                ops.ReopenCount(ownerId, uniCountId, "Hoàn tác +2 để giữ nguyên số gốc kiểm thử");
+                var nasaAfterUniReopen = db.Products().First(p => p.Id == nasaProdAId).StockInHand;
+                Assert(nasaAfterUniReopen == nasaBookBeforeUni,
+                    $"Sau khi mở kiểm kê lại, tồn kho thiết bị IMEI phải hoàn về đúng {nasaBookBeforeUni} (thực tế: {nasaAfterUniReopen}).");
+                var uniLinesReopened = ops.CountLines(ownerId, uniCountId);
+                ops.SaveCountLinesBatch(ownerId, uniCountId, uniLinesReopened.Select(l => (l.Id, l.ProductId, l.Book, "", true)).ToList(), "Khớp 100%");
+                ops.ApproveCount(ownerId, uniCountId, "Khớp 100%");
 
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
