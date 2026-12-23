@@ -1,67 +1,942 @@
 @attribute [Authorize(Policy = Permissions.DashboardView)]
 @page "/"
+@using System.Globalization
 @inject DemoDb Db
 @inject PermissionGate Gate
+@inject NavigationManager Nav
+
 <PageTitle>Bảng điều hành · TNM</PageTitle>
-<div class="page-head"><div><div class="eyebrow">BẢNG ĐIỀU HÀNH</div><h1>Tổng quan hoạt động</h1><p>Dữ liệu xuyên suốt từ kho, đơn hàng, kích hoạt, gia hạn đến công nợ.</p></div></div>
-@if(canRevenue||canProfit||canDebt){
-<div class="stats-grid">
-    @if(canRevenue){<div class="stat"><small>Doanh thu đã ghi nhận</small><strong>@Money(data.Revenue)</strong><span>Hóa đơn bán và gia hạn</span></div>}
-    @if(canDebt){<div class="stat"><small>Đã thu</small><strong>@Money(data.Received)</strong><span>Phân bổ thanh toán</span></div>}
-    @if(canDebt){<div class="stat"><small>Công nợ phải thu</small><strong class="orange">@Money(data.Unpaid)</strong><span>Phần hóa đơn chưa trả</span></div>}
-    @if(canProfit){<div class="stat"><small>Lợi nhuận gộp ước tính</small><strong>@Money(profit)</strong><span>Chưa phải báo cáo kế toán</span></div>}
+
+<div class="page-head">
+    <div>
+        <div class="eyebrow">BẢNG ĐIỀU HÀNH · QUẢN TRỊ DOANH THU, GIA HẠN, LÃI RÒNG &amp; ĐỐI TÁC</div>
+        <h1>Bảng điều hành tổng quan</h1>
+        <p>Theo dõi trực quan Doanh thu theo Tháng/Năm, Tỉ lệ gia hạn &amp; Lý do hủy, Giá vốn hàng bán — Lãi ròng và Tổng tiền Khách hàng / Nhà cung cấp.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        @if (canReports)
+        {
+            <a class="btn" style="background:#0f766e;border-color:#0f766e;text-decoration:none" href="/reports">
+                📊 Mở Báo cáo tổng hợp
+            </a>
+        }
+    </div>
 </div>
+
+@if (canRevenue || canProfit || canDebt || canRenewMetric || canActiveMetric)
+{
+    <div class="dash-filter-bar">
+        <div class="dash-filter-left">
+            <span style="font-size:12.5px;font-weight:800;color:#0f172a">📅 KỲ ĐIỀU HÀNH:</span>
+            <select class="dash-filter-select" value="@(selectedYear?.ToString() ?? "ALL")" @onchange="OnYearChanged">
+                <option value="ALL">🌐 Toàn thời gian (Tất cả năm)</option>
+                @foreach (var y in exec.AvailableYears)
+                {
+                    <option value="@y">📆 Năm @y</option>
+                }
+            </select>
+            @if (selectedYear.HasValue)
+            {
+                <select class="dash-filter-select" value="@(selectedMonth?.ToString() ?? "ALL")" @onchange="OnMonthChanged">
+                    <option value="ALL">— Cả năm @selectedYear.Value (12 tháng) —</option>
+                    @for (var m = 1; m <= 12; m++)
+                    {
+                        <option value="@m">Tháng @m.ToString("00")/@selectedYear.Value</option>
+                    }
+                </select>
+            }
+            <span class="chip green-chip" style="font-weight:800">Đang xem: @exec.PeriodLabel</span>
+        </div>
+        <div class="dash-filter-right">
+            <button type="button" class="dash-preset-chip @(IsPresetThisMonth ? "active" : "")" data-confirm="none" @onclick="SelectThisMonth">Tháng này</button>
+            <button type="button" class="dash-preset-chip @(IsPresetLastMonth ? "active" : "")" data-confirm="none" @onclick="SelectLastMonth">Tháng trước</button>
+            <button type="button" class="dash-preset-chip @(IsPresetThisYear ? "active" : "")" data-confirm="none" @onclick="SelectThisYear">Cả năm @DateTime.Today.Year</button>
+            <button type="button" class="dash-preset-chip @(!selectedYear.HasValue ? "active" : "")" data-confirm="none" @onclick="SelectAllTime">Toàn thời gian</button>
+        </div>
+    </div>
 }
+
+@* ==================== 1. DOANH THU THEO THÁNG & NĂM ==================== *@
+@if (canRevenue || canProfit || canDebt)
+{
+    var netMarginPct = exec.TotalRevenueVnd > 0 ? Math.Round(100.0 * exec.NetProfitVnd / exec.TotalRevenueVnd, 1) : 0;
+    var cogsPct = exec.TotalRevenueVnd > 0 ? Math.Round(100.0 * exec.TotalCogsVnd / exec.TotalRevenueVnd, 1) : 0;
+    var opExPct = exec.TotalRevenueVnd > 0 ? Math.Round(100.0 * exec.OperatingExpenseVnd / exec.TotalRevenueVnd, 1) : 0;
+    var activeSeries = revenueViewMode == "YEAR" ? exec.YearlySeries : exec.MonthlySeries;
+    var maxBarRev = Math.Max(1L, activeSeries.Max(x => x.TotalRevenueVnd));
+
+    <div class="dash-kpi-grid">
+        @if (canRevenue)
+        {
+            <div class="dash-kpi-card kpi-blue">
+                <div class="dash-kpi-top">
+                    <span>💰 Tổng Doanh thu (Giá bán)</span>
+                    <span class="chip blue-chip">@exec.CustomerOrderCount.ToString("N0") đơn</span>
+                </div>
+                <div class="dash-kpi-val" style="color:#0369a1">@Money(exec.TotalRevenueVnd)</div>
+                <div class="dash-kpi-sub">
+                    Bán &amp; Lắp: <strong>@ShortMoney(exec.SaleRevenueVnd)</strong> · Gia hạn: <strong style="color:#15803d">@ShortMoney(exec.RenewalRevenueVnd)</strong>
+                </div>
+            </div>
+        }
+        @if (canProfit)
+        {
+            <div class="dash-kpi-card kpi-amber">
+                <div class="dash-kpi-top">
+                    <span>📦 Giá vốn hàng bán (Giá nhập)</span>
+                    <span class="chip orange-chip">@PctText(cogsPct)</span>
+                </div>
+                <div class="dash-kpi-val" style="color:#b45309">@Money(exec.TotalCogsVnd)</div>
+                <div class="dash-kpi-sub">
+                    Vốn hàng bán: <strong>@ShortMoney(exec.SaleCogsVnd)</strong> · Vốn GH NCC: <strong>@ShortMoney(exec.RenewalCogsVnd)</strong>
+                </div>
+            </div>
+            <div class="dash-kpi-card @(exec.NetProfitVnd >= 0 ? "kpi-green" : "kpi-red")">
+                <div class="dash-kpi-top">
+                    <span>📈 Lãi ròng (Giá bán − Chi phí)</span>
+                    <span class="chip @(exec.NetProfitVnd >= 0 ? "green-chip" : "red-warn-chip")">@PctText(netMarginPct)</span>
+                </div>
+                <div class="dash-kpi-val" style="color:@(exec.NetProfitVnd >= 0 ? "#15803d" : "#dc2626")">@Money(exec.NetProfitVnd)</div>
+                <div class="dash-kpi-sub">
+                    Đã trừ Giá vốn (<strong>@ShortMoney(exec.TotalCogsVnd)</strong>) &amp; Chi phí VH (<strong>@ShortMoney(exec.OperatingExpenseVnd)</strong> · @PctText(opExPct))
+                </div>
+            </div>
+        }
+        @if (canDebt)
+        {
+            var collectPct = exec.CustomerTotalVnd > 0 ? Math.Round(100.0 * exec.CustomerPaidVnd / exec.CustomerTotalVnd, 1) : 0;
+            <div class="dash-kpi-card">
+                <div class="dash-kpi-top">
+                    <span>🏦 Thu hồi Doanh thu KH</span>
+                    <span class="chip green-chip">@PctText(collectPct)</span>
+                </div>
+                <div class="dash-kpi-val" style="color:#15803d">@Money(exec.CustomerPaidVnd)</div>
+                <div class="dash-kpi-sub">
+                    Còn phải thu KH: <strong style="color:#ea580c">@Money(exec.CustomerBalanceVnd)</strong>
+                </div>
+            </div>
+        }
+    </div>
+
+    <section class="panel" style="margin-bottom:16px">
+        <div class="panel-head" style="margin-bottom:12px">
+            <div>
+                <h2>📊 Biểu đồ Doanh thu &amp; Hiệu quả Kinh doanh theo @(revenueViewMode == "YEAR" ? "Năm" : $"12 Tháng — Năm {exec.ChartYear}")</h2>
+                <p>Phân tầng trực quan Doanh thu Bán &amp; Lắp mới + Doanh thu Gia hạn@(canProfit ? " + Lãi ròng từng kỳ" : ""). Nhấp vào cột tháng/năm bất kỳ để lọc chi tiết toàn Bảng điều hành.</p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <div style="display:flex;gap:12px;align-items:center;font-size:12px;font-weight:700;margin-right:6px">
+                    <span style="display:inline-flex;align-items:center;gap:5px"><span style="width:11px;height:11px;border-radius:3px;background:#0284c7;display:inline-block"></span> Bán &amp; Lắp mới</span>
+                    <span style="display:inline-flex;align-items:center;gap:5px"><span style="width:11px;height:11px;border-radius:3px;background:#16a34a;display:inline-block"></span> Gia hạn dịch vụ</span>
+                </div>
+                <div class="tabs" style="margin:0">
+                    <button type="button" class="@(revenueViewMode == "MONTH" ? "selected" : "")" data-confirm="none" @onclick='() => revenueViewMode = "MONTH"'>
+                        📅 Theo Tháng (@exec.ChartYear)
+                    </button>
+                    <button type="button" class="@(revenueViewMode == "YEAR" ? "selected" : "")" data-confirm="none" @onclick='() => revenueViewMode = "YEAR"'>
+                        📆 Theo Năm
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="dash-bar-chart-wrap">
+            <div class="dash-bars-stage">
+                @foreach (var pt in activeSeries)
+                {
+                    var isPointSelected = revenueViewMode == "YEAR"
+                        ? (selectedYear == pt.Year && !selectedMonth.HasValue)
+                        : (selectedYear == pt.Year && selectedMonth == pt.Month);
+                    var totalH = pt.TotalRevenueVnd <= 0 ? 4.0 : Math.Max(10.0, 162.0 * pt.TotalRevenueVnd / maxBarRev);
+                    var saleH = pt.TotalRevenueVnd <= 0 ? 0.0 : totalH * pt.SaleRevenueVnd / pt.TotalRevenueVnd;
+                    var renH = Math.Max(0.0, totalH - saleH);
+                    var tip = $"{pt.Label}: Tổng DT {Money(pt.TotalRevenueVnd)} (Bán/Lắp: {Money(pt.SaleRevenueVnd)} · Gia hạn: {Money(pt.RenewalRevenueVnd)})"
+                              + (canProfit ? $" | Giá vốn: {Money(pt.CogsVnd)} · Chi phí: {Money(pt.OperatingExpenseVnd)} · Lãi ròng: {Money(pt.NetProfitVnd)}" : "");
+
+                    <div class="dash-bar-col @(isPointSelected ? "is-selected" : "")"
+                         title="@tip"
+                         @onclick="() => ToggleChartPointFilter(pt)">
+                        <span class="dash-bar-amt">@(pt.TotalRevenueVnd > 0 ? CompactMoney(pt.TotalRevenueVnd) : "—")</span>
+                        <div class="dash-bar-stack" style="height:@CssPx(totalH)">
+                            @if (renH > 0)
+                            {
+                                <div class="dash-bar-seg-ren" style="height:@CssPx(renH)"></div>
+                            }
+                            @if (saleH > 0)
+                            {
+                                <div class="dash-bar-seg-sale" style="height:@CssPx(saleH)"></div>
+                            }
+                        </div>
+                        <span class="dash-bar-lbl">@pt.Label</span>
+                        @if (canProfit)
+                        {
+                            <span class="dash-bar-profit" style="color:@(pt.NetProfitVnd > 0 ? "#15803d" : pt.NetProfitVnd < 0 ? "#dc2626" : "#94a3b8")">
+                                @(pt.TotalRevenueVnd == 0 && pt.NetProfitVnd == 0 ? "" : $"Lãi: {CompactMoney(pt.NetProfitVnd)}")
+                            </span>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        @{
+            var nonEmptyPoints = activeSeries.Where(x => x.TotalRevenueVnd > 0 || x.OperatingExpenseVnd > 0 || x.SupplierTotalVnd > 0).ToList();
+        }
+        @if (nonEmptyPoints.Count > 0)
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>KỲ @(revenueViewMode == "YEAR" ? "NĂM" : "THÁNG")</th>
+                            <th>SỐ ĐƠN KH</th>
+                            <th>DOANH THU BÁN &amp; LẮP</th>
+                            <th>DOANH THU GIA HẠN</th>
+                            <th>TỔNG DOANH THU</th>
+                            @if (canProfit)
+                            {
+                                <th>GIÁ VỐN HÀNG BÁN</th>
+                                <th>CHI PHÍ VẬN HÀNH</th>
+                                <th>LÃI RÒNG</th>
+                            }
+                            @if (canDebt)
+                            {
+                                <th>ĐÃ THU KH</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in nonEmptyPoints)
+                        {
+                            var rowSelected = revenueViewMode == "YEAR"
+                                ? (selectedYear == p.Year && !selectedMonth.HasValue)
+                                : (selectedYear == p.Year && selectedMonth == p.Month);
+                            <tr style="cursor:pointer;background:@(rowSelected ? "#f0fdf4" : "")"
+                                title="Nhấp để chọn kỳ này"
+                                @onclick="() => ToggleChartPointFilter(p)">
+                                <td><strong>@(p.Month.HasValue ? $"Tháng {p.Month.Value:00}/{p.Year}" : $"Năm {p.Year}")</strong></td>
+                                <td><strong>@p.OrderCount.ToString("N0")</strong> đơn</td>
+                                <td style="color:#0369a1;font-weight:700">@Money(p.SaleRevenueVnd)</td>
+                                <td style="color:#15803d;font-weight:700">@Money(p.RenewalRevenueVnd)</td>
+                                <td><strong style="color:#0f172a">@Money(p.TotalRevenueVnd)</strong></td>
+                                @if (canProfit)
+                                {
+                                    <td style="color:#b45309;font-weight:600">@Money(p.CogsVnd)</td>
+                                    <td style="color:#64748b;font-weight:600">@Money(p.OperatingExpenseVnd)</td>
+                                    <td>
+                                        <strong style="color:@(p.NetProfitVnd >= 0 ? "#15803d" : "#dc2626")">
+                                            @Money(p.NetProfitVnd)
+                                        </strong>
+                                    </td>
+                                }
+                                @if (canDebt)
+                                {
+                                    <td style="color:#0f766e;font-weight:700">@Money(p.ReceivedVnd)</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@* ==================== 2. CỤM 3 BIỂU ĐỒ CHART TRÒN: TỔNG TỈ LỆ · TỈ LỆ GIA HẠN THEO KH · TỈ LỆ GIA HẠN & LÝ DO HỦY ==================== *@
+@if (canDevices || canRenewMetric || canActiveMetric)
+{
+    var totalDevDenom = Math.Max(1L, exec.TotalManagedDevices);
+    var activeTotalCnt = exec.ActiveOver30Devices + exec.Due30Devices;
+    var activeRetentionPct = Math.Round(100.0 * activeTotalCnt / totalDevDenom, 1);
+
+    var overallFleetSlices = new List<DonutSlice>
+    {
+        new("Còn hạn (> 30 ngày)", exec.ActiveOver30Devices, "#16a34a", $"{exec.ActiveOver30Devices:N0} xe"),
+        new("Sắp hết hạn (≤ 30 ngày)", exec.Due30Devices, "#7c3aed", $"{exec.Due30Devices:N0} xe"),
+        new("Hết hạn (Chờ gia hạn)", exec.ExpiredDevices, "#f97316", $"{exec.ExpiredDevices:N0} xe"),
+        new("Hủy gia hạn", exec.CancelledRenewalDevices, "#dc2626", $"{exec.CancelledRenewalDevices:N0} xe")
+    };
+    if (exec.LockedDevices > 0)
+    {
+        overallFleetSlices.Add(new("Tạm khóa", exec.LockedDevices, "#64748b", $"{exec.LockedDevices:N0} xe"));
+    }
+
+    var custPalette = new[] { "#0284c7", "#16a34a", "#7c3aed", "#f59e0b", "#0d9488", "#ec4899", "#64748b" };
+    var custSlices = exec.CustomerRenewalShares
+        .Select((cs, idx) => new DonutSlice(
+            cs.CustomerName,
+            custShareByAmount ? cs.AmountVnd : cs.RenewalTurns,
+            custPalette[idx % custPalette.Length],
+            custShareByAmount ? $"{cs.RenewalTurns:N0} lượt · {ShortMoney(cs.AmountVnd)}" : $"{cs.RenewalTurns:N0} lượt ({cs.DistinctDevices:N0} xe)"))
+        .ToList();
+    var totalCustTurnsShown = exec.CustomerRenewalShares.Sum(x => x.RenewalTurns);
+    var totalCustAmtShown = exec.CustomerRenewalShares.Sum(x => x.AmountVnd);
+
+    var dueOutcomePool = Math.Max(1L, exec.EverRenewedDevices + exec.ExpiredDevices + exec.CancelledRenewalDevices);
+    var renewedOutcomePct = Math.Round(100.0 * exec.EverRenewedDevices / dueOutcomePool, 1);
+    var expiredOutcomePct = Math.Round(100.0 * exec.ExpiredDevices / dueOutcomePool, 1);
+    var cancelledOutcomePct = Math.Round(100.0 * exec.CancelledRenewalDevices / dueOutcomePool, 1);
+
+    var reasonPalette = new[] { "#dc2626", "#ea580c", "#d97706", "#9333ea", "#0284c7", "#475569", "#be123c" };
+    List<DonutSlice> thirdDonutSlices;
+    string thirdCenterTop;
+    string thirdCenterSub;
+
+    if (reasonChartMode == "REASONS" && exec.CancelledRenewalDevices > 0)
+    {
+        thirdDonutSlices = exec.CancelReasonShares
+            .Where(r => r.DeviceCount > 0)
+            .Select((r, idx) => new DonutSlice(
+                r.ReasonName,
+                r.DeviceCount,
+                reasonPalette[idx % reasonPalette.Length],
+                $"{r.DeviceCount:N0} xe"))
+            .ToList();
+        thirdCenterTop = $"{exec.CancelledRenewalDevices:N0} xe";
+        thirdCenterSub = "Phân bổ Lý do hủy";
+    }
+    else
+    {
+        thirdDonutSlices =
+        [
+            new("Đã gia hạn thành công", exec.EverRenewedDevices, "#16a34a", $"{exec.EverRenewedDevices:N0} xe"),
+            new("Hết hạn chờ gia hạn", exec.ExpiredDevices, "#f59e0b", $"{exec.ExpiredDevices:N0} xe"),
+            new("Đã hủy gia hạn", exec.CancelledRenewalDevices, "#dc2626", $"{exec.CancelledRenewalDevices:N0} xe")
+        ];
+        thirdCenterTop = PctText(renewedOutcomePct);
+        thirdCenterSub = "Tỉ lệ đã gia hạn";
+    }
+
+    <div class="dash-triple-grid">
+        @* Chart Tròn 1: Tổng tỉ lệ *@
+        <section class="dash-chart-card">
+            <div class="dash-chart-head">
+                <div>
+                    <div class="eyebrow">BIỂU ĐỒ TRÒN 01 · TỔNG TỈ LỆ</div>
+                    <h3>Tổng tỉ lệ Thiết bị &amp; Duy trì hạn</h3>
+                    <p>Cơ cấu @exec.TotalManagedDevices.ToString("N0") thiết bị đang quản lý trên hệ thống.</p>
+                </div>
+                @if (canDevices)
+                {
+                    <a class="chip blue-chip" style="text-decoration:none;font-weight:750" href="/devices">Thiết bị ↗</a>
+                }
+            </div>
+
+            <div class="dash-donut-layout">
+                @RenderDonutSvg(overallFleetSlices, PctText(activeRetentionPct), $"Còn hạn ({activeTotalCnt:N0} xe)")
+                <div class="dash-legend-list">
+                    @foreach (var s in overallFleetSlices)
+                    {
+                        var pct = Math.Round(100.0 * s.Value / totalDevDenom, 1);
+                        <div class="dash-legend-row">
+                            <div class="dash-legend-left">
+                                <span class="dash-legend-dot" style="background:@s.Color"></span>
+                                <span class="dash-legend-name" title="@s.Label">@s.Label</span>
+                            </div>
+                            <div class="dash-legend-right">
+                                <small style="color:#475569;font-weight:700">@s.Meta</small>
+                                <span class="dash-legend-pct">@PctText(pct)</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 11px;border-radius:9px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:12px;color:#14532d">
+                <span>🔄 Đã từng gia hạn: <strong>@exec.EverRenewedDevices.ToString("N0") xe</strong> (@PctText(Math.Round(100.0 * exec.EverRenewedDevices / totalDevDenom, 1)))</span>
+                <span>⚠️ Cảnh báo ≤ 10N: <strong style="color:#dc2626">@exec.Due10Devices.ToString("N0") xe</strong></span>
+            </div>
+        </section>
+
+        @* Chart Tròn 2: Tỉ lệ gia hạn theo Khách hàng (%) *@
+        <section class="dash-chart-card">
+            <div class="dash-chart-head">
+                <div>
+                    <div class="eyebrow">BIỂU ĐỒ TRÒN 02 · KHÁCH HÀNG GIA HẠN</div>
+                    <h3>Tỉ lệ gia hạn theo Khách hàng (%)</h3>
+                    <p>
+                        @(exec.CustomerSharesUsingAllTimeFallback
+                            ? $"Kỳ {exec.PeriodLabel} chưa phát sinh lượt GH — đang hiển thị lũy kế toàn bộ."
+                            : $"Phân bổ tỉ lệ % khách hàng gia hạn trong {exec.PeriodLabel}.")
+                    </p>
+                </div>
+                <div style="display:flex;gap:4px">
+                    <button type="button" class="dash-preset-chip @(!custShareByAmount ? "active" : "")" style="padding:3px 9px;font-size:11px" data-confirm="none" @onclick="() => custShareByAmount = false">% Số lượt</button>
+                    <button type="button" class="dash-preset-chip @(custShareByAmount ? "active" : "")" style="padding:3px 9px;font-size:11px" data-confirm="none" @onclick="() => custShareByAmount = true">% Số tiền</button>
+                </div>
+            </div>
+
+            <div class="dash-donut-layout">
+                @RenderDonutSvg(
+                    custSlices,
+                    custShareByAmount ? CompactMoney(totalCustAmtShown) : $"{totalCustTurnsShown:N0} lượt",
+                    "Tỉ lệ khách hàng (100%)")
+                <div class="dash-legend-list">
+                    @if (exec.CustomerRenewalShares.Count == 0)
+                    {
+                        <div class="panel-note">Chưa có dữ liệu đơn gia hạn khách hàng.</div>
+                    }
+                    else
+                    {
+                        @for (var idx = 0; idx < exec.CustomerRenewalShares.Count; idx++)
+                        {
+                            var cs = exec.CustomerRenewalShares[idx];
+                            var color = custPalette[idx % custPalette.Length];
+                            var pct = custShareByAmount ? cs.ShareAmountPct : cs.ShareTurnsPct;
+                            <div class="dash-legend-row" title="@($"{cs.CustomerName}: {cs.RenewalTurns:N0} lượt ({cs.DistinctDevices:N0} xe) · {Money(cs.AmountVnd)}")">
+                                <div class="dash-legend-left">
+                                    <span class="dash-legend-dot" style="background:@color"></span>
+                                    <span class="dash-legend-name">@cs.CustomerName</span>
+                                </div>
+                                <div class="dash-legend-right">
+                                    <small style="color:#475569;font-weight:700">@(custShareByAmount ? CompactMoney(cs.AmountVnd) : $"{cs.RenewalTurns:N0} lượt")</small>
+                                    <span class="dash-legend-pct">@PctText(pct)</span>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 11px;border-radius:9px;background:#f0f9ff;border:1px solid #bae6fd;font-size:12px;color:#0c4a6e">
+                <span>📌 Gia hạn trong kỳ chọn: <strong>@exec.PeriodRenewalTurns.ToString("N0") lượt</strong></span>
+                <span>Doanh thu GH kỳ: <strong>@ShortMoney(exec.PeriodRenewalAmountVnd)</strong></span>
+            </div>
+        </section>
+
+        @* Chart Tròn 3: Tỉ lệ gia hạn (%) & Tỉ lệ từng lý do hủy (%) *@
+        <section class="dash-chart-card">
+            <div class="dash-chart-head">
+                <div>
+                    <div class="eyebrow">BIỂU ĐỒ TRÒN 03 · KẾT QUẢ GIA HẠN &amp; LÝ DO HỦY</div>
+                    <h3>Tỉ lệ Gia hạn (%) &amp; Tỉ lệ từng Lý do</h3>
+                    <p>Đối chiếu xe Đã gia hạn vs Hết hạn vs Hủy gia hạn &amp; tỉ lệ % từng lý do hủy.</p>
+                </div>
+                <div style="display:flex;gap:4px">
+                    <button type="button" class="dash-preset-chip @(reasonChartMode == "OUTCOME" ? "active" : "")" style="padding:3px 9px;font-size:11px" data-confirm="none" @onclick='() => reasonChartMode = "OUTCOME"'>% Gia hạn</button>
+                    <button type="button" class="dash-preset-chip @(reasonChartMode == "REASONS" ? "active" : "")" style="padding:3px 9px;font-size:11px" data-confirm="none" @onclick='() => reasonChartMode = "REASONS"'>% Lý do hủy</button>
+                </div>
+            </div>
+
+            <div class="dash-donut-layout">
+                @RenderDonutSvg(thirdDonutSlices, thirdCenterTop, thirdCenterSub)
+                <div class="dash-legend-list">
+                    <div class="dash-legend-row">
+                        <div class="dash-legend-left"><span class="dash-legend-dot" style="background:#16a34a"></span><span class="dash-legend-name">Đã gia hạn</span></div>
+                        <div class="dash-legend-right"><small style="font-weight:700;color:#15803d">@exec.EverRenewedDevices.ToString("N0") xe</small><span class="dash-legend-pct">@PctText(renewedOutcomePct)</span></div>
+                    </div>
+                    <div class="dash-legend-row">
+                        <div class="dash-legend-left"><span class="dash-legend-dot" style="background:#f59e0b"></span><span class="dash-legend-name">Hết hạn (Chờ GH)</span></div>
+                        <div class="dash-legend-right"><small style="font-weight:700;color:#b45309">@exec.ExpiredDevices.ToString("N0") xe</small><span class="dash-legend-pct">@PctText(expiredOutcomePct)</span></div>
+                    </div>
+                    <div class="dash-legend-row">
+                        <div class="dash-legend-left"><span class="dash-legend-dot" style="background:#dc2626"></span><span class="dash-legend-name">Hủy gia hạn</span></div>
+                        <div class="dash-legend-right"><small style="font-weight:700;color:#dc2626">@exec.CancelledRenewalDevices.ToString("N0") xe</small><span class="dash-legend-pct">@PctText(cancelledOutcomePct)</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div style="border-top:1px dashed #e2e8f0;padding-top:8px">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.8px;font-weight:800;color:#991b1b">
+                    <span>🚫 TỈ LỆ TỪNG LÝ DO HỦY GIA HẠN (@exec.CancelledRenewalDevices.ToString("N0") XE):</span>
+                    @if (canDevices)
+                    {
+                        <a href="/devices" style="color:#0284c7;text-decoration:none;font-weight:750">Quản lý ↗</a>
+                    }
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;max-height:142px;overflow-y:auto">
+                    @for (var rIdx = 0; rIdx < exec.CancelReasonShares.Count; rIdx++)
+                    {
+                        var rs = exec.CancelReasonShares[rIdx];
+                        var rColor = reasonPalette[rIdx % reasonPalette.Length];
+                        <div class="dash-legend-row" style="padding:4px 8px;font-size:11.6px">
+                            <div class="dash-legend-left">
+                                <span class="dash-legend-dot" style="background:@(rs.DeviceCount > 0 ? rColor : "#cbd5e1")"></span>
+                                <span class="dash-legend-name" title="@rs.ReasonName">@rs.ReasonName</span>
+                            </div>
+                            <div class="dash-legend-right">
+                                <small style="color:#64748b;font-weight:700">@rs.DeviceCount.ToString("N0") xe</small>
+                                <span class="dash-legend-pct">@PctText(rs.ShareOfCancelledPct)</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </section>
+    </div>
+}
+
+@* ==================== 3. BIỂU ĐỒ TRÒN GIÁ VỐN HÀNG BÁN & LÃI RÒNG + BIỂU ĐỒ TRÒN QUẢN LÝ TỔNG TIỀN KHÁCH HÀNG & NHÀ CC ==================== *@
+@if (canProfit || canRevenue || canDebt || canFinance)
+{
+    <div class="dash-dual-grid">
+        @if (canProfit)
+        {
+            var revBase = Math.Max(1L, exec.TotalRevenueVnd);
+            var cogsRatio = exec.TotalRevenueVnd > 0 ? Math.Round(100.0 * exec.TotalCogsVnd / revBase, 1) : 0;
+            var opExRatio = exec.TotalRevenueVnd > 0 ? Math.Round(100.0 * exec.OperatingExpenseVnd / revBase, 1) : 0;
+            var netRatio = exec.TotalRevenueVnd > 0 ? Math.Round(100.0 * exec.NetProfitVnd / revBase, 1) : 0;
+
+            var profitSlices = new List<DonutSlice>
+            {
+                new("Giá vốn hàng bán (Giá nhập)", exec.TotalCogsVnd, "#0284c7", ShortMoney(exec.TotalCogsVnd)),
+                new("Chi phí vận hành & Lắp đặt", exec.OperatingExpenseVnd, "#f59e0b", ShortMoney(exec.OperatingExpenseVnd))
+            };
+            if (exec.NetProfitVnd > 0)
+            {
+                profitSlices.Add(new("Lãi ròng (Giá bán − Chi phí)", exec.NetProfitVnd, "#16a34a", ShortMoney(exec.NetProfitVnd)));
+            }
+
+            <section class="dash-chart-card">
+                <div class="dash-chart-head">
+                    <div>
+                        <div class="eyebrow">BIỂU ĐỒ TRÒN 04 · CƠ CẤU GIÁ VỐN &amp; LỢI NHUẬN (@exec.PeriodLabel.ToUpperInvariant())</div>
+                        <h3>Giá vốn hàng bán (Giá nhập) &amp; Lãi ròng</h3>
+                        <p>Công thức chuẩn: <strong>Lãi ròng = Giá bán (@ShortMoney(exec.TotalRevenueVnd)) − Các chi phí (@ShortMoney(exec.TotalCostsVnd))</strong>.</p>
+                    </div>
+                    <span class="chip @(exec.NetProfitVnd >= 0 ? "green-chip" : "red-warn-chip")" style="font-weight:800">
+                        @(exec.NetProfitVnd >= 0 ? $"Biên lãi: {PctText(netRatio)}" : $"Chi vượt thu: {PctText(netRatio)}")
+                    </span>
+                </div>
+
+                <div class="dash-donut-layout">
+                    @RenderDonutSvg(
+                        profitSlices,
+                        CompactMoney(exec.NetProfitVnd),
+                        exec.NetProfitVnd >= 0 ? $"Lãi ròng ({PctText(netRatio)})" : "Thâm hụt kỳ")
+                    <div class="dash-legend-list">
+                        <div class="dash-legend-row" style="background:#eff6ff;border-color:#bfdbfe">
+                            <div class="dash-legend-left">
+                                <span class="dash-legend-dot" style="background:#0284c7"></span>
+                                <span class="dash-legend-name"><strong>Giá vốn hàng bán (Giá nhập)</strong></span>
+                            </div>
+                            <div class="dash-legend-right">
+                                <strong style="color:#0369a1">@Money(exec.TotalCogsVnd)</strong>
+                                <span class="dash-legend-pct">@PctText(cogsRatio)</span>
+                            </div>
+                        </div>
+                        <div style="padding:2px 10px 4px 26px;font-size:11.5px;color:#475569;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+                            <span>• Giá nhập hàng bán/lắp: <strong>@Money(exec.SaleCogsVnd)</strong></span>
+                            <span>• Giá vốn gia hạn NCC: <strong>@Money(exec.RenewalCogsVnd)</strong></span>
+                        </div>
+
+                        <div class="dash-legend-row" style="background:#fffbeb;border-color:#fde68a">
+                            <div class="dash-legend-left">
+                                <span class="dash-legend-dot" style="background:#f59e0b"></span>
+                                <span class="dash-legend-name"><strong>Các chi phí vận hành &amp; Lắp đặt</strong></span>
+                            </div>
+                            <div class="dash-legend-right">
+                                <strong style="color:#b45309">@Money(exec.OperatingExpenseVnd)</strong>
+                                <span class="dash-legend-pct">@PctText(opExRatio)</span>
+                            </div>
+                        </div>
+
+                        <div class="dash-legend-row" style="background:@(exec.NetProfitVnd >= 0 ? "#f0fdf4" : "#fef2f2");border-color:@(exec.NetProfitVnd >= 0 ? "#86efac" : "#fca5a5")">
+                            <div class="dash-legend-left">
+                                <span class="dash-legend-dot" style="background:@(exec.NetProfitVnd >= 0 ? "#16a34a" : "#dc2626")"></span>
+                                <span class="dash-legend-name"><strong>Lãi ròng (= Giá bán − Các chi phí)</strong></span>
+                            </div>
+                            <div class="dash-legend-right">
+                                <strong style="color:@(exec.NetProfitVnd >= 0 ? "#15803d" : "#dc2626")">@Money(exec.NetProfitVnd)</strong>
+                                <span class="dash-legend-pct">@PctText(netRatio)</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                @if (exec.OperatingExpenseItems.Count > 0)
+                {
+                    <div style="border-top:1px dashed #e2e8f0;padding-top:10px">
+                        <div style="font-size:11.8px;font-weight:800;color:#475569;margin-bottom:6px">
+                            🧾 CHI TIẾT CÁC KHOẢN CHI PHÍ TRONG KỲ (@exec.OperatingExpenseItems.Count NHÓM CHI PHÍ):
+                        </div>
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px">
+                            @foreach (var exp in exec.OperatingExpenseItems)
+                            {
+                                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 9px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;font-size:11.8px">
+                                    <span style="color:#334155;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@exp.Label">@exp.Label</span>
+                                    <strong style="color:#0f172a;white-space:nowrap">@ShortMoney(exp.AmountVnd)</strong>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </section>
+        }
+
+        @if (canRevenue || canDebt || canFinance)
+        {
+            var partnerVolumeBase = Math.Max(1L, exec.CustomerTotalVnd + exec.SupplierTotalVnd);
+            var custShareVolPct = Math.Round(100.0 * exec.CustomerTotalVnd / partnerVolumeBase, 1);
+            var supShareVolPct = Math.Round(100.0 * exec.SupplierTotalVnd / partnerVolumeBase, 1);
+
+            var partnerCompareSlices = new List<DonutSlice>
+            {
+                new("Tổng tiền Khách hàng (Đã thu)", exec.CustomerPaidVnd, "#16a34a", ShortMoney(exec.CustomerPaidVnd)),
+                new("Tổng tiền Khách hàng (Còn phải thu)", exec.CustomerBalanceVnd, "#38bdf8", ShortMoney(exec.CustomerBalanceVnd)),
+                new("Tổng tiền Nhà CC (Đã chi trả)", exec.SupplierPaidVnd, "#ea580c", ShortMoney(exec.SupplierPaidVnd)),
+                new("Tổng tiền Nhà CC (Còn nợ NCC)", exec.SupplierBalanceVnd, "#fbbf24", ShortMoney(exec.SupplierBalanceVnd))
+            };
+
+            var custPaidPct = exec.CustomerTotalVnd > 0 ? Math.Round(100.0 * exec.CustomerPaidVnd / exec.CustomerTotalVnd, 1) : 0;
+            var supPaidPct = exec.SupplierTotalVnd > 0 ? Math.Round(100.0 * exec.SupplierPaidVnd / exec.SupplierTotalVnd, 1) : 0;
+
+            <section class="dash-chart-card">
+                <div class="dash-chart-head">
+                    <div>
+                        <div class="eyebrow">BIỂU ĐỒ TRÒN 05 · QUẢN LÝ DÒNG TIỀN ĐỐI TÁC (@exec.PeriodLabel.ToUpperInvariant())</div>
+                        <h3>Quản lý Tổng tiền Khách hàng &amp; Nhà cung cấp</h3>
+                        <p>Đối sánh Tổng số đơn, Tổng giá trị tiền và tiến độ thanh toán của Khách hàng ↔ Nhà cung cấp.</p>
+                    </div>
+                    @if (canFinance)
+                    {
+                        <a class="chip blue-chip" style="text-decoration:none;font-weight:750" href="/finance">Công nợ &amp; TT ↗</a>
+                    }
+                </div>
+
+                <div class="dash-donut-layout">
+                    @RenderDonutSvg(
+                        partnerCompareSlices,
+                        $"{(exec.CustomerOrderCount + exec.SupplierOrderCount):N0} đơn",
+                        $"KH {PctText(custShareVolPct)} · NCC {PctText(supShareVolPct)}")
+                    <div class="dash-legend-list">
+                        @foreach (var ps in partnerCompareSlices)
+                        {
+                            var pPct = Math.Round(100.0 * ps.Value / partnerVolumeBase, 1);
+                            <div class="dash-legend-row">
+                                <div class="dash-legend-left">
+                                    <span class="dash-legend-dot" style="background:@ps.Color"></span>
+                                    <span class="dash-legend-name" title="@ps.Label">@ps.Label</span>
+                                </div>
+                                <div class="dash-legend-right">
+                                    <small style="font-weight:700;color:#334155">@ps.Meta</small>
+                                    <span class="dash-legend-pct">@PctText(pPct)</span>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                <div class="dash-partner-grid">
+                    @* Quản lý tổng tiền Khách hàng *@
+                    <div class="dash-partner-box cust">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                            <strong style="color:#0369a1;font-size:13px">👥 QUẢN LÝ TỔNG TIỀN KHÁCH HÀNG</strong>
+                            <span class="chip blue-chip">@PctText(custShareVolPct)</span>
+                        </div>
+                        <div class="dash-partner-metric">
+                            <span>+ Tổng đơn Khách hàng</span>
+                            <strong style="color:#0284c7">@exec.CustomerOrderCount.ToString("N0") đơn</strong>
+                        </div>
+                        <div class="dash-partner-metric">
+                            <span>+ Tổng Tiền Khách hàng</span>
+                            <strong style="color:#0f172a">@Money(exec.CustomerTotalVnd)</strong>
+                        </div>
+                        <div style="font-size:11.5px;color:#334155;line-height:1.45;padding:2px 4px">
+                            <div>• Cơ cấu đơn: <strong>@exec.CustomerSaleOrderCount.ToString("N0")</strong> bán/lắp · <strong>@exec.CustomerRenewalOrderCount.ToString("N0")</strong> gia hạn</div>
+                            <div>• Đã thu: <strong style="color:#15803d">@ShortMoney(exec.CustomerPaidVnd)</strong> (@PctText(custPaidPct)) · Còn nợ: <strong style="color:#0369a1">@ShortMoney(exec.CustomerBalanceVnd)</strong></div>
+                        </div>
+                    </div>
+
+                    @* Quản lý tổng tiền Nhà cung cấp *@
+                    <div class="dash-partner-box supp">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                            <strong style="color:#c2410c;font-size:13px">🏭 QUẢN LÝ TỔNG TIỀN NHÀ CC</strong>
+                            <span class="chip orange-chip">@PctText(supShareVolPct)</span>
+                        </div>
+                        <div class="dash-partner-metric">
+                            <span>+ Tổng đơn Nhà CC</span>
+                            <strong style="color:#ea580c">@exec.SupplierOrderCount.ToString("N0") đơn</strong>
+                        </div>
+                        <div class="dash-partner-metric">
+                            <span>+ Tổng Tiền Nhà CC</span>
+                            <strong style="color:#0f172a">@Money(exec.SupplierTotalVnd)</strong>
+                        </div>
+                        <div style="font-size:11.5px;color:#334155;line-height:1.45;padding:2px 4px">
+                            <div>• Cơ cấu đơn: <strong>@exec.SupplierPurchaseOrderCount.ToString("N0")</strong> nhập kho · <strong>@exec.SupplierRenewalOrPartnerCount.ToString("N0")</strong> GH/hãng lắp</div>
+                            <div>• Đã chi: <strong style="color:#15803d">@ShortMoney(exec.SupplierPaidVnd)</strong> (@PctText(supPaidPct)) · Còn nợ: <strong style="color:#c2410c">@ShortMoney(exec.SupplierBalanceVnd)</strong></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        }
+    </div>
+}
+
+@* ==================== 4. VẬN HÀNH KHO, CẢNH BÁO NHANH & LỐI TẮT ==================== *@
 <div class="two-column">
- @if(canStock || canActiveMetric || canRenewMetric){<section class="panel"><div class="panel-head"><div><h2>Vòng đời thiết bị</h2><p>Tổng hợp trạng thái IMEI</p></div>@if(canInventory){<a href="/inventory">Chi tiết ↗</a>}</div>
-  @if(canStock){<div class="metric-line"><span>Tồn kho</span><strong>@data.Stock</strong></div>
-  <div class="bar-track"><div style="width:@Percent(data.Stock)%" class="bar-fill"></div></div>
-  <div class="metric-line"><span>Đang ký gửi</span><strong>@data.Consigned</strong></div>
-  <div class="bar-track"><div style="width:@Percent(data.Consigned)%" class="bar-fill lavender"></div></div>}
-  @if(canActiveMetric){<div class="metric-line"><span>Đã kích hoạt</span><strong>@data.Active</strong></div>
-  <div class="bar-track"><div style="width:@Percent(data.Active)%" class="bar-fill green"></div></div>}
-  @if(canRenewMetric){<div class="panel-note">@data.Due30 thiết bị sẽ hết hạn trong 30 ngày tới.</div>}
- </section>}
- <section class="panel"><div class="panel-head"><div><h2>Điểm cần chú ý</h2><p>Những hạng mục cần hành động</p></div></div>
-  @if(canRenewMetric){<div class="attention"><span class="notice-icon orange-bg">!</span><div><strong>@data.Due30 thiết bị sắp gia hạn</strong><p>Danh sách còn tối đa 30 ngày tới hạn.</p></div>@if(canDevices){<a href="/devices">Xử lý</a>}</div>}
-  @if(canOrderMetric){<div class="attention"><span class="notice-icon blue-bg">↗</span><div><strong>@data.OpenOrders đơn hàng chưa kích hoạt</strong><p>Chờ điều phối kỹ thuật và lắp đặt.</p></div>@if(canOrders){<a href="/sales-orders">Xử lý</a>}</div>}
-  @if(canProducts){<div class="attention"><span class="notice-icon green-bg">▣</span><div><strong>@data.Customers khách hàng / @data.Products sản phẩm</strong><p>Danh mục quản lý và bảng giá riêng.</p></div>@if(canCustomers){<a href="/catalog/customers">Xem</a>}</div>}
- </section>
+    @if (canStock || canActiveMetric || canRenewMetric)
+    {
+        <section class="panel">
+            <div class="panel-head">
+                <div><h2>Vòng đời thiết bị &amp; Tồn kho</h2><p>Tổng hợp trạng thái IMEI khả dụng, ký gửi và đang hoạt động</p></div>
+                @if (canInventory)
+                {
+                    <a href="/inventory">Chi tiết Kho ↗</a>
+                }
+            </div>
+            @if (canStock)
+            {
+                <div class="metric-line"><span>Tồn kho khả dụng</span><strong>@data.Stock.ToString("N0")</strong></div>
+                <div class="bar-track"><div style="width:@Percent(data.Stock)%" class="bar-fill"></div></div>
+                <div class="metric-line"><span>Đang ký gửi</span><strong>@data.Consigned.ToString("N0")</strong></div>
+                <div class="bar-track"><div style="width:@Percent(data.Consigned)%" class="bar-fill lavender"></div></div>
+            }
+            @if (canActiveMetric)
+            {
+                <div class="metric-line"><span>Đã kích hoạt còn hạn</span><strong>@data.Active.ToString("N0")</strong></div>
+                <div class="bar-track"><div style="width:@Percent(data.Active)%" class="bar-fill green"></div></div>
+            }
+            @if (canRenewMetric)
+            {
+                <div class="panel-note">Có <strong>@data.Due30.ToString("N0")</strong> thiết bị sẽ đến hạn gia hạn trong 30 ngày tới (trong đó <strong>@exec.Due10Devices.ToString("N0")</strong> thiết bị ≤ 10 ngày).</div>
+            }
+        </section>
+    }
+    <section class="panel">
+        <div class="panel-head"><div><h2>Điểm cần chú ý &amp; Tác vụ nhanh</h2><p>Những hạng mục vận hành cần ưu tiên xử lý</p></div></div>
+        @if (canRenewMetric)
+        {
+            <div class="attention">
+                <span class="notice-icon orange-bg">!</span>
+                <div><strong>@data.Due30.ToString("N0") thiết bị sắp đến hạn · @exec.ExpiredDevices.ToString("N0") thiết bị hết hạn</strong><p>Kiểm tra lập đơn gia hạn hoặc xác nhận lý do hủy gia hạn.</p></div>
+                @if (canDevices) { <a href="/devices">Xử lý</a> }
+            </div>
+        }
+        @if (canOrderMetric)
+        {
+            <div class="attention">
+                <span class="notice-icon blue-bg">↗</span>
+                <div><strong>@data.OpenOrders.ToString("N0") đơn hàng đang xử lý</strong><p>Chờ điều phối kỹ thuật, lắp đặt hoặc nghiệm thu hoàn tất.</p></div>
+                @if (canOrders) { <a href="/sales-orders">Xử lý</a> }
+            </div>
+        }
+        @if (canProducts)
+        {
+            <div class="attention">
+                <span class="notice-icon green-bg">▣</span>
+                <div><strong>@data.Customers.ToString("N0") khách hàng / @data.Products.ToString("N0") sản phẩm</strong><p>Danh mục đối tác, sản phẩm và bảng giá theo nhóm.</p></div>
+                @if (canCustomers) { <a href="/catalog/customers">Xem</a> }
+            </div>
+        }
+    </section>
 </div>
-<section class="panel"><div class="panel-head"><div><h2>Đi nhanh đến nghiệp vụ</h2><p>Quản lý dữ liệu và nghiệp vụ</p></div></div>
-<div class="quick-grid">
- @if(canInput){<a href="/catalog/product-groups"><AppIcon Name="settings" Size="23" /><strong>Danh mục đầu vào</strong><span>NCC, SP, kho, KH, giá và chương trình</span></a>}
- @if(canProducts){<a href="/products"><AppIcon Name="box" Size="23" /><strong>Sản phẩm</strong><span>Danh mục mã hàng và giá vốn</span></a><a href="/catalog/product-groups"><AppIcon Name="box" Size="23" /><strong>Nhóm sản phẩm</strong><span>Mỗi sản phẩm thuộc một nhóm</span></a>}
- @if(canInventory){<a href="/catalog/warehouses"><AppIcon Name="warehouse" Size="23" /><strong>Danh sách kho</strong><span>Quản lý kho và địa chỉ</span></a>}
- @if(canOrders){<a href="/sales-orders"><AppIcon Name="file" Size="23" /><strong>Đơn hàng</strong><span>Duyệt, điều phối và hoàn tất</span></a>}
- @if(canCustomers){<a href="/catalog/customers"><AppIcon Name="box" Size="23" /><strong>Khách hàng & nhóm giá</strong><span>Nhóm khách và bảng giá</span></a>}
- @if(canProducts){<a href="/catalog/suppliers"><AppIcon Name="box" Size="23" /><strong>Nhà cung cấp</strong><span>Danh sách đối tác nhập hàng</span></a>}
- @if(canDevices){<a href="/devices"><AppIcon Name="device" Size="23" /><strong>Gia hạn thiết bị</strong><span>Ngày hết hạn và nguồn gia hạn</span></a>}
-</div></section>
+
 @code {
- private DashboardVm data = new(0,0,0,0,0,0,0,0,0,0,0);
- private long profit;
- private bool canFinance,canReports,canProducts,canInventory,canOrders,canDevices,canCustomers,canInput;
- private bool canRevenue,canProfit,canDebt,canStock,canOrderMetric,canActiveMetric,canRenewMetric;
- protected override async Task OnInitializedAsync()
- {
-   canFinance=await Gate.CanAsync(Permissions.FinanceView);
-   canReports=await Gate.CanAsync(Permissions.ReportsView);
-   canProducts=await Gate.CanAsync(Permissions.ProductsView);
-   canInput=await Gate.CanAsync(Permissions.MasterDataManage);
-   canInventory=await Gate.CanAsync(Permissions.InventoryView);
-   canOrders=await Gate.CanAsync(Permissions.OrdersView);
-   canDevices=await Gate.CanAsync(Permissions.DevicesView);
-   canCustomers=await Gate.CanAsync(Permissions.CustomersView);
-   canRevenue=await Gate.CanAsync(Permissions.DashboardRevenue);
-   canProfit=await Gate.CanAsync(Permissions.DashboardProfit);
-   canDebt=await Gate.CanAsync(Permissions.DashboardDebt);
-   canStock=await Gate.CanAsync(Permissions.DashboardStock);
-   canOrderMetric=await Gate.CanAsync(Permissions.DashboardOrders);
-   canActiveMetric=await Gate.CanAsync(Permissions.DashboardDevices);
-   canRenewMetric=await Gate.CanAsync(Permissions.DashboardRenewals);
-   data=Db.Dashboard();if(canProfit)profit=Db.ApproxGrossProfit();
- }
- private string Money(long v)=>v.ToString("N0")+" ₫";
- private double Percent(long v)=>Math.Round(100.0*v/Math.Max(1,data.Stock+data.Consigned+data.Active),0);
+    private sealed record DonutSlice(string Label, long Value, string Color, string Meta);
+
+    private DashboardVm data = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    private ExecutiveDashboardVm exec = new(
+        [], DateTime.Today.Year, null, $"Cả năm {DateTime.Today.Year}", DateTime.Today.Year,
+        [], [], 0, 0, 0, 0, 0, 0, 0, 0, 0, [],
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, [], []);
+
+    private int? selectedYear = DateTime.Today.Year;
+    private int? selectedMonth;
+    private string revenueViewMode = "MONTH";
+    private bool custShareByAmount;
+    private string reasonChartMode = "OUTCOME";
+
+    private bool canFinance, canReports, canProducts, canInventory, canOrders, canDevices, canCustomers, canInput;
+    private bool canRevenue, canProfit, canDebt, canStock, canOrderMetric, canActiveMetric, canRenewMetric;
+
+    private bool IsPresetThisMonth => selectedYear == DateTime.Today.Year && selectedMonth == DateTime.Today.Month;
+    private bool IsPresetLastMonth
+    {
+        get
+        {
+            var prev = DateTime.Today.AddMonths(-1);
+            return selectedYear == prev.Year && selectedMonth == prev.Month;
+        }
+    }
+    private bool IsPresetThisYear => selectedYear == DateTime.Today.Year && !selectedMonth.HasValue;
+
+    protected override async Task OnInitializedAsync()
+    {
+        canFinance = await Gate.CanAsync(Permissions.FinanceView);
+        canReports = await Gate.CanAsync(Permissions.ReportsView);
+        canProducts = await Gate.CanAsync(Permissions.ProductsView);
+        canInput = await Gate.CanAsync(Permissions.MasterDataManage);
+        canInventory = await Gate.CanAsync(Permissions.InventoryView);
+        canOrders = await Gate.CanAsync(Permissions.OrdersView);
+        canDevices = await Gate.CanAsync(Permissions.DevicesView);
+        canCustomers = await Gate.CanAsync(Permissions.CustomersView);
+        canRevenue = await Gate.CanAsync(Permissions.DashboardRevenue);
+        canProfit = await Gate.CanAsync(Permissions.DashboardProfit);
+        canDebt = await Gate.CanAsync(Permissions.DashboardDebt);
+        canStock = await Gate.CanAsync(Permissions.DashboardStock);
+        canOrderMetric = await Gate.CanAsync(Permissions.DashboardOrders);
+        canActiveMetric = await Gate.CanAsync(Permissions.DashboardDevices);
+        canRenewMetric = await Gate.CanAsync(Permissions.DashboardRenewals);
+
+        ReloadDashboard();
+    }
+
+    private void ReloadDashboard()
+    {
+        data = Db.Dashboard();
+        exec = Db.ExecutiveDashboard(selectedYear, selectedMonth);
+        if (exec.CancelledRenewalDevices > 0 && reasonChartMode == "OUTCOME")
+        {
+            // Giữ chế độ hiện tại, cho phép người dùng chuyển linh hoạt giữa % Gia hạn & % Lý do hủy
+        }
+    }
+
+    private void OnYearChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        if (string.Equals(raw, "ALL", StringComparison.OrdinalIgnoreCase) || !int.TryParse(raw, out var y))
+        {
+            selectedYear = null;
+            selectedMonth = null;
+            revenueViewMode = "YEAR";
+        }
+        else
+        {
+            selectedYear = y;
+            revenueViewMode = "MONTH";
+        }
+        ReloadDashboard();
+    }
+
+    private void OnMonthChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        selectedMonth = int.TryParse(raw, out var m) && m is >= 1 and <= 12 ? m : null;
+        ReloadDashboard();
+    }
+
+    private void SelectThisMonth()
+    {
+        selectedYear = DateTime.Today.Year;
+        selectedMonth = DateTime.Today.Month;
+        revenueViewMode = "MONTH";
+        ReloadDashboard();
+    }
+
+    private void SelectLastMonth()
+    {
+        var prev = DateTime.Today.AddMonths(-1);
+        selectedYear = prev.Year;
+        selectedMonth = prev.Month;
+        revenueViewMode = "MONTH";
+        ReloadDashboard();
+    }
+
+    private void SelectThisYear()
+    {
+        selectedYear = DateTime.Today.Year;
+        selectedMonth = null;
+        revenueViewMode = "MONTH";
+        ReloadDashboard();
+    }
+
+    private void SelectAllTime()
+    {
+        selectedYear = null;
+        selectedMonth = null;
+        revenueViewMode = "YEAR";
+        ReloadDashboard();
+    }
+
+    private void ToggleChartPointFilter(DashboardPeriodPointVm pt)
+    {
+        if (pt.Month.HasValue)
+        {
+            if (selectedYear == pt.Year && selectedMonth == pt.Month)
+            {
+                selectedMonth = null;
+            }
+            else
+            {
+                selectedYear = pt.Year;
+                selectedMonth = pt.Month;
+            }
+        }
+        else
+        {
+            if (selectedYear == pt.Year && !selectedMonth.HasValue)
+            {
+                selectedYear = null;
+            }
+            else
+            {
+                selectedYear = pt.Year;
+                selectedMonth = null;
+            }
+        }
+        ReloadDashboard();
+    }
+
+    private RenderFragment RenderDonutSvg(IReadOnlyList<DonutSlice> slices, string centerTop, string centerSub) => __builder =>
+    {
+        const double r = 64.0;
+        var circ = 2.0 * Math.PI * r;
+        var positiveSlices = slices.Where(s => s.Value > 0).ToList();
+        var sumVal = positiveSlices.Sum(s => s.Value);
+
+        <div class="dash-donut-box">
+            <svg viewBox="0 0 180 180" class="dash-donut-svg" role="img" aria-label="@centerSub">
+                <circle cx="90" cy="90" r="64" fill="none" stroke="#e2e8f0" stroke-width="24" />
+                @if (sumVal > 0)
+                {
+                    double accLen = 0;
+                    foreach (var s in positiveSlices)
+                    {
+                        var segLen = circ * s.Value / sumVal;
+                        var dashVal = Math.Max(0.5, segLen - (positiveSlices.Count > 1 ? 1.4 : 0.0));
+                        var gapVal = Math.Max(0.0, circ - dashVal);
+                        var dashArray = $"{F(dashVal)} {F(gapVal)}";
+                        var dashOffset = F(-accLen);
+                        var pct = Math.Round(100.0 * s.Value / sumVal, 1);
+                        <circle cx="90" cy="90" r="64"
+                                fill="none"
+                                stroke="@s.Color"
+                                stroke-width="24"
+                                stroke-dasharray="@dashArray"
+                                stroke-dashoffset="@dashOffset">
+                            <title>@($"{s.Label}: {s.Meta} ({PctText(pct)})")</title>
+                        </circle>
+                        accLen += segLen;
+                    }
+                }
+            </svg>
+            <div class="dash-donut-center">
+                <strong>@centerTop</strong>
+                <small>@centerSub</small>
+            </div>
+        </div>
+    };
+
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+    private static string CssPx(double px) => $"{px.ToString("0.#", CultureInfo.InvariantCulture)}px";
+    private static string PctText(double pct) => $"{pct.ToString("0.#", CultureInfo.GetCultureInfo("vi-VN"))}%";
+    private static string Money(long v) => $"{v:N0} ₫";
+
+    private static string ShortMoney(long v)
+    {
+        var abs = Math.Abs(v);
+        var sign = v < 0 ? "-" : "";
+        if (abs >= 1_000_000_000)
+            return $"{sign}{(abs / 1_000_000_000.0).ToString("0.##", CultureInfo.GetCultureInfo("vi-VN"))} tỷ";
+        if (abs >= 1_000_000)
+            return $"{sign}{(abs / 1_000_000.0).ToString("0.#", CultureInfo.GetCultureInfo("vi-VN"))} tr";
+        return $"{v:N0} ₫";
+    }
+
+    private static string CompactMoney(long v)
+    {
+        var abs = Math.Abs(v);
+        var sign = v < 0 ? "-" : "";
+        if (abs >= 1_000_000_000)
+            return $"{sign}{(abs / 1_000_000_000.0).ToString("0.##", CultureInfo.GetCultureInfo("vi-VN"))} tỷ";
+        if (abs >= 1_000_000)
+            return $"{sign}{(abs / 1_000_000.0).ToString("0.#", CultureInfo.GetCultureInfo("vi-VN"))}tr";
+        if (abs >= 1_000)
+            return $"{sign}{(abs / 1_000.0).ToString("0", CultureInfo.GetCultureInfo("vi-VN"))}k";
+        return $"{v:N0}";
+    }
+
+    private double Percent(long v) => Math.Round(100.0 * v / Math.Max(1, data.Stock + data.Consigned + data.Active), 0);
 }

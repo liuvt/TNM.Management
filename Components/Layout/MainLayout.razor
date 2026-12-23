@@ -20,10 +20,17 @@
         <nav class="sidebar-nav" aria-label="Menu nghiệp vụ">
             <AuthorizeView Context="nav">
                 <Authorized>
-                    @if (Accounts.HasPermission(nav.User, Permissions.DashboardView))
+                    @if (Accounts.HasPermission(nav.User, Permissions.DashboardView) || Accounts.HasPermission(nav.User, Permissions.ReportsView))
                     {
                         <div class="nav-heading">Tổng quan</div>
-                        <NavLink href="/" Match="NavLinkMatch.All"><AppIcon Name="dashboard" /> <span>Bảng điều hành</span></NavLink>
+                        @if (Accounts.HasPermission(nav.User, Permissions.DashboardView))
+                        {
+                            <NavLink href="/" Match="NavLinkMatch.All"><AppIcon Name="dashboard" /> <span>Bảng điều hành</span></NavLink>
+                        }
+                        @if (Accounts.HasPermission(nav.User, Permissions.ReportsView))
+                        {
+                            <NavLink href="/reports"><AppIcon Name="chart" /> <span>Báo cáo tổng hợp</span></NavLink>
+                        }
                     }
                     <div class="nav-heading">Kinh doanh</div>
                     @if (Accounts.HasPermission(nav.User, Permissions.ProductsView))
@@ -92,14 +99,9 @@
                     @if (Accounts.HasPermission(nav.User, Permissions.InventoryWarranty)) { <NavLink href="/warranties"><AppIcon Name="wrench" /> <span>Bảo hành</span></NavLink> }
                     @if (Accounts.HasPermission(nav.User, Permissions.FinanceView))
                     {
-                        <div class="nav-heading">Tài chính & báo cáo</div>
+                        <div class="nav-heading">Tài chính</div>
                         <NavLink href="/finance"><AppIcon Name="wallet" /> <span>Công nợ & thanh toán</span></NavLink>
                         <NavLink href="/expenses"><AppIcon Name="receipt" /> <span>Quản lý Thu/Chi</span></NavLink>
-                    }
-                    @if (Accounts.HasPermission(nav.User, Permissions.ReportsView))
-                    {
-                        <div class="nav-heading">Hoạt động</div>
-                        <NavLink href="/reports"><AppIcon Name="chart" /> <span>Báo cáo tổng hợp</span></NavLink>
                     }
                     <div class="nav-heading">Thiết lập</div>
                     @if (Accounts.HasPermission(nav.User, Permissions.UsersView)) { <NavLink href="/admin/users"><AppIcon Name="shield" /> <span>Tài khoản & quyền</span></NavLink> }

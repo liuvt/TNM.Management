@@ -1974,6 +1974,22 @@ public static class FlowTester
                 v7Orders.SoftDeleteOrder(ownerId, autoClearRenOrdId);
                 db.SoftDeleteDeviceActivation(expActId, ownerId);
 
+                // 10) Kiểm thử Bảng điều hành tổng quan mới (Doanh thu Tháng/Năm, Tỉ lệ gia hạn KH & Lý do hủy, Giá vốn & Lãi ròng, Tổng tiền KH & NCC):
+                var execAll = db.ExecutiveDashboard(null, null);
+                var execYear = db.ExecutiveDashboard(DateTime.Today.Year, null);
+                var execMonth = db.ExecutiveDashboard(DateTime.Today.Year, DateTime.Today.Month);
+                Assert(execYear.MonthlySeries.Count == 12
+                       && execAll.YearlySeries.Count >= 1
+                       && execAll.TotalRevenueVnd == execAll.SaleRevenueVnd + execAll.RenewalRevenueVnd
+                       && execAll.TotalCostsVnd == execAll.TotalCogsVnd + execAll.OperatingExpenseVnd
+                       && execAll.NetProfitVnd == execAll.TotalRevenueVnd - execAll.TotalCostsVnd
+                       && execAll.CustomerOrderCount > 0 && execAll.CustomerTotalVnd == execAll.TotalRevenueVnd
+                       && execAll.SupplierOrderCount > 0 && execAll.SupplierTotalVnd > 0
+                       && execAll.CustomerRenewalShares.Count > 0
+                       && execAll.CancelReasonShares.Count >= 6
+                       && execMonth.SelectedYear == DateTime.Today.Year && execMonth.SelectedMonth == DateTime.Today.Month,
+                    $"ExecutiveDashboard không khớp công thức: Rev={execAll.TotalRevenueVnd}, Cogs={execAll.TotalCogsVnd}, OpEx={execAll.OperatingExpenseVnd}, Net={execAll.NetProfitVnd}, CustOrd={execAll.CustomerOrderCount}, SupOrd={execAll.SupplierOrderCount}");
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

@@ -1055,14 +1055,507 @@ public sealed class DemoDb
           K("SELECT COUNT(*) FROM customers WHERE deleted_at IS NULL"),
           K("SELECT COUNT(*) FROM stock_units WHERE status='IN_STOCK' AND deleted_at IS NULL"),
           K("SELECT COUNT(*) FROM stock_units WHERE status='CONSIGNED' AND deleted_at IS NULL"),
-          K("SELECT COUNT(*) FROM activations WHERE status='ACTIVE' AND COALESCE(is_pre_declared,0)=0 AND deleted_at IS NULL AND date(expires_at)>=date('now')"),
-          K("SELECT COUNT(*) FROM activations WHERE status='ACTIVE' AND COALESCE(is_pre_declared,0)=0 AND deleted_at IS NULL AND date(expires_at) BETWEEN date('now') AND date('now','+30 days')"),
+          K("SELECT COUNT(*) FROM activations WHERE status='ACTIVE' AND COALESCE(is_pre_declared,0)=0 AND COALESCE(is_renewal_cancelled,0)=0 AND deleted_at IS NULL AND date(expires_at)>=date('now')"),
+          K("SELECT COUNT(*) FROM activations WHERE status='ACTIVE' AND COALESCE(is_pre_declared,0)=0 AND COALESCE(is_renewal_cancelled,0)=0 AND deleted_at IS NULL AND date(expires_at) BETWEEN date('now') AND date('now','+30 days')"),
           K("SELECT COUNT(*) FROM v7_orders WHERE status IN ('PENDING','APPROVED','DISPATCHED','REPORTED') AND deleted_at IS NULL"),
           K("SELECT COALESCE(SUM(CASE WHEN i.status='PAID' THEN 0 ELSE i.amount_vnd-COALESCE(i.offset_vnd,0)-COALESCE(p.paid,0) END),0) FROM invoices i LEFT JOIN (SELECT invoice_id,SUM(allocated_vnd) paid FROM payment_allocations WHERE deleted_at IS NULL GROUP BY invoice_id) p ON p.invoice_id=i.id WHERE i.deleted_at IS NULL AND i.status!='VOID' AND i.invoice_type IN ('SALE','RENEWAL')"),
           K("SELECT COALESCE(SUM(amount_vnd),0) FROM invoices WHERE deleted_at IS NULL AND invoice_type IN ('SALE','RENEWAL') AND status!='VOID'"),
           K("SELECT COALESCE(SUM(pa.allocated_vnd),0) FROM payment_allocations pa JOIN payments p ON p.id=pa.payment_id WHERE p.deleted_at IS NULL AND pa.deleted_at IS NULL AND p.direction='IN'"),
           K("SELECT COALESCE(SUM(amount_vnd),0) FROM invoices WHERE deleted_at IS NULL AND invoice_type='RENEWAL' AND status!='VOID'")
         );
+    }
+
+    public ExecutiveDashboardVm ExecutiveDashboard(int? year = null, int? month = null)
+    {
+        using var c = Open();
+        var today = DateTime.Today;
+
+        static bool TryParseYm(string? raw, out int y, out int m)
+        {
+            y = 0;
+            m = 0;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            var s = raw.Trim();
+            if (s.Length >= 7 && s[4] == '-'
+                && int.TryParse(s[..4], out y)
+                && int.TryParse(s.Substring(5, 2), out m)
+                && y is >= 2000 and <= 2100
+                && m is >= 1 and <= 12)
+            {
+                return true;
+            }
+            if (DateTime.TryParse(s, out var dt))
+            {
+                y = dt.Year;
+                m = dt.Month;
+                return true;
+            }
+            return false;
+        }
+
+        // 1. Nạp danh sách chứng từ Hóa đơn (SALE, RENEWAL, PURCHASE, SUPPLIER, SERVICE, COMMISSION) kèm Đã thu/chi & Giá vốn hàng bán (Giá nhập)
+        var invRows = Query(c, @"
+            SELECT i.id,
+                   i.invoice_no,
+                   i.invoice_type,
+                   COALESCE(NULLIF(i.issued_at,''), i.created_at) AS eff_date,
+                   i.amount_vnd,
+                   CASE WHEN i.status='PAID' THEN i.amount_vnd
+                        ELSE MIN(i.amount_vnd, COALESCE(i.offset_vnd,0) + COALESCE(pa.paid_vnd,0))
+                   END AS settled_vnd,
+                   CASE
+                     WHEN i.invoice_type = 'SALE' THEN
+                       CASE
+                         WHEN i.v7_order_id IS NOT NULL THEN
+                           COALESCE(
+                             NULLIF((SELECT SUM(l.unit_cost_snapshot_vnd * CASE WHEN l.quantity > 0 THEN l.quantity ELSE 1 END)
+                                     FROM v7_order_lines l WHERE l.order_id = i.v7_order_id AND l.deleted_at IS NULL), 0),
+                             (SELECT COALESCE(o.unit_cost_snapshot_vnd, 0) FROM v7_orders o WHERE o.id = i.v7_order_id AND o.deleted_at IS NULL),
+                             0
+                           )
+                         ELSE
+                           COALESCE(
+                             (SELECT SUM(il.quantity * COALESCE(
+                                       NULLIF(p.base_cost_vnd, 0),
+                                       (SELECT gp.unit_cost_vnd FROM v7_supplier_group_prices gp
+                                        WHERE gp.product_id = p.id AND gp.deleted_at IS NULL AND gp.unit_cost_vnd > 0
+                                        ORDER BY gp.effective_from DESC, gp.id DESC LIMIT 1),
+                                       0))
+                              FROM invoice_lines il
+                              LEFT JOIN products p ON p.id = il.product_id
+                              WHERE il.invoice_id = i.id AND il.deleted_at IS NULL),
+                             0
+                           )
+                       END
+                     WHEN i.invoice_type = 'RENEWAL' THEN
+                       CASE
+                         WHEN i.v7_order_id IS NOT NULL THEN
+                           COALESCE(
+                             NULLIF((SELECT SUM(pi.amount_vnd) FROM invoices pi
+                                     WHERE pi.v7_order_id = i.v7_order_id
+                                       AND pi.invoice_type IN ('PURCHASE','SUPPLIER')
+                                       AND pi.deleted_at IS NULL AND pi.status != 'VOID'), 0),
+                             NULLIF((SELECT SUM(COALESCE(r.renewal_cost_vnd, 0)) FROM renewals r
+                                     WHERE r.v7_order_id = i.v7_order_id AND r.deleted_at IS NULL), 0),
+                             (SELECT COALESCE(SUM(l.unit_cost_snapshot_vnd * CASE WHEN l.quantity > 0 THEN l.quantity ELSE 1 END), 0)
+                              FROM v7_order_lines l WHERE l.order_id = i.v7_order_id AND l.deleted_at IS NULL),
+                             0
+                           )
+                         WHEN i.renewal_id IS NOT NULL THEN
+                           COALESCE((SELECT r.renewal_cost_vnd FROM renewals r WHERE r.id = i.renewal_id AND r.deleted_at IS NULL), 0)
+                         ELSE 0
+                       END
+                     ELSE 0
+                   END AS cogs_vnd
+            FROM invoices i
+            LEFT JOIN (
+                SELECT invoice_id, SUM(allocated_vnd) AS paid_vnd
+                FROM payment_allocations
+                WHERE deleted_at IS NULL
+                GROUP BY invoice_id
+            ) pa ON pa.invoice_id = i.id
+            WHERE i.deleted_at IS NULL AND i.status != 'VOID'",
+            r =>
+            {
+                var dtStr = S(r, 3);
+                var ok = TryParseYm(dtStr, out var y, out var m);
+                return (
+                    Id: L(r, 0),
+                    No: S(r, 1),
+                    Type: S(r, 2),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    Amount: L(r, 4),
+                    Settled: Math.Max(0, L(r, 5)),
+                    Cogs: Math.Max(0, L(r, 6))
+                );
+            });
+
+        // 2. Nạp các phiếu chi vận hành trực tiếp (không phân bổ vào hóa đơn NCC, loại trừ CHI_NCC & CHI_GIA_HAN_DINH_VI vì đã nằm trong Giá vốn hàng bán)
+        var directOutRows = Query(c, @"
+            SELECT COALESCE(ec.code, 'CHI_KHAC') AS cat_code,
+                   COALESCE(ec.name, 'Chi phí vận hành khác') AS cat_name,
+                   COALESCE(NULLIF(p.paid_at,''), p.created_at) AS eff_date,
+                   p.amount_vnd
+            FROM payments p
+            LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
+            WHERE p.deleted_at IS NULL
+              AND p.direction = 'OUT'
+              AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.deleted_at IS NULL)
+              AND COALESCE(ec.code, '') NOT IN ('CHI_NCC', 'CHI_GIA_HAN_DINH_VI')",
+            r =>
+            {
+                var ok = TryParseYm(S(r, 2), out var y, out var m);
+                return (
+                    Code: S(r, 0),
+                    Name: S(r, 1),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    Amount: Math.Max(0, L(r, 3))
+                );
+            });
+
+        var yearSet = new HashSet<int> { today.Year };
+        foreach (var row in invRows) yearSet.Add(row.Year);
+        foreach (var row in directOutRows) yearSet.Add(row.Year);
+        if (year.HasValue) yearSet.Add(year.Value);
+        var availableYears = yearSet.OrderByDescending(y => y).ToList();
+
+        var effMonth = (year.HasValue && month is >= 1 and <= 12) ? month : null;
+        var chartYear = year ?? today.Year;
+        var periodLabel = !year.HasValue
+            ? "Toàn thời gian (Lũy kế)"
+            : effMonth.HasValue
+                ? $"Tháng {effMonth.Value:00}/{year.Value}"
+                : $"Cả năm {year.Value} (12 tháng)";
+
+        bool InPeriod(int y, int m) =>
+            (!year.HasValue || y == year.Value) && (!effMonth.HasValue || m == effMonth.Value);
+
+        // Helper tính chi phí vận hành cho 1 tập hóa đơn & phiếu chi (chống cộng trùng Công lắp SERVICE invoice với phiếu chi lẻ CHI_CONG_LAP, và COMMISSION invoice với CHI_HOA_HONG)
+        static (long TotalOpEx, List<(string Code, string Name, long Amount)> Items) CalcOperatingExpenses(
+            IEnumerable<(long Id, string No, string Type, int Year, int Month, long Amount, long Settled, long Cogs)> invSubset,
+            IEnumerable<(string Code, string Name, int Year, int Month, long Amount)> outSubset)
+        {
+            var invList = invSubset as IReadOnlyList<(long Id, string No, string Type, int Year, int Month, long Amount, long Settled, long Cogs)> ?? invSubset.ToList();
+            var outList = outSubset as IReadOnlyList<(string Code, string Name, int Year, int Month, long Amount)> ?? outSubset.ToList();
+
+            // Tính theo từng tháng để chống trùng Công lắp / Hoa hồng trong từng kỳ
+            var ymKeys = invList.Select(x => (x.Year, x.Month))
+                .Concat(outList.Select(x => (x.Year, x.Month)))
+                .Distinct()
+                .ToList();
+
+            long totalTechFee = 0;
+            long totalCommFee = 0;
+            foreach (var (yy, mm) in ymKeys)
+            {
+                var srvInv = invList.Where(x => x.Year == yy && x.Month == mm && x.Type == "SERVICE").Sum(x => x.Amount);
+                var srvCash = outList.Where(x => x.Year == yy && x.Month == mm && x.Code == "CHI_CONG_LAP").Sum(x => x.Amount);
+                totalTechFee += Math.Max(srvInv, srvCash);
+
+                var comInv = invList.Where(x => x.Year == yy && x.Month == mm && x.Type == "COMMISSION").Sum(x => x.Amount);
+                var comCash = outList.Where(x => x.Year == yy && x.Month == mm && x.Code == "CHI_HOA_HONG").Sum(x => x.Amount);
+                totalCommFee += Math.Max(comInv, comCash);
+            }
+
+            var bucket = new Dictionary<string, (string Name, long Amount)>(StringComparer.OrdinalIgnoreCase);
+            if (totalTechFee > 0)
+                bucket["CONG_KY_THUAT"] = ("Công kỹ thuật lắp đặt", totalTechFee);
+            if (totalCommFee > 0)
+                bucket["HOA_HONG_NVBH"] = ("Hoa hồng Nhân viên bán hàng", totalCommFee);
+
+            foreach (var o in outList)
+            {
+                if (o.Code is "CHI_CONG_LAP" or "CHI_HOA_HONG" || o.Amount <= 0)
+                    continue;
+                if (bucket.TryGetValue(o.Code, out var cur))
+                    bucket[o.Code] = (cur.Name, cur.Amount + o.Amount);
+                else
+                    bucket[o.Code] = (o.Name, o.Amount);
+            }
+
+            var items = bucket
+                .Select(kv => (Code: kv.Key, kv.Value.Name, kv.Value.Amount))
+                .OrderByDescending(x => x.Amount)
+                .ToList();
+            return (items.Sum(x => x.Amount), items);
+        }
+
+        DashboardPeriodPointVm BuildPoint(string key, string label, int y, int? m,
+            IEnumerable<(long Id, string No, string Type, int Year, int Month, long Amount, long Settled, long Cogs)> invSub,
+            IEnumerable<(string Code, string Name, int Year, int Month, long Amount)> outSub)
+        {
+            var invs = invSub.ToList();
+            var outs = outSub.ToList();
+            var custInvs = invs.Where(x => x.Type is "SALE" or "RENEWAL").ToList();
+            var supInvs = invs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").ToList();
+            var saleRev = custInvs.Where(x => x.Type == "SALE").Sum(x => x.Amount);
+            var renRev = custInvs.Where(x => x.Type == "RENEWAL").Sum(x => x.Amount);
+            var totRev = saleRev + renRev;
+            var rec = custInvs.Sum(x => x.Settled);
+            var cogs = custInvs.Sum(x => x.Cogs);
+            var (opEx, _) = CalcOperatingExpenses(invs, outs);
+            return new DashboardPeriodPointVm(
+                key, label, y, m,
+                custInvs.Count,
+                saleRev, renRev, totRev, rec,
+                cogs, opEx, totRev - cogs - opEx,
+                supInvs.Count,
+                supInvs.Sum(x => x.Amount));
+        }
+
+        var monthlySeries = Enumerable.Range(1, 12)
+            .Select(m => BuildPoint(
+                $"{chartYear:0000}-{m:00}",
+                $"T{m:00}",
+                chartYear,
+                m,
+                invRows.Where(x => x.Year == chartYear && x.Month == m),
+                directOutRows.Where(x => x.Year == chartYear && x.Month == m)))
+            .ToList();
+
+        var yearlySeries = availableYears
+            .OrderBy(y => y)
+            .Select(y => BuildPoint(
+                $"{y:0000}",
+                $"Năm {y}",
+                y,
+                null,
+                invRows.Where(x => x.Year == y),
+                directOutRows.Where(x => x.Year == y)))
+            .ToList();
+
+        // 3. Tổng hợp số liệu tài chính & KH/NCC cho Kỳ đang chọn
+        var periodInvs = invRows.Where(x => InPeriod(x.Year, x.Month)).ToList();
+        var periodOuts = directOutRows.Where(x => InPeriod(x.Year, x.Month)).ToList();
+
+        var periodCustInvs = periodInvs.Where(x => x.Type is "SALE" or "RENEWAL").ToList();
+        var periodSaleInvs = periodCustInvs.Where(x => x.Type == "SALE").ToList();
+        var periodRenInvs = periodCustInvs.Where(x => x.Type == "RENEWAL").ToList();
+        var periodSupInvs = periodInvs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").ToList();
+
+        var saleRevPeriod = periodSaleInvs.Sum(x => x.Amount);
+        var renRevPeriod = periodRenInvs.Sum(x => x.Amount);
+        var totalRevPeriod = saleRevPeriod + renRevPeriod;
+
+        var saleCogsPeriod = periodSaleInvs.Sum(x => x.Cogs);
+        var renCogsPeriod = periodRenInvs.Sum(x => x.Cogs);
+        var totalCogsPeriod = saleCogsPeriod + renCogsPeriod;
+
+        var (opExPeriod, opExRawItems) = CalcOperatingExpenses(periodInvs, periodOuts);
+        var totalCostsPeriod = totalCogsPeriod + opExPeriod;
+        var netProfitPeriod = totalRevPeriod - totalCostsPeriod;
+
+        var opExSlices = opExRawItems
+            .Select(x => new DashboardCostSliceVm(
+                x.Code,
+                x.Name,
+                x.Amount,
+                totalRevPeriod > 0 ? Math.Round(100.0 * x.Amount / totalRevPeriod, 1) : 0))
+            .ToList();
+
+        var custPaidPeriod = periodCustInvs.Sum(x => x.Settled);
+        var custBalPeriod = Math.Max(0, totalRevPeriod - custPaidPeriod);
+
+        var supTotalPeriod = periodSupInvs.Sum(x => x.Amount);
+        var supPaidPeriod = periodSupInvs.Sum(x => x.Settled);
+        var supBalPeriod = Math.Max(0, supTotalPeriod - supPaidPeriod);
+        var supRenOrPartnerCnt = periodSupInvs.Count(x =>
+            x.No.StartsWith("GNCC-", StringComparison.OrdinalIgnoreCase) ||
+            x.No.StartsWith("LNCC-", StringComparison.OrdinalIgnoreCase));
+        var supPurchaseCnt = periodSupInvs.Count - supRenOrPartnerCnt;
+
+        // 4. Tổng tỉ lệ Thiết bị & Gia hạn / Lý do hủy gia hạn
+        var devRows = Query(c, @"
+            SELECT a.id,
+                   a.customer_id,
+                   a.expires_at,
+                   a.status,
+                   COALESCE(a.is_pre_declared, 0),
+                   COALESCE(a.is_renewal_cancelled, 0),
+                   COALESCE(a.cancel_reason_id, 0),
+                   COALESCE(a.cancel_reason, ''),
+                   COALESCE(a.renewal_count, 0)
+            FROM activations a
+            WHERE a.deleted_at IS NULL",
+            r => (
+                Id: L(r, 0),
+                CustomerId: L(r, 1),
+                ExpiresAt: S(r, 2),
+                Status: S(r, 3),
+                IsPre: L(r, 4) != 0,
+                IsCancelled: L(r, 5) != 0,
+                ReasonId: L(r, 6),
+                ReasonText: S(r, 7),
+                RenewalCount: L(r, 8)
+            ));
+
+        long preDeclaredCnt = 0, lockedCnt = 0, cancelledCnt = 0, activeOver30Cnt = 0, due30Cnt = 0, due10Cnt = 0, expiredCnt = 0, everRenewedCnt = 0;
+        foreach (var d in devRows)
+        {
+            if (d.IsPre)
+            {
+                preDeclaredCnt++;
+                continue;
+            }
+            if (d.RenewalCount > 0)
+                everRenewedCnt++;
+
+            if (d.IsCancelled)
+            {
+                cancelledCnt++;
+                continue;
+            }
+            if (string.Equals(d.Status, "DISABLED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(d.Status, "LOCKED", StringComparison.OrdinalIgnoreCase))
+            {
+                lockedCnt++;
+                continue;
+            }
+
+            var days = ExcelExporter.TryParseDeviceDate(d.ExpiresAt, out var expDt)
+                ? (expDt.Date - today).Days
+                : 0;
+            if (days < 0)
+            {
+                expiredCnt++;
+            }
+            else
+            {
+                if (days <= 10) due10Cnt++;
+                if (days <= 30) due30Cnt++;
+                else activeOver30Cnt++;
+            }
+        }
+        var totalManagedDevs = devRows.Count - preDeclaredCnt;
+
+        // 5. Tỉ lệ gia hạn theo Khách hàng (%)
+        var allRenewalRows = Query(c, @"
+            SELECT COALESCE(r.customer_id, a.customer_id) AS cust_id,
+                   COALESCE(NULLIF(cu.name,''), NULLIF(a.agency_name,''), 'Khách lẻ') AS cust_name,
+                   r.activation_id,
+                   r.amount_vnd,
+                   COALESCE(NULLIF(r.renewed_at,''), r.created_at) AS eff_date
+            FROM renewals r
+            JOIN activations a ON a.id = r.activation_id
+            LEFT JOIN customers cu ON cu.id = COALESCE(r.customer_id, a.customer_id)
+            WHERE r.deleted_at IS NULL AND a.deleted_at IS NULL",
+            r =>
+            {
+                var ok = TryParseYm(S(r, 4), out var y, out var m);
+                return (
+                    CustomerId: L(r, 0),
+                    CustomerName: S(r, 1),
+                    ActivationId: L(r, 2),
+                    Amount: Math.Max(0, L(r, 3)),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month
+                );
+            });
+
+        var periodRenewalRows = allRenewalRows.Where(x => InPeriod(x.Year, x.Month)).ToList();
+        var periodRenTurns = periodRenewalRows.Count;
+        var periodRenAmt = periodRenewalRows.Sum(x => x.Amount);
+
+        var usingAllTimeFallback = periodRenewalRows.Count == 0 && allRenewalRows.Count > 0;
+        var sourceRenewalForShare = usingAllTimeFallback ? allRenewalRows : periodRenewalRows;
+        var totalShareTurns = Math.Max(1, sourceRenewalForShare.Count);
+        var totalShareAmt = Math.Max(1L, sourceRenewalForShare.Sum(x => x.Amount));
+
+        var groupedCustRen = sourceRenewalForShare
+            .GroupBy(x => (x.CustomerId, Name: x.CustomerName.Trim()))
+            .Select(g => (
+                g.Key.CustomerId,
+                g.Key.Name,
+                Turns: (long)g.Count(),
+                Devs: (long)g.Select(z => z.ActivationId).Distinct().Count(),
+                Amt: g.Sum(z => z.Amount)
+            ))
+            .OrderByDescending(x => x.Turns)
+            .ThenByDescending(x => x.Amt)
+            .ToList();
+
+        var custShares = new List<DashboardCustomerRenewalShareVm>();
+        foreach (var item in groupedCustRen.Take(6))
+        {
+            custShares.Add(new DashboardCustomerRenewalShareVm(
+                item.CustomerId,
+                item.Name,
+                item.Turns,
+                item.Devs,
+                item.Amt,
+                Math.Round(100.0 * item.Turns / totalShareTurns, 1),
+                Math.Round(100.0 * item.Amt / totalShareAmt, 1)));
+        }
+        if (groupedCustRen.Count > 6)
+        {
+            var rest = groupedCustRen.Skip(6).ToList();
+            var restTurns = rest.Sum(x => x.Turns);
+            var restDevs = rest.Sum(x => x.Devs);
+            var restAmt = rest.Sum(x => x.Amt);
+            custShares.Add(new DashboardCustomerRenewalShareVm(
+                0,
+                $"Khách hàng khác ({rest.Count} đơn vị)",
+                restTurns,
+                restDevs,
+                restAmt,
+                Math.Round(100.0 * restTurns / totalShareTurns, 1),
+                Math.Round(100.0 * restAmt / totalShareAmt, 1)));
+        }
+
+        // 6. Tỉ lệ từng Lý do hủy gia hạn (%)
+        var definedReasons = RenewalCancelReasons(includeInactive: false);
+        var reasonMap = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dr in definedReasons)
+            reasonMap[dr.Name] = 0;
+
+        foreach (var cd in devRows.Where(x => !x.IsPre && x.IsCancelled))
+        {
+            var baseReason = string.IsNullOrWhiteSpace(cd.ReasonText)
+                ? "Chưa phân loại lý do"
+                : (cd.ReasonText.Contains(" — ", StringComparison.Ordinal)
+                    ? cd.ReasonText.Split(" — ", 2)[0].Trim()
+                    : cd.ReasonText.Trim());
+            reasonMap[baseReason] = reasonMap.TryGetValue(baseReason, out var curCnt) ? curCnt + 1 : 1;
+        }
+
+        var dueAndOutcomePool = Math.Max(1L, everRenewedCnt + expiredCnt + cancelledCnt);
+        var cancelDenom = Math.Max(1L, cancelledCnt);
+        var cancelReasonShares = reasonMap
+            .Select(kv => new DashboardReasonShareVm(
+                kv.Key,
+                kv.Value,
+                cancelledCnt > 0 ? Math.Round(100.0 * kv.Value / cancelDenom, 1) : 0,
+                Math.Round(100.0 * kv.Value / dueAndOutcomePool, 1)))
+            .OrderByDescending(x => x.DeviceCount)
+            .ThenBy(x => x.ReasonName)
+            .ToList();
+
+        return new ExecutiveDashboardVm(
+            AvailableYears: availableYears,
+            SelectedYear: year,
+            SelectedMonth: effMonth,
+            PeriodLabel: periodLabel,
+            ChartYear: chartYear,
+            MonthlySeries: monthlySeries,
+            YearlySeries: yearlySeries,
+            SaleRevenueVnd: saleRevPeriod,
+            RenewalRevenueVnd: renRevPeriod,
+            TotalRevenueVnd: totalRevPeriod,
+            SaleCogsVnd: saleCogsPeriod,
+            RenewalCogsVnd: renCogsPeriod,
+            TotalCogsVnd: totalCogsPeriod,
+            OperatingExpenseVnd: opExPeriod,
+            TotalCostsVnd: totalCostsPeriod,
+            NetProfitVnd: netProfitPeriod,
+            OperatingExpenseItems: opExSlices,
+            CustomerOrderCount: periodCustInvs.Count,
+            CustomerSaleOrderCount: periodSaleInvs.Count,
+            CustomerRenewalOrderCount: periodRenInvs.Count,
+            CustomerTotalVnd: totalRevPeriod,
+            CustomerPaidVnd: custPaidPeriod,
+            CustomerBalanceVnd: custBalPeriod,
+            SupplierOrderCount: periodSupInvs.Count,
+            SupplierPurchaseOrderCount: supPurchaseCnt,
+            SupplierRenewalOrPartnerCount: supRenOrPartnerCnt,
+            SupplierTotalVnd: supTotalPeriod,
+            SupplierPaidVnd: supPaidPeriod,
+            SupplierBalanceVnd: supBalPeriod,
+            TotalManagedDevices: totalManagedDevs,
+            ActiveOver30Devices: activeOver30Cnt,
+            Due30Devices: due30Cnt,
+            Due10Devices: due10Cnt,
+            ExpiredDevices: expiredCnt,
+            CancelledRenewalDevices: cancelledCnt,
+            LockedDevices: lockedCnt,
+            PreDeclaredDevices: preDeclaredCnt,
+            EverRenewedDevices: everRenewedCnt,
+            PeriodRenewalTurns: periodRenTurns,
+            PeriodRenewalAmountVnd: periodRenAmt,
+            CustomerSharesUsingAllTimeFallback: usingAllTimeFallback,
+            CustomerRenewalShares: custShares,
+            CancelReasonShares: cancelReasonShares);
     }
 
     public List<ProductVm> Products()

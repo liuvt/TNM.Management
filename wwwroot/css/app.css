@@ -503,3 +503,75 @@ th.th-sortable.is-sorted .th-sort-ind{opacity:1;color:#16a34a}
 tr.inv-summary-row{cursor:pointer;user-select:none;transition:background-color .12s ease}
 tr.inv-summary-row:hover td{background:#f0fdf4!important}
 tr.inv-summary-row.is-selected td{background:#dcfce7!important}
+
+/* ==================== EXECUTIVE DASHBOARD (BẢNG ĐIỀU HÀNH V7) ==================== */
+.dash-filter-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;background:#fff;border:1px solid #dce5df;border-radius:14px;box-shadow:0 2px 10px rgba(15,23,42,.03)}
+.dash-filter-left,.dash-filter-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dash-filter-select{padding:7px 12px;border-radius:9px;border:1px solid #cbd5e1;background:#f8fafc;font-size:13px;font-weight:700;color:#0f172a;min-width:165px}
+.dash-preset-chip{padding:6px 12px;border-radius:999px;border:1px solid #dce5df;background:#f8fafc;color:#334155;font-size:12px;font-weight:700;cursor:pointer;transition:all .14s ease}
+.dash-preset-chip:hover{border-color:#2b9348;color:#14532d;background:#f0fdf4}
+.dash-preset-chip.active{border-color:#2b9348;background:#2b9348;color:#fff;box-shadow:0 2px 8px rgba(43,147,72,.2)}
+
+.dash-kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.dash-kpi-card{background:#fff;border:1px solid #dce5df;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:5px;position:relative;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.03)}
+.dash-kpi-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:#2b9348}
+.dash-kpi-card.kpi-blue::before{background:#0284c7}
+.dash-kpi-card.kpi-amber::before{background:#f59e0b}
+.dash-kpi-card.kpi-green::before{background:#16a34a}
+.dash-kpi-card.kpi-red::before{background:#dc2626}
+.dash-kpi-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.8px;font-weight:750;color:#64748b;text-transform:uppercase;letter-spacing:.03em}
+.dash-kpi-val{font-size:1.38rem;font-weight:850;color:#0f172a;line-height:1.2}
+.dash-kpi-sub{font-size:12px;color:#475569;line-height:1.4}
+
+.dash-bar-chart-wrap{padding:14px 12px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:12px}
+.dash-bars-stage{display:grid;grid-template-columns:repeat(auto-fit,minmax(54px,1fr));gap:8px;align-items:end;height:228px;padding:24px 6px 6px;border-bottom:1.5px solid #cbd5e1}
+.dash-bar-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;cursor:pointer;padding:4px 3px;border-radius:8px;transition:background .14s ease}
+.dash-bar-col:hover{background:#eef6f0}
+.dash-bar-col.is-selected{background:#dcfce7;outline:1.5px solid #16a34a}
+.dash-bar-amt{font-size:10.5px;font-weight:800;color:#0f172a;margin-bottom:4px;white-space:nowrap}
+.dash-bar-stack{width:100%;max-width:38px;display:flex;flex-direction:column;justify-content:flex-end;border-radius:6px 6px 2px 2px;overflow:hidden;background:#e2e8f0;min-height:4px;box-shadow:0 1px 4px rgba(15,23,42,.08)}
+.dash-bar-seg-ren{background:linear-gradient(180deg,#22c55e,#15803d);width:100%;transition:height .25s ease}
+.dash-bar-seg-sale{background:linear-gradient(180deg,#38bdf8,#0284c7);width:100%;transition:height .25s ease}
+.dash-bar-lbl{font-size:11.5px;font-weight:800;color:#334155;margin-top:7px}
+.dash-bar-profit{font-size:10px;font-weight:700;margin-top:1px;white-space:nowrap}
+
+.dash-triple-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}
+.dash-dual-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:16px}
+.dash-chart-card{background:#fff;border:1px solid #dce5df;border-radius:15px;padding:16px;display:flex;flex-direction:column;gap:12px;box-shadow:0 2px 10px rgba(15,23,42,.03)}
+.dash-chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.dash-chart-head h3{margin:0;font-size:1rem;font-weight:820;color:#0f172a}
+.dash-chart-head p{margin:3px 0 0;font-size:12px;color:#64748b;line-height:1.4}
+
+.dash-donut-layout{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.dash-donut-box{position:relative;width:176px;height:176px;flex:none;margin:0 auto}
+.dash-donut-box.sm{width:136px;height:136px}
+.dash-donut-svg{width:100%;height:100%;transform:rotate(-90deg)}
+.dash-donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:18px;pointer-events:none}
+.dash-donut-center strong{font-size:1.15rem;font-weight:850;color:#0f172a;line-height:1.15}
+.dash-donut-center small{font-size:10.8px;font-weight:650;color:#64748b;margin-top:3px;line-height:1.25}
+
+.dash-legend-list{flex:1;min-width:190px;display:flex;flex-direction:column;gap:6px}
+.dash-legend-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:8px;background:#f8fafc;border:1px solid #eef2f6;font-size:12.2px}
+.dash-legend-left{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.dash-legend-dot{width:10px;height:10px;border-radius:3px;flex:none}
+.dash-legend-name{font-weight:680;color:#1e293b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dash-legend-right{display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none}
+.dash-legend-pct{display:inline-block;min-width:46px;text-align:right;font-weight:820;color:#0f172a;background:#fff;border:1px solid #e2e8f0;border-radius:6px;padding:1px 6px;font-size:11.5px}
+
+.dash-partner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.dash-partner-box{padding:13px 14px;border-radius:12px;border:1.5px solid #e2e8f0;background:#f8fafc;display:flex;flex-direction:column;gap:8px}
+.dash-partner-box.cust{background:#f0f9ff;border-color:#bae6fd}
+.dash-partner-box.supp{background:#fff7ed;border-color:#fed7aa}
+.dash-partner-metric{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:6px 10px;background:#fff;border-radius:8px;border:1px solid rgba(15,23,42,.06)}
+.dash-partner-metric span{font-size:12px;font-weight:700;color:#475569}
+.dash-partner-metric strong{font-size:1.05rem;font-weight:850;color:#0f172a}
+
+@media(max-width:1180px){
+  .dash-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dash-triple-grid{grid-template-columns:1fr}
+  .dash-dual-grid{grid-template-columns:1fr}
+}
+@media(max-width:680px){
+  .dash-kpi-grid{grid-template-columns:1fr}
+  .dash-partner-grid{grid-template-columns:1fr}
+}

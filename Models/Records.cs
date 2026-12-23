@@ -4,6 +4,91 @@ namespace TNM.Management.Models;
 
 public record DashboardVm(long Products, long Customers, long Stock, long Consigned, long Active, long Due30,
     long OpenOrders, long Unpaid, long Revenue, long Received, long RenewalRevenue);
+
+public record DashboardPeriodPointVm(
+    string Key,
+    string Label,
+    int Year,
+    int? Month,
+    long OrderCount,
+    long SaleRevenueVnd,
+    long RenewalRevenueVnd,
+    long TotalRevenueVnd,
+    long ReceivedVnd,
+    long CogsVnd,
+    long OperatingExpenseVnd,
+    long NetProfitVnd,
+    long SupplierOrderCount,
+    long SupplierTotalVnd);
+
+public record DashboardCostSliceVm(
+    string Code,
+    string Label,
+    long AmountVnd,
+    double ShareOfRevenuePct);
+
+public record DashboardCustomerRenewalShareVm(
+    long CustomerId,
+    string CustomerName,
+    long RenewalTurns,
+    long DistinctDevices,
+    long AmountVnd,
+    double ShareTurnsPct,
+    double ShareAmountPct);
+
+public record DashboardReasonShareVm(
+    string ReasonName,
+    long DeviceCount,
+    double ShareOfCancelledPct,
+    double ShareOfPoolPct);
+
+public record ExecutiveDashboardVm(
+    List<int> AvailableYears,
+    int? SelectedYear,
+    int? SelectedMonth,
+    string PeriodLabel,
+    int ChartYear,
+    List<DashboardPeriodPointVm> MonthlySeries,
+    List<DashboardPeriodPointVm> YearlySeries,
+    // Doanh thu, Giá vốn & Lãi ròng kỳ đang chọn
+    long SaleRevenueVnd,
+    long RenewalRevenueVnd,
+    long TotalRevenueVnd,
+    long SaleCogsVnd,
+    long RenewalCogsVnd,
+    long TotalCogsVnd,
+    long OperatingExpenseVnd,
+    long TotalCostsVnd,
+    long NetProfitVnd,
+    List<DashboardCostSliceVm> OperatingExpenseItems,
+    // Quản lý tổng tiền Khách hàng & Nhà cung cấp kỳ đang chọn
+    long CustomerOrderCount,
+    long CustomerSaleOrderCount,
+    long CustomerRenewalOrderCount,
+    long CustomerTotalVnd,
+    long CustomerPaidVnd,
+    long CustomerBalanceVnd,
+    long SupplierOrderCount,
+    long SupplierPurchaseOrderCount,
+    long SupplierRenewalOrPartnerCount,
+    long SupplierTotalVnd,
+    long SupplierPaidVnd,
+    long SupplierBalanceVnd,
+    // Tổng tỉ lệ thiết bị, tỉ lệ gia hạn theo KH & tỉ lệ từng lý do hủy
+    long TotalManagedDevices,
+    long ActiveOver30Devices,
+    long Due30Devices,
+    long Due10Devices,
+    long ExpiredDevices,
+    long CancelledRenewalDevices,
+    long LockedDevices,
+    long PreDeclaredDevices,
+    long EverRenewedDevices,
+    long PeriodRenewalTurns,
+    long PeriodRenewalAmountVnd,
+    bool CustomerSharesUsingAllTimeFallback,
+    List<DashboardCustomerRenewalShareVm> CustomerRenewalShares,
+    List<DashboardReasonShareVm> CancelReasonShares);
 public record ProductVm(long Id, string Sku, string Name, string Group, long Cost, long Renewal,
     long Installation, int WarrantyMonths, bool IsSerialized, long StockInHand = 0, string Kind = "GOODS");
 public record CustomerVm(long Id, string Code, string Name, string Group, string Source, string Phone, string Address = "", string RepresentativeName = "", long? SellerId = null)
