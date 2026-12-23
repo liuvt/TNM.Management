@@ -15,7 +15,7 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         @if(canRenew || canUpdateDevice)
         {
-            <button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Thêm thiết bị / Khai báo xe</button>
+            <button type="button" class="btn" data-confirm="none" @onclick="OpenCreateDeviceModal">+ Khai báo xe</button>
         }
         <button type="button" class="btn" style="background:#0284c7;border-color:#0284c7" data-confirm="none" @onclick='() => Nav.NavigateTo("/sales-orders?create=RENEWAL")'>
             🔄 Lập Đơn gia hạn
@@ -667,20 +667,9 @@
                 {
                     <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=INSTALL&deviceId={x.ActivationId}")'>+ Tạo đơn lắp</button>
                 }
-                else if(!x.IsRenewalCancelled)
+                else if(!x.IsRenewalCancelled && locked && (canRenew || canUpdateDevice))
                 {
-                    @if(locked && (canRenew || canUpdateDevice))
-                    {
-                        <button type="button" class="btn btn-sm" style="background:#15803d;border-color:#15803d" data-confirm="none" @onclick="() => ToggleDeviceLock(x)">🔓 Mở khóa</button>
-                    }
-                    @if(canRenew)
-                    {
-                        <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=RENEWAL&deviceId={x.ActivationId}")'>+ Đơn gia hạn</button>
-                    }
-                }
-                @if(canRenew || canUpdateDevice)
-                {
-                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => OpenEditFor(x)">✏️ Sửa</button>
+                    <button type="button" class="btn btn-sm" style="background:#15803d;border-color:#15803d" data-confirm="none" @onclick="() => ToggleDeviceLock(x)">🔓 Mở khóa</button>
                 }
                 @if(canSoftDeleteDevice || isMainRole)
                 {
@@ -765,7 +754,7 @@
                     }
                     @if(canRenew || canUpdateDevice)
                     {
-                        <button type="button" class="btn secondary btn-sm" style="border-color:#0284c7;color:#0369a1;font-weight:700" data-confirm="none" @onclick="() => OpenEditFromDetail(dDev)">✏️ Sửa hạn / TT</button>
+                        <button type="button" class="btn secondary btn-sm" style="border-color:#0284c7;color:#0369a1;font-weight:700" data-confirm="none" @onclick="() => OpenEditFromDetail(dDev)">✏️ Sửa</button>
                     }
                     @if(dDev.IsPreDeclared)
                     {
@@ -773,7 +762,7 @@
                     }
                     else if(canRenew && !dDev.IsRenewalCancelled)
                     {
-                        <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=RENEWAL&deviceId={dDev.ActivationId}")'>+ Tạo Đơn gia hạn</button>
+                        <button type="button" class="btn btn-sm" data-confirm="none" @onclick='() => Nav.NavigateTo($"/sales-orders?create=RENEWAL&deviceId={dDev.ActivationId}")'>+ Đơn gia hạn</button>
                     }
                     @if(canViewRowLog)
                     {
