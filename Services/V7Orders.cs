@@ -12,7 +12,8 @@ public record V7OrderLineDraft(
     string? VinNo = null,
     long? CustomCostVnd = null,
     long? SupplierId = null,
-    bool IsCustomCost = false);
+    bool IsCustomCost = false,
+    long? ReservedStockUnitId = null);
 
 public record V7RenewalLineDraft(
     long ActivationId,
@@ -181,6 +182,18 @@ public record V7Order(
     {
         get
         {
+            if (OrderKind == "CONSIGNMENT")
+            {
+                var installedLines = Lines
+                    .Where(l => l.ConsignmentLineStatus == "INSTALLED" && (l.IsSerialized || !string.IsNullOrWhiteSpace(l.Imei) || !string.IsNullOrWhiteSpace(l.PlateNo)))
+                    .ToList();
+                if (installedLines.Count == 1)
+                    return installedLines[0].ImeiAndPlateDisplay;
+                if (installedLines.Count > 1)
+                    return string.Join("\n", installedLines.Select((l, idx) => $"{idx + 1}. {l.ImeiAndPlateDisplay}"));
+                return "";
+            }
+
             var vehicleLines = Lines
                 .Where(l => l.IsSerialized || !string.IsNullOrWhiteSpace(l.Imei) || !string.IsNullOrWhiteSpace(l.PlateNo))
                 .ToList();
@@ -382,6 +395,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
 
         BackfillHistoricalRenewalsAsOrders(c);
         RepairCancelledAndDeletedOrdersStock(c);
+        CleanPreFilledHeldConsignmentImeis(c);
 
         // Trigger khóa vĩnh viễn đơn hàng đã hoàn thành (COMPLETED) & giá snapshot cố định đối với user thường (cho phép Role Main điều chỉnh khi chưa chốt số, hoặc chuyển sang CANCELLED, hoặc luồng đồng bộ liên phân hệ hợp lệ)
         Run(c, """
@@ -746,7 +760,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
     /// (chưa hề có bản ghi kích hoạt activations), tự động chuyển slot trừ kho tạm của đơn kia sang một dòng IN_STOCK rảnh khác,
     /// trả mã IMEI thật này về lại trạng thái IN_STOCK tại kho để đơn hiện tại sử dụng bình thường.
     /// </summary>
-    private static bool ReclaimAnonymouslyHeldStockUnitIfNeeded(SqliteConnection c, long stockUnitId, long preferredWh, long? actor = null, IReadOnlySet<string>? excludeImeis = null)
+    private static bool ReclaimAnonymouslyHeldStockUnitIfNeeded(SqliteConnection c, long stockUnitId, long preferredWh, long? actor = null, IReadOnlySet<string>? excludeImeis = null, long keepConsignmentOrderId = 0)
     {
         if (stockUnitId <= 0) return false;
         var suDelCond = HasCol(c, "stock_units", "deleted_at") ? "AND deleted_at IS NULL" : "";
@@ -756,15 +770,121 @@ public sealed class V7Orders(IWebHostEnvironment env)
         var tlDelCond = HasCol(c, "inventory_transaction_lines", "deleted_at") ? "AND deleted_at IS NULL" : "";
 
         var curStatus = Str(c, $"SELECT COALESCE((SELECT status FROM stock_units WHERE id=$id {suDelCond}), '')", ("$id", stockUnitId));
-        if (curStatus != "INSTALLED") return curStatus is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN";
-
-        // Nếu đã có kích hoạt thực tế trên bảng Thiết bị thì KHÔNG được giải phóng
-        if (Scalar(c, $"SELECT COUNT(*) FROM activations WHERE stock_unit_id=$s AND COALESCE(is_pre_declared,0)=0 {actDelCond}", ("$s", stockUnitId)) > 0)
-            return false;
+        if (curStatus == "IN_STOCK") return true;
 
         var defaultWh = preferredWh > 0
             ? preferredWh
             : Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
+
+        if (curStatus is "CONSIGNED" or "TECHNICIAN")
+        {
+            long kgLineId = 0, kgOrderId = 0, kgWh = defaultWh, kgUnitProdId = 0;
+            using (var kq = Cmd(c, $@"
+                SELECT l.id, l.order_id, COALESCE(o.warehouse_id, $w), u.product_id
+                FROM v7_order_lines l
+                JOIN v7_orders o ON o.id = l.order_id
+                JOIN stock_units u ON u.id = l.stock_unit_id
+                WHERE l.stock_unit_id = $s
+                  AND o.order_kind = 'CONSIGNMENT'
+                  AND o.status <> 'CANCELLED'
+                  AND ($keepKg <= 0 OR o.id <> $keepKg)
+                  AND COALESCE(l.consignment_line_status, 'HELD') IN ('', 'HELD')
+                  AND (l.imei IS NULL OR TRIM(l.imei) = '' OR UPPER(TRIM(l.imei)) LIKE 'KHO-%')
+                  {ordDelCond} {lineDelCond}
+                ORDER BY l.id DESC LIMIT 1", ("$s", stockUnitId), ("$w", defaultWh), ("$keepKg", keepConsignmentOrderId)))
+            using (var kr = kq.ExecuteReader())
+            {
+                if (kr.Read())
+                {
+                    kgLineId = kr.GetInt64(0);
+                    kgOrderId = kr.GetInt64(1);
+                    kgWh = kr.GetInt64(2) > 0 ? kr.GetInt64(2) : defaultWh;
+                    kgUnitProdId = kr.GetInt64(3);
+                }
+            }
+
+            if (kgLineId > 0)
+            {
+                long repKgId = 0;
+                using (var rq = Cmd(c, $@"
+                    SELECT u2.id, u2.imei FROM stock_units u2
+                    WHERE u2.product_id = $p
+                      AND u2.id <> $sid
+                      AND u2.status = 'IN_STOCK'
+                      {(HasCol(c, "stock_units", "deleted_at") ? "AND u2.deleted_at IS NULL" : "")}
+                      AND NOT EXISTS (
+                          SELECT 1 FROM v7_order_lines lp
+                          JOIN v7_orders op ON op.id = lp.order_id
+                          WHERE UPPER(TRIM(COALESCE(lp.imei,''))) = UPPER(TRIM(u2.imei))
+                            AND op.status NOT IN ('COMPLETED','CANCELLED')
+                            {(HasCol(c, "v7_orders", "deleted_at") ? "AND op.deleted_at IS NULL" : "")}
+                            {(HasCol(c, "v7_order_lines", "deleted_at") ? "AND lp.deleted_at IS NULL" : "")}
+                      )
+                    ORDER BY CASE WHEN u2.warehouse_id = $w THEN 0 ELSE 1 END,
+                             CASE WHEN u2.imei LIKE 'KHO-%' THEN 0 ELSE 1 END,
+                             u2.id DESC", ("$p", kgUnitProdId), ("$sid", stockUnitId), ("$w", kgWh)))
+                using (var rr = rq.ExecuteReader())
+                {
+                    while (rr.Read())
+                    {
+                        var candId = rr.GetInt64(0);
+                        var candImei = rr.GetString(1).Trim();
+                        if (excludeImeis is not null && excludeImeis.Contains(candImei))
+                            continue;
+                        repKgId = candId;
+                        break;
+                    }
+                }
+
+                if (repKgId > 0)
+                {
+                    var repWh = Scalar(c, "SELECT COALESCE(warehouse_id, $w) FROM stock_units WHERE id=$id", ("$w", kgWh), ("$id", repKgId));
+                    using var hq = Cmd(c, "SELECT status, customer_id, employee_id, consigned_order_id, COALESCE(consigned_holder_type,''), consigned_supplier_id, COALESCE(consigned_holder_name,'') FROM stock_units WHERE id=$id", ("$id", stockUnitId));
+                    using var hr = hq.ExecuteReader();
+                    if (hr.Read())
+                    {
+                        var hSt = hr.GetString(0);
+                        object hCust = hr.IsDBNull(1) ? DBNull.Value : hr.GetInt64(1);
+                        object hEmp = hr.IsDBNull(2) ? DBNull.Value : hr.GetInt64(2);
+                        object hOrd = hr.IsDBNull(3) ? kgOrderId : hr.GetInt64(3);
+                        var hType = hr.GetString(4);
+                        object hSup = hr.IsDBNull(5) ? DBNull.Value : hr.GetInt64(5);
+                        var hName = hr.GetString(6);
+                        hr.Close();
+
+                        Run(c, @"UPDATE stock_units
+                            SET status=$st, warehouse_id=NULL, customer_id=$cust, employee_id=$emp,
+                                consigned_order_id=$ord, consigned_holder_type=$ht, consigned_supplier_id=$sup, consigned_holder_name=$hn,
+                                updated_at=CURRENT_TIMESTAMP
+                            WHERE id=$rep",
+                            ("$st", hSt), ("$cust", hCust), ("$emp", hEmp), ("$ord", hOrd), ("$ht", hType), ("$sup", hSup), ("$hn", hName), ("$rep", repKgId));
+                        using (AuditRuntime.AllowCompletedOrderSync())
+                        {
+                            Run(c, "UPDATE v7_order_lines SET stock_unit_id=$rep, imei=NULL WHERE id=$lid", ("$rep", repKgId), ("$lid", kgLineId));
+                        }
+                        Run(c, $@"UPDATE inventory_transaction_lines SET stock_unit_id=$rep
+                            WHERE stock_unit_id=$sid {tlDelCond}
+                              AND transaction_id IN (SELECT id FROM inventory_transactions WHERE movement_type IN ('CONSIGN_OUT','TECH_OUT'))
+                              AND NOT EXISTS (SELECT 1 FROM inventory_transaction_lines x WHERE x.transaction_id=inventory_transaction_lines.transaction_id AND x.stock_unit_id=$rep)",
+                            ("$rep", repKgId), ("$sid", stockUnitId));
+                        Run(c, @"UPDATE stock_units
+                            SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL,
+                                consigned_order_id=NULL, consigned_holder_type='', consigned_supplier_id=NULL, consigned_holder_name='',
+                                updated_at=CURRENT_TIMESTAMP
+                            WHERE id=$sid",
+                            ("$w", repWh > 0 ? repWh : kgWh), ("$sid", stockUnitId));
+                        return true;
+                    }
+                }
+            }
+            return true;
+        }
+
+        if (curStatus != "INSTALLED") return false;
+
+        // Nếu đã có kích hoạt thực tế trên bảng Thiết bị thì KHÔNG được giải phóng
+        if (Scalar(c, $"SELECT COUNT(*) FROM activations WHERE stock_unit_id=$s AND COALESCE(is_pre_declared,0)=0 {actDelCond}", ("$s", stockUnitId)) > 0)
+            return false;
 
         // Kiểm tra xem stock_unit này có đang bị giữ bởi dòng đơn 'CHỜ-NHẬP-IMEI' (l.imei IS NULL) hay không
         long anonLineId = 0, anonOrderId = 0, anonCustId = 0, anonWh = defaultWh, unitProdId = 0;
@@ -1034,6 +1154,56 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 var newTxId = Scalar(c, "SELECT last_insert_rowid()");
                 Run(c, "INSERT INTO inventory_transaction_lines(transaction_id,stock_unit_id,product_id,unit_cost_snapshot_vnd) VALUES($t,$s,$p,$cost)",
                     ("$t", newTxId), ("$s", mu.Sid), ("$p", mu.ProdId), ("$cost", mu.Cost));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Làm sạch mã IMEI bị gán trước trên các dòng Đơn ký gửi (KG7) đang ở trạng thái Đang ký gửi (HELD) hoặc Đã trả về kho (RETURNED):
+    /// Đảm bảo Đơn ký gửi chỉ giữ suất theo Số lượng, chỉ hiển thị IMEI khi dòng đó thực sự đã lắp đặt (INSTALLED).
+    /// </summary>
+    private static void CleanPreFilledHeldConsignmentImeis(SqliteConnection c)
+    {
+        var hasOrdDel = HasCol(c, "v7_orders", "deleted_at");
+        var hasLineDel = HasCol(c, "v7_order_lines", "deleted_at");
+        if (!HasCol(c, "v7_orders", "order_kind") || !HasCol(c, "v7_order_lines", "consignment_line_status"))
+            return;
+
+        var affectedKgIds = new List<long>();
+        using (var q = Cmd(c, $@"
+            SELECT DISTINCT o.id
+            FROM v7_orders o
+            LEFT JOIN v7_order_lines l ON l.order_id = o.id {(hasLineDel ? "AND l.deleted_at IS NULL" : "")}
+            WHERE o.order_kind = 'CONSIGNMENT'
+              {(hasOrdDel ? "AND o.deleted_at IS NULL" : "")}
+              AND (
+                  (COALESCE(l.consignment_line_status, 'HELD') IN ('', 'HELD', 'RETURNED') AND l.imei IS NOT NULL AND TRIM(l.imei) <> '')
+                  OR (o.imei IS NOT NULL AND TRIM(o.imei) <> '' AND NOT EXISTS (
+                      SELECT 1 FROM v7_order_lines li
+                      WHERE li.order_id = o.id
+                        AND li.consignment_line_status = 'INSTALLED'
+                        AND li.imei IS NOT NULL AND TRIM(li.imei) <> ''
+                        {(hasLineDel ? "AND li.deleted_at IS NULL" : "")}
+                  ))
+              )"))
+        using (var r = q.ExecuteReader())
+        {
+            while (r.Read()) affectedKgIds.Add(r.GetInt64(0));
+        }
+
+        if (affectedKgIds.Count == 0) return;
+
+        using (AuditRuntime.AllowCompletedOrderSync())
+        {
+            foreach (var kgId in affectedKgIds)
+            {
+                Run(c, $@"UPDATE v7_order_lines
+                    SET imei = NULL
+                    WHERE order_id = $o
+                      AND COALESCE(consignment_line_status, 'HELD') IN ('', 'HELD', 'RETURNED')
+                      {(hasLineDel ? "AND deleted_at IS NULL" : "")}",
+                    ("$o", kgId));
+                RefreshConsignmentOrderStatus(c, kgId);
             }
         }
     }
@@ -1420,7 +1590,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
             }
 
             var dur = durationMonths > 0 ? durationMonths : 12;
-            var expandedLines = new List<(long ProductId, long Qty, long UnitPrice, long UnitCost, long? TargetActId, string Imei, string PlateNo, string VinNo, long? SupplierId, bool IsCustomCost)>();
+            var expandedLines = new List<(long ProductId, long Qty, long UnitPrice, long UnitCost, long? TargetActId, string Imei, string PlateNo, string VinNo, long? SupplierId, bool IsCustomCost, long? ReservedSid)>();
             foreach (var item in validItems)
             {
                 if (item.Quantity > 100) throw new InvalidOperationException("Số lượng mỗi dòng tối đa 100.");
@@ -1475,12 +1645,13 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             i == 0 ? cleanPlate : "",
                             i == 0 ? cleanVin : "",
                             effSupId,
-                            isCustCost));
+                            isCustCost,
+                            i == 0 && item.ReservedStockUnitId is > 0 ? item.ReservedStockUnitId : null));
                     }
                 }
                 else
                 {
-                    expandedLines.Add((item.ProductId, item.Quantity, effUnitPrice, unitCost, null, "", "", "", effSupId, isCustCost));
+                    expandedLines.Add((item.ProductId, item.Quantity, effUnitPrice, unitCost, null, "", "", "", effSupId, isCustCost, null));
                 }
             }
 
@@ -1529,13 +1700,14 @@ public sealed class V7Orders(IWebHostEnvironment env)
 
             foreach (var line in expandedLines)
             {
-                Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,imei,plate_no,vin_no,activation_id,supplier_id,is_custom_cost)
-                    VALUES($o,$p,$q,$price,$cost,$imei,$plate,$vin,$actId,$supId,$isCustCost)",
+                Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,imei,plate_no,vin_no,activation_id,supplier_id,is_custom_cost,stock_unit_id)
+                    VALUES($o,$p,$q,$price,$cost,$imei,$plate,$vin,$actId,$supId,$isCustCost,$sid)",
                     ("$o", id), ("$p", line.ProductId), ("$q", line.Qty), ("$price", line.UnitPrice), ("$cost", line.UnitCost),
                     ("$imei", string.IsNullOrWhiteSpace(line.Imei) ? null : line.Imei),
                     ("$plate", line.PlateNo), ("$vin", line.VinNo), ("$actId", line.TargetActId),
                     ("$supId", line.SupplierId is > 0 ? line.SupplierId.Value : null),
-                    ("$isCustCost", line.IsCustomCost ? 1 : 0));
+                    ("$isCustCost", line.IsCustomCost ? 1 : 0),
+                    ("$sid", line.ReservedSid is > 0 ? line.ReservedSid.Value : null));
             }
 
             Event(c, id, actor, "CREATED");
@@ -1604,7 +1776,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
 
         var imeis = new List<string>();
         var plates = new List<string>();
-        using (var lq = Cmd(c, "SELECT COALESCE(imei,''), COALESCE(plate_no,'') FROM v7_order_lines WHERE order_id=$o AND deleted_at IS NULL ORDER BY id", ("$o", kgOrderId)))
+        using (var lq = Cmd(c, "SELECT COALESCE(imei,''), COALESCE(plate_no,'') FROM v7_order_lines WHERE order_id=$o AND deleted_at IS NULL AND consignment_line_status='INSTALLED' ORDER BY id", ("$o", kgOrderId)))
         using (var lr = lq.ExecuteReader())
         {
             while (lr.Read())
@@ -1714,6 +1886,162 @@ public sealed class V7Orders(IWebHostEnvironment env)
         }
     }
 
+    private static void ReleaseOrSwapExistingSlotIntoTargetUnit(
+        SqliteConnection c,
+        long currentSid,
+        long targetOtherId,
+        long targetProdId,
+        string targetStatus,
+        long orderId,
+        long customerId,
+        long defaultWh,
+        string cleanImei,
+        string cleanPlate,
+        string cleanVin)
+    {
+        if (targetStatus is "CONSIGNED" or "TECHNICIAN")
+        {
+            var heldKgLineId = Scalar(c, @"SELECT COALESCE((SELECT id FROM v7_order_lines
+                WHERE stock_unit_id=$oid AND deleted_at IS NULL
+                  AND COALESCE(consignment_line_status,'HELD') IN ('','HELD')
+                ORDER BY id ASC LIMIT 1), 0)", ("$oid", targetOtherId));
+
+            if (heldKgLineId > 0)
+            {
+                using var hq = Cmd(c, "SELECT status, customer_id, employee_id, consigned_order_id, COALESCE(consigned_holder_type,''), consigned_supplier_id, COALESCE(consigned_holder_name,'') FROM stock_units WHERE id=$id", ("$id", targetOtherId));
+                using var hr = hq.ExecuteReader();
+                if (hr.Read())
+                {
+                    var hSt = hr.GetString(0);
+                    object hCust = hr.IsDBNull(1) ? DBNull.Value : hr.GetInt64(1);
+                    object hEmp = hr.IsDBNull(2) ? DBNull.Value : hr.GetInt64(2);
+                    object hOrd = hr.IsDBNull(3) ? DBNull.Value : hr.GetInt64(3);
+                    var hType = hr.GetString(4);
+                    object hSup = hr.IsDBNull(5) ? DBNull.Value : hr.GetInt64(5);
+                    var hName = hr.GetString(6);
+                    hr.Close();
+
+                    Run(c, @"UPDATE stock_units
+                        SET status=$st, warehouse_id=NULL, customer_id=$cust, employee_id=$emp,
+                            consigned_order_id=$ord, consigned_holder_type=$ht, consigned_supplier_id=$sup, consigned_holder_name=$hn,
+                            updated_at=CURRENT_TIMESTAMP
+                        WHERE id=$sid",
+                        ("$st", hSt), ("$cust", hCust), ("$emp", hEmp), ("$ord", hOrd), ("$ht", hType), ("$sup", hSup), ("$hn", hName), ("$sid", currentSid));
+                    using (AuditRuntime.AllowCompletedOrderSync())
+                    {
+                        Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, imei=NULL WHERE id=$klid", ("$sid", currentSid), ("$klid", heldKgLineId));
+                    }
+                    Run(c, @"UPDATE inventory_transaction_lines SET stock_unit_id=$sid
+                        WHERE stock_unit_id=$oid AND deleted_at IS NULL
+                          AND transaction_id IN (SELECT id FROM inventory_transactions WHERE movement_type IN ('CONSIGN_OUT','TECH_OUT'))
+                          AND NOT EXISTS (SELECT 1 FROM inventory_transaction_lines x WHERE x.transaction_id=inventory_transaction_lines.transaction_id AND x.stock_unit_id=$sid)",
+                        ("$sid", currentSid), ("$oid", targetOtherId));
+                    Run(c, @"UPDATE stock_units
+                        SET status='INSTALLED', warehouse_id=NULL, customer_id=$c, employee_id=NULL,
+                            consigned_holder_type='', consigned_supplier_id=NULL, consigned_holder_name='',
+                            updated_at=CURRENT_TIMESTAMP
+                        WHERE id=$oid",
+                        ("$c", customerId), ("$oid", targetOtherId));
+                }
+            }
+            else
+            {
+                var otherKgId = Scalar(c, "SELECT COALESCE(consigned_order_id, 0) FROM stock_units WHERE id=$oid", ("$oid", targetOtherId));
+                Run(c, "UPDATE stock_units SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL, consigned_order_id=NULL, consigned_holder_type='', consigned_supplier_id=NULL, consigned_holder_name='', updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
+                    ("$w", defaultWh), ("$sid", currentSid));
+                Run(c, "UPDATE stock_units SET status='INSTALLED', warehouse_id=NULL, customer_id=$c, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$oid",
+                    ("$c", customerId), ("$oid", targetOtherId));
+                if (otherKgId > 0)
+                    MarkConsignmentUnitInstalled(c, otherKgId, targetOtherId, orderId, cleanImei, cleanPlate, cleanVin);
+            }
+        }
+        else
+        {
+            Run(c, "UPDATE stock_units SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL, consigned_order_id=NULL, consigned_holder_type='', consigned_supplier_id=NULL, consigned_holder_name='', updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
+                ("$w", defaultWh), ("$sid", currentSid));
+            Run(c, "UPDATE stock_units SET status='INSTALLED', warehouse_id=NULL, customer_id=$c, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$oid",
+                ("$c", customerId), ("$oid", targetOtherId));
+        }
+
+        Run(c, @"UPDATE inventory_transaction_lines SET stock_unit_id=$oid, product_id=$op
+            WHERE stock_unit_id=$sid AND deleted_at IS NULL
+              AND transaction_id IN (SELECT id FROM inventory_transactions WHERE movement_type='SALE_OUT')
+              AND NOT EXISTS (SELECT 1 FROM inventory_transaction_lines x WHERE x.transaction_id=inventory_transaction_lines.transaction_id AND x.stock_unit_id=$oid)",
+            ("$oid", targetOtherId), ("$op", targetProdId), ("$sid", currentSid));
+        Run(c, "UPDATE v7_stock_effects SET stock_unit_id=$oid WHERE order_id=$o AND stock_unit_id=$sid",
+            ("$oid", targetOtherId), ("$o", orderId), ("$sid", currentSid));
+    }
+
+    private static void SyncSupplementedChildOrderToParentConsignment(SqliteConnection c, long childOrderId)
+    {
+        if (childOrderId <= 0) return;
+        var parentKgId = Scalar(c, "SELECT COALESCE(parent_consignment_order_id, 0) FROM v7_orders WHERE id=$id", ("$id", childOrderId));
+        if (parentKgId <= 0) return;
+
+        var childSerLines = new List<(long Sid, string Imei, string Plate, string Vin)>();
+        using (var cq = Cmd(c, @"SELECT COALESCE(l.stock_unit_id,0), COALESCE(l.imei,''), COALESCE(l.plate_no,''), COALESCE(l.vin_no,'')
+            FROM v7_order_lines l JOIN products p ON p.id=l.product_id
+            WHERE l.order_id=$o AND l.deleted_at IS NULL AND p.is_serialized=1 ORDER BY l.id ASC", ("$o", childOrderId)))
+        using (var cr = cq.ExecuteReader())
+        {
+            while (cr.Read())
+                childSerLines.Add((cr.GetInt64(0), cr.GetString(1).Trim(), cr.GetString(2).Trim(), cr.GetString(3).Trim()));
+        }
+
+        var kgInstLines = new List<(long KgLineId, long Sid)>();
+        using (var kq = Cmd(c, @"SELECT l.id, COALESCE(l.stock_unit_id,0)
+            FROM v7_order_lines l JOIN products p ON p.id=l.product_id
+            WHERE l.order_id=$kg AND l.consumed_by_order_id=$o AND l.consignment_line_status='INSTALLED' AND l.deleted_at IS NULL AND p.is_serialized=1
+            ORDER BY l.id ASC", ("$kg", parentKgId), ("$o", childOrderId)))
+        using (var kr = kq.ExecuteReader())
+        {
+            while (kr.Read())
+                kgInstLines.Add((kr.GetInt64(0), kr.GetInt64(1)));
+        }
+
+        if (childSerLines.Count == 0 || kgInstLines.Count == 0) return;
+
+        using (AuditRuntime.AllowCompletedOrderSync())
+        {
+            var matchedKgIds = new HashSet<long>();
+            var unmatchedChild = new List<(long Sid, string Imei, string Plate, string Vin)>();
+
+            foreach (var cl in childSerLines)
+            {
+                var exact = kgInstLines.FirstOrDefault(k => !matchedKgIds.Contains(k.KgLineId) && k.Sid > 0 && k.Sid == cl.Sid);
+                if (exact.KgLineId > 0)
+                {
+                    matchedKgIds.Add(exact.KgLineId);
+                    Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, imei=$im, plate_no=$pl, vin_no=$vn WHERE id=$lid",
+                        ("$sid", cl.Sid > 0 ? cl.Sid : null),
+                        ("$im", string.IsNullOrWhiteSpace(cl.Imei) ? null : cl.Imei),
+                        ("$pl", cl.Plate),
+                        ("$vn", cl.Vin),
+                        ("$lid", exact.KgLineId));
+                }
+                else
+                {
+                    unmatchedChild.Add(cl);
+                }
+            }
+
+            var remKg = kgInstLines.Where(k => !matchedKgIds.Contains(k.KgLineId)).ToList();
+            for (int i = 0; i < Math.Min(unmatchedChild.Count, remKg.Count); i++)
+            {
+                var cl = unmatchedChild[i];
+                var kl = remKg[i];
+                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, imei=$im, plate_no=$pl, vin_no=$vn WHERE id=$lid",
+                    ("$sid", cl.Sid > 0 ? cl.Sid : null),
+                    ("$im", string.IsNullOrWhiteSpace(cl.Imei) ? null : cl.Imei),
+                    ("$pl", cl.Plate),
+                    ("$vn", cl.Vin),
+                    ("$lid", kl.KgLineId));
+            }
+
+            RefreshConsignmentOrderStatus(c, parentKgId);
+        }
+    }
+
     public List<V7ConsignedStockChoice> GetActiveConsignedStockChoices()
     {
         using var c = Open();
@@ -1727,7 +2055,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                    p.name,
                    p.is_serialized,
                    l.quantity,
-                   COALESCE(u.imei, l.imei, ''),
+                   COALESCE(l.imei, ''),
                    l.unit_price_vnd,
                    COALESCE(o.consignment_holder_type, 'CUSTOMER'),
                    CASE
@@ -2066,10 +2394,11 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     if (Scalar(c, "SELECT changes()") != 1)
                         throw new InvalidOperationException($"Không thể chuyển trạng thái ký gửi cho thiết bị '{unitImei}'.");
 
+                    // Đơn ký gửi chỉ giữ suất theo Số lượng (không gắn chết / không hiển thị sẵn mã IMEI khi đang HELD)
                     Run(c, @"INSERT INTO v7_order_lines(order_id,product_id,quantity,unit_price_vnd,unit_cost_snapshot_vnd,imei,stock_unit_id,consignment_line_status)
-                        VALUES($o,$p,1,$price,$cost,$imei,$sid,'HELD')",
+                        VALUES($o,$p,1,$price,$cost,NULL,$sid,'HELD')",
                         ("$o", ordId), ("$p", actualProdId), ("$price", ln.UnitPrice), ("$cost", ln.UnitCost),
-                        ("$imei", unitImei), ("$sid", uid));
+                        ("$sid", uid));
                     consignedCount++;
                 }
                 else if (ln.ProductKind == "GOODS")
@@ -2130,10 +2459,6 @@ public sealed class V7Orders(IWebHostEnvironment env)
                 }
             }
 
-            if (assignedImeis.Count > 0)
-            {
-                Run(c, "UPDATE v7_orders SET imei=$imeis WHERE id=$id", ("$imeis", string.Join(", ", assignedImeis)), ("$id", ordId));
-            }
             Event(c, ordId, actor, "CONSIGNMENT_CREATED");
             return (ordId, ordCode, consignedCount);
         });
@@ -2234,7 +2559,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
             {
                 if (item.Quantity <= 0) continue;
                 using var lq = Cmd(c, @"SELECT l.product_id, p.is_serialized, l.quantity, l.unit_price_vnd,
-                    COALESCE(l.stock_unit_id,0), COALESCE(u.imei, l.imei, ''), COALESCE(l.consignment_line_status,'HELD'), p.name
+                    COALESCE(l.stock_unit_id,0), COALESCE(u.imei, ''), COALESCE(l.consignment_line_status,'HELD'), p.name
                     FROM v7_order_lines l
                     JOIN products p ON p.id=l.product_id
                     LEFT JOIN stock_units u ON u.id=l.stock_unit_id
@@ -2274,13 +2599,13 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     effPrice = kgLinePrice;
                 }
 
-                var inputImei = (item.Imei ?? "").Trim().ToUpperInvariant();
-                var effImei = !string.IsNullOrWhiteSpace(inputImei) ? inputImei : curUnitImei;
+                // Ký gửi không gán sẵn IMEI: chỉ lấy mã IMEI thực tế người dùng nhập khi nghiệm thu (nếu để trống -> hoàn thành dạng Chờ nhập bổ sung IMEI sau giống Đơn lắp đặt SO7)
+                var effImei = (item.Imei ?? "").Trim().ToUpperInvariant();
 
-                if (isSer)
+                if (isSer && !string.IsNullOrWhiteSpace(effImei))
                 {
-                    if (string.IsNullOrWhiteSpace(effImei) || effImei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException($"Vui lòng nhập mã IMEI thực tế đã lắp cho sản phẩm '{prodName}' trước khi chốt nghiệm thu.");
+                    if (effImei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException($"Mã '{effImei}' là mã suất kho nội bộ. Vui lòng nhập số IMEI thực tế đã lắp cho '{prodName}' hoặc để trống để bổ sung sau.");
                     if (!seenImeis.Add(effImei))
                         throw new InvalidOperationException($"Mã IMEI '{effImei}' bị nhập trùng trong cùng đợt nghiệm thu.");
                     ValidateImeiNotActiveOrPendingOnOtherOrder(c, effImei, consignmentOrderId);
@@ -2291,6 +2616,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             ("$i", effImei), ("$sid", sid));
                         if (otherUid > 0)
                         {
+                            ReclaimAnonymouslyHeldStockUnitIfNeeded(c, otherUid, kgWhId, actor, seenImeis, keepConsignmentOrderId: consignmentOrderId);
                             var otherSt = Str(c, "SELECT status FROM stock_units WHERE id=$id", ("$id", otherUid));
                             if (otherSt is not ("IN_STOCK" or "CONSIGNED" or "TECHNICIAN"))
                                 throw new InvalidOperationException($"Mã IMEI '{effImei}' hiện đã lắp đặt ở đơn khác ({VnLabels.StockStatus(otherSt)}).");
@@ -2300,16 +2626,16 @@ public sealed class V7Orders(IWebHostEnvironment env)
                                 ("$o", consignmentOrderId), ("$ouid", otherUid));
                             if (otherKgLine > 0 && otherKgLine != item.ConsignmentLineId)
                             {
-                                // Hoán đổi 2 thiết bị đang giữ ngay trong cùng đơn ký gửi KG7
-                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, imei=$oldIm WHERE id=$olid",
-                                    ("$sid", sid), ("$oldIm", curUnitImei), ("$olid", otherKgLine));
-                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$ouid, imei=$newIm WHERE id=$lid",
-                                    ("$ouid", otherUid), ("$newIm", effImei), ("$lid", item.ConsignmentLineId));
+                                // Hoán đổi 2 suất đang giữ ngay trong cùng đơn ký gửi KG7 (giữ dòng HELD còn lại imei=NULL sạch sẽ)
+                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, imei=NULL WHERE id=$olid",
+                                    ("$sid", sid), ("$olid", otherKgLine));
+                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$ouid WHERE id=$lid",
+                                    ("$ouid", otherUid), ("$lid", item.ConsignmentLineId));
                                 sid = otherUid;
                             }
                             else if (otherSt == "IN_STOCK")
                             {
-                                // Trả slot KHO-% / máy chưa mở hộp về IN_STOCK và rút đúng IMEI thực tế vừa lắp
+                                // Trả slot giữ chỗ tạm về IN_STOCK và rút đúng IMEI thực tế vừa lắp
                                 var defWh = kgWhId > 0 ? kgWhId : Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
                                 var curHolderType = Str(c, "SELECT COALESCE(consigned_holder_type,'') FROM stock_units WHERE id=$id", ("$id", sid));
                                 var curHolderName = Str(c, "SELECT COALESCE(consigned_holder_name,'') FROM stock_units WHERE id=$id", ("$id", sid));
@@ -2329,12 +2655,53 @@ public sealed class V7Orders(IWebHostEnvironment env)
                                     ("$sup", curSupId > 0 ? curSupId : null),
                                     ("$hn", curHolderName),
                                     ("$ouid", otherUid));
-                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$ouid, imei=$newIm WHERE id=$lid",
-                                    ("$ouid", otherUid), ("$newIm", effImei), ("$lid", item.ConsignmentLineId));
+                                Run(c, @"UPDATE inventory_transaction_lines SET stock_unit_id=$ouid
+                                    WHERE stock_unit_id=$sid AND deleted_at IS NULL
+                                      AND transaction_id IN (SELECT id FROM inventory_transactions WHERE movement_type IN ('CONSIGN_OUT','TECH_OUT'))
+                                      AND NOT EXISTS (SELECT 1 FROM inventory_transaction_lines x WHERE x.transaction_id=inventory_transaction_lines.transaction_id AND x.stock_unit_id=$ouid)",
+                                    ("$ouid", otherUid), ("$sid", sid));
+                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$ouid WHERE id=$lid",
+                                    ("$ouid", otherUid), ("$lid", item.ConsignmentLineId));
                                 sid = otherUid;
                             }
                             else
                             {
+                                // otherUid đang nằm ở 1 dòng HELD ẩn danh của đơn KG7 khác khi IN_STOCK = 0 -> hoán đổi suất giữ chỗ để không làm hụt số lượng đơn KG7 kia
+                                var extKgLine = Scalar(c, @"SELECT COALESCE((SELECT id FROM v7_order_lines
+                                    WHERE order_id<>$o AND stock_unit_id=$ouid AND deleted_at IS NULL AND COALESCE(consignment_line_status,'HELD') IN ('','HELD') LIMIT 1), 0)",
+                                    ("$o", consignmentOrderId), ("$ouid", otherUid));
+                                if (extKgLine > 0)
+                                {
+                                    using var ehq = Cmd(c, "SELECT status, customer_id, employee_id, consigned_order_id, COALESCE(consigned_holder_type,''), consigned_supplier_id, COALESCE(consigned_holder_name,'') FROM stock_units WHERE id=$id", ("$id", otherUid));
+                                    using var ehr = ehq.ExecuteReader();
+                                    if (ehr.Read())
+                                    {
+                                        var eSt = ehr.GetString(0);
+                                        object eCust = ehr.IsDBNull(1) ? DBNull.Value : ehr.GetInt64(1);
+                                        object eEmp = ehr.IsDBNull(2) ? DBNull.Value : ehr.GetInt64(2);
+                                        object eOrd = ehr.IsDBNull(3) ? DBNull.Value : ehr.GetInt64(3);
+                                        var eType = ehr.GetString(4);
+                                        object eSup = ehr.IsDBNull(5) ? DBNull.Value : ehr.GetInt64(5);
+                                        var eName = ehr.GetString(6);
+                                        ehr.Close();
+
+                                        var myHolderType = Str(c, "SELECT COALESCE(consigned_holder_type,'') FROM stock_units WHERE id=$id", ("$id", sid));
+                                        var myHolderName = Str(c, "SELECT COALESCE(consigned_holder_name,'') FROM stock_units WHERE id=$id", ("$id", sid));
+                                        var mySupId = Scalar(c, "SELECT COALESCE(consigned_supplier_id,0) FROM stock_units WHERE id=$id", ("$id", sid));
+                                        var myUnitSt = Str(c, "SELECT status FROM stock_units WHERE id=$id", ("$id", sid));
+
+                                        Run(c, @"UPDATE stock_units SET status=$st, warehouse_id=NULL, customer_id=$cust, employee_id=$emp,
+                                            consigned_order_id=$ord, consigned_holder_type=$ht, consigned_supplier_id=$sup, consigned_holder_name=$hn, updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
+                                            ("$st", eSt), ("$cust", eCust), ("$emp", eEmp), ("$ord", eOrd), ("$ht", eType), ("$sup", eSup), ("$hn", eName), ("$sid", sid));
+                                        Run(c, "UPDATE v7_order_lines SET stock_unit_id=$sid, imei=NULL WHERE id=$elid", ("$sid", sid), ("$elid", extKgLine));
+
+                                        Run(c, @"UPDATE stock_units SET status=$st, warehouse_id=NULL, customer_id=$cust, employee_id=$emp,
+                                            consigned_order_id=$ord, consigned_holder_type=$ht, consigned_supplier_id=$sup, consigned_holder_name=$hn, updated_at=CURRENT_TIMESTAMP WHERE id=$ouid",
+                                            ("$st", myUnitSt), ("$cust", myUnitSt == "TECHNICIAN" ? null : kgCustId), ("$emp", myUnitSt == "TECHNICIAN" ? kgEmpId : null),
+                                            ("$ord", consignmentOrderId), ("$ht", myHolderType), ("$sup", mySupId > 0 ? mySupId : null), ("$hn", myHolderName), ("$ouid", otherUid));
+                                        Run(c, "UPDATE v7_order_lines SET stock_unit_id=$ouid WHERE id=$lid", ("$ouid", otherUid), ("$lid", item.ConsignmentLineId));
+                                    }
+                                }
                                 sid = otherUid;
                             }
                         }
@@ -2343,11 +2710,41 @@ public sealed class V7Orders(IWebHostEnvironment env)
                             Run(c, "UPDATE stock_units SET imei = imei || '#DEL#' || id WHERE UPPER(TRIM(imei))=UPPER($i) AND id<>$sid AND deleted_at IS NOT NULL",
                                 ("$i", effImei), ("$sid", sid));
                             Run(c, "UPDATE stock_units SET imei=$i, updated_at=CURRENT_TIMESTAMP WHERE id=$sid", ("$i", effImei), ("$sid", sid));
-                            Run(c, "UPDATE v7_order_lines SET imei=$i WHERE id=$lid", ("$i", effImei), ("$lid", item.ConsignmentLineId));
                         }
                         else
                         {
-                            throw new InvalidOperationException($"Mã IMEI '{effImei}' không tồn tại trong Kho hoặc danh sách Ký gửi. Vui lòng kiểm tra lại số IMEI.");
+                            var khoSlotId = Scalar(c, @"SELECT COALESCE((SELECT id FROM stock_units
+                                WHERE product_id=$p AND imei LIKE 'KHO-%' AND status='IN_STOCK' AND deleted_at IS NULL
+                                ORDER BY CASE WHEN warehouse_id=$w THEN 0 ELSE 1 END, id DESC LIMIT 1), 0)",
+                                ("$p", prodId), ("$w", kgWhId));
+                            if (khoSlotId > 0)
+                            {
+                                var defWh = kgWhId > 0 ? kgWhId : Scalar(c, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 1)");
+                                var curHolderType = Str(c, "SELECT COALESCE(consigned_holder_type,'') FROM stock_units WHERE id=$id", ("$id", sid));
+                                var curHolderName = Str(c, "SELECT COALESCE(consigned_holder_name,'') FROM stock_units WHERE id=$id", ("$id", sid));
+                                var curSupId = Scalar(c, "SELECT COALESCE(consigned_supplier_id,0) FROM stock_units WHERE id=$id", ("$id", sid));
+                                var curUnitSt = Str(c, "SELECT status FROM stock_units WHERE id=$id", ("$id", sid));
+
+                                Run(c, @"UPDATE stock_units SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL,
+                                    consigned_order_id=NULL, consigned_holder_type='', consigned_supplier_id=NULL, consigned_holder_name='', updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
+                                    ("$w", defWh), ("$sid", sid));
+                                Run(c, "UPDATE stock_units SET imei = imei || '#DEL#' || id WHERE UPPER(TRIM(imei))=UPPER($i) AND id<>$kid AND deleted_at IS NOT NULL",
+                                    ("$i", effImei), ("$kid", khoSlotId));
+                                Run(c, @"UPDATE stock_units SET imei=$i, status=$st, warehouse_id=NULL,
+                                    customer_id=$cust, employee_id=$emp, consigned_order_id=$ord,
+                                    consigned_holder_type=$ht, consigned_supplier_id=$sup, consigned_holder_name=$hn, updated_at=CURRENT_TIMESTAMP WHERE id=$kid",
+                                    ("$i", effImei), ("$st", curUnitSt),
+                                    ("$cust", curUnitSt == "TECHNICIAN" ? null : kgCustId),
+                                    ("$emp", curUnitSt == "TECHNICIAN" ? kgEmpId : null),
+                                    ("$ord", consignmentOrderId), ("$ht", curHolderType),
+                                    ("$sup", curSupId > 0 ? curSupId : null), ("$hn", curHolderName), ("$kid", khoSlotId));
+                                Run(c, "UPDATE v7_order_lines SET stock_unit_id=$kid WHERE id=$lid", ("$kid", khoSlotId), ("$lid", item.ConsignmentLineId));
+                                sid = khoSlotId;
+                            }
+                            else
+                            {
+                                throw new InvalidOperationException($"Mã IMEI '{effImei}' không tồn tại trong Kho hoặc danh sách Ký gửi. Vui lòng kiểm tra lại số IMEI.");
+                            }
                         }
                     }
                 }
@@ -2406,9 +2803,10 @@ public sealed class V7Orders(IWebHostEnvironment env)
             x.ProductId,
             x.ConsumeQty,
             CustomUnitPrice: x.UnitPrice,
-            Imei: x.IsSerialized ? x.EffectiveImei : null,
+            Imei: x.IsSerialized && !string.IsNullOrWhiteSpace(x.EffectiveImei) ? x.EffectiveImei : null,
             PlateNo: x.PlateNo,
-            VinNo: x.VinNo)).ToList();
+            VinNo: x.VinNo,
+            ReservedStockUnitId: x.IsSerialized && x.StockUnitId > 0 ? x.StockUnitId : null)).ToList();
 
         childOrderId = CreateMulti(
             actor: actor,
@@ -3747,20 +4145,21 @@ public sealed class V7Orders(IWebHostEnvironment env)
             var expDateStr = actDate.AddMonths((int)durationMonths).ToString("yyyy-MM-dd");
 
             using var lq = Cmd(c, @"SELECT l.id,l.product_id,p.name,p.is_serialized,l.quantity,l.unit_price_vnd,l.unit_cost_snapshot_vnd,
-                COALESCE(l.imei,''),COALESCE(l.plate_no,''),COALESCE(l.vin_no,''),COALESCE(l.installer_fee_vnd,0),COALESCE(m.product_kind,'GOODS'),COALESCE(l.activation_id,0)
+                COALESCE(l.imei,''),COALESCE(l.plate_no,''),COALESCE(l.vin_no,''),COALESCE(l.installer_fee_vnd,0),COALESCE(m.product_kind,'GOODS'),COALESCE(l.activation_id,0),COALESCE(l.stock_unit_id,0)
                 FROM v7_order_lines l JOIN products p ON p.id=l.product_id
                 LEFT JOIN product_catalog_metadata m ON m.product_id=p.id
                 WHERE l.order_id=$o AND l.deleted_at IS NULL ORDER BY l.id", ("$o", id));
-            var lines = new List<(long LineId, long ProductId, string ProductName, bool IsSerialized, long Qty, long UnitPrice, long UnitCost, string Imei, string PlateNo, string VinNo, long InstallerFee, string ProductKind, long TargetActId)>();
+            var lines = new List<(long LineId, long ProductId, string ProductName, bool IsSerialized, long Qty, long UnitPrice, long UnitCost, string Imei, string PlateNo, string VinNo, long InstallerFee, string ProductKind, long TargetActId, long PreAssignedSid)>();
             using (var lr = lq.ExecuteReader())
             {
                 while (lr.Read())
-                    lines.Add((lr.GetInt64(0), lr.GetInt64(1), lr.GetString(2), lr.GetInt64(3) == 1, lr.GetInt64(4), lr.GetInt64(5), lr.GetInt64(6), lr.GetString(7), lr.GetString(8), lr.GetString(9), lr.GetInt64(10), lr.GetString(11), lr.GetInt64(12)));
+                    lines.Add((lr.GetInt64(0), lr.GetInt64(1), lr.GetString(2), lr.GetInt64(3) == 1, lr.GetInt64(4), lr.GetInt64(5), lr.GetInt64(6), lr.GetString(7), lr.GetString(8), lr.GetString(9), lr.GetInt64(10), lr.GetString(11), lr.GetInt64(12), lr.GetInt64(13)));
             }
 
             long? saleOutTxId = null;
             bool anyStockDeducted = false;
             bool anyExternalNoStock = false;
+            var preReservedSids = lines.Where(x => x.PreAssignedSid > 0).Select(x => x.PreAssignedSid).ToHashSet();
             foreach (var ln in lines)
             {
                 if (ln.IsSerialized)
@@ -3779,8 +4178,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                         var existingByImeiId = Scalar(c, "SELECT COALESCE((SELECT id FROM stock_units WHERE UPPER(TRIM(imei))=UPPER($imei) AND deleted_at IS NULL LIMIT 1), 0)", ("$imei", ln.Imei));
                         if (existingByImeiId > 0)
                         {
-                            // Mã IMEI đã được Kế toán nhập sẵn trong Kho (hoặc đang nằm trong slot CHỜ-NHẬP-IMEI của đơn xuất lô)
-                            ReclaimAnonymouslyHeldStockUnitIfNeeded(c, existingByImeiId, warehouse, actor);
+                            // Mã IMEI đã được Kế toán nhập sẵn trong Kho (hoặc đang nằm trong slot CHỜ-NHẬP-IMEI / Ký gửi ẩn danh)
+                            ReclaimAnonymouslyHeldStockUnitIfNeeded(c, existingByImeiId, warehouse, actor, keepConsignmentOrderId: parentConsignmentOrderId);
                             using var find = Cmd(c, "SELECT status, COALESCE(warehouse_id, $w) FROM stock_units WHERE id=$id", ("$w", warehouse), ("$id", existingByImeiId));
                             using var fr = find.ExecuteReader();
                             fr.Read();
@@ -3867,39 +4266,56 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     }
                     else if (deductStock)
                     {
-                        // Hoàn thành đơn trước khi biết IMEI ("CHỜ-NHẬP-IMEI" nhưng vẫn trừ tồn kho):
-                        var lnSku = Str(c, "SELECT UPPER(COALESCE(sku,'')) FROM products WHERE id=$p", ("$p", ln.ProductId));
-                        var nasaSp19Id = lnSku == "DX00002"
-                            ? Scalar(c, "SELECT COALESCE((SELECT id FROM products WHERE UPPER(sku)='SP000019' AND deleted_at IS NULL LIMIT 1), 0)")
-                            : 0;
-                        using var findSlot = Cmd(c, @"SELECT u.id, COALESCE(u.warehouse_id, $w) FROM stock_units u
-                            WHERE (u.product_id=$p OR ($sp19>0 AND u.product_id=$sp19))
-                              AND (u.status='IN_STOCK' OR ($pkg>0 AND u.consigned_order_id=$pkg AND u.status IN ('CONSIGNED','TECHNICIAN')))
-                              AND u.deleted_at IS NULL
-                            ORDER BY CASE WHEN $pkg>0 AND u.consigned_order_id=$pkg THEN 0 ELSE 1 END,
-                                     CASE WHEN u.product_id=$p THEN 0 ELSE 1 END,
-                                     CASE WHEN u.warehouse_id=$w THEN 0 ELSE 1 END,
-                                     CASE WHEN u.imei LIKE 'KHO-%' THEN 0 ELSE 1 END,
-                                     CASE WHEN EXISTS (
-                                         SELECT 1 FROM v7_order_lines lp JOIN v7_orders op ON op.id=lp.order_id
-                                         WHERE UPPER(TRIM(COALESCE(lp.imei,'')))=UPPER(TRIM(u.imei))
-                                           AND op.status NOT IN ('CANCELLED','COMPLETED') AND COALESCE(op.order_kind,'INSTALL')<>'CONSIGNMENT'
-                                           AND op.deleted_at IS NULL AND lp.deleted_at IS NULL
-                                     ) THEN 1 ELSE 0 END,
-                                     u.id DESC LIMIT 1",
-                            ("$p", ln.ProductId), ("$sp19", nasaSp19Id), ("$w", warehouse), ("$pkg", parentConsignmentOrderId));
-                        using var sr = findSlot.ExecuteReader();
-                        if (sr.Read())
+                        // Hoàn thành đơn trước khi biết IMEI ("CHỜ-NHẬP-IMEI" nhưng vẫn trừ tồn kho hoặc tiếp nhận suất từ Đơn ký gửi KG7):
+                        if (ln.PreAssignedSid > 0)
                         {
-                            stockUnitId = sr.GetInt64(0);
-                            if (txWarehouse <= 0 && !sr.IsDBNull(1)) txWarehouse = sr.GetInt64(1);
-                            sr.Close();
-                            recordSaleOutForUnit = true;
+                            var preSt = Str(c, "SELECT COALESCE((SELECT status FROM stock_units WHERE id=$id AND deleted_at IS NULL),'')", ("$id", ln.PreAssignedSid));
+                            if (preSt is "IN_STOCK" or "CONSIGNED" or "TECHNICIAN")
+                            {
+                                stockUnitId = ln.PreAssignedSid;
+                                var preWh = Scalar(c, "SELECT COALESCE(warehouse_id, $w) FROM stock_units WHERE id=$id", ("$w", warehouse), ("$id", ln.PreAssignedSid));
+                                if (txWarehouse <= 0) txWarehouse = preWh;
+                                recordSaleOutForUnit = true;
+                            }
                         }
-                        else
+
+                        if (stockUnitId <= 0)
                         {
+                            var lnSku = Str(c, "SELECT UPPER(COALESCE(sku,'')) FROM products WHERE id=$p", ("$p", ln.ProductId));
+                            var nasaSp19Id = lnSku == "DX00002"
+                                ? Scalar(c, "SELECT COALESCE((SELECT id FROM products WHERE UPPER(sku)='SP000019' AND deleted_at IS NULL LIMIT 1), 0)")
+                                : 0;
+                            using var findSlot = Cmd(c, @"SELECT u.id, COALESCE(u.warehouse_id, $w) FROM stock_units u
+                                WHERE (u.product_id=$p OR ($sp19>0 AND u.product_id=$sp19))
+                                  AND (u.status='IN_STOCK' OR ($pkg>0 AND u.consigned_order_id=$pkg AND u.status IN ('CONSIGNED','TECHNICIAN')))
+                                  AND u.deleted_at IS NULL
+                                ORDER BY CASE WHEN $pkg>0 AND u.consigned_order_id=$pkg THEN 0 ELSE 1 END,
+                                         CASE WHEN u.product_id=$p THEN 0 ELSE 1 END,
+                                         CASE WHEN u.warehouse_id=$w THEN 0 ELSE 1 END,
+                                         CASE WHEN u.imei LIKE 'KHO-%' THEN 0 ELSE 1 END,
+                                         CASE WHEN EXISTS (
+                                             SELECT 1 FROM v7_order_lines lp JOIN v7_orders op ON op.id=lp.order_id
+                                             WHERE UPPER(TRIM(COALESCE(lp.imei,'')))=UPPER(TRIM(u.imei))
+                                               AND op.status NOT IN ('CANCELLED','COMPLETED') AND COALESCE(op.order_kind,'INSTALL')<>'CONSIGNMENT'
+                                               AND op.deleted_at IS NULL AND lp.deleted_at IS NULL
+                                         ) THEN 1 ELSE 0 END,
+                                         u.id DESC",
+                                ("$p", ln.ProductId), ("$sp19", nasaSp19Id), ("$w", warehouse), ("$pkg", parentConsignmentOrderId));
+                            using var sr = findSlot.ExecuteReader();
+                            while (sr.Read())
+                            {
+                                var candSid = sr.GetInt64(0);
+                                if (preReservedSids.Contains(candSid)) continue;
+                                stockUnitId = candSid;
+                                if (txWarehouse <= 0 && !sr.IsDBNull(1)) txWarehouse = sr.GetInt64(1);
+                                recordSaleOutForUnit = true;
+                                break;
+                            }
                             sr.Close();
-                            throw new InvalidOperationException($"Sản phẩm '{ln.ProductName}' hiện đã hết tồn kho để trừ (Tồn = 0). Vui lòng nhập kho trước khi hoàn tất đơn có trừ tồn kho, hoặc tích chọn 'Không trừ tồn kho'.");
+                            if (stockUnitId <= 0)
+                            {
+                                throw new InvalidOperationException($"Sản phẩm '{ln.ProductName}' hiện đã hết tồn kho để trừ (Tồn = 0). Vui lòng nhập kho trước khi hoàn tất đơn có trừ tồn kho, hoặc tích chọn 'Không trừ tồn kho'.");
+                            }
                         }
                     }
 
@@ -4264,18 +4680,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                                 if (Scalar(c, "SELECT COUNT(*) FROM v7_stock_effects WHERE stock_unit_id=$oid AND order_id<>$o", ("$oid", otherId), ("$o", id)) > 0)
                                     DetachStockEffectToArchive(c, otherId, actor);
 
-                                var otherKgId = Scalar(c, "SELECT COALESCE(consigned_order_id, 0) FROM stock_units WHERE id=$oid", ("$oid", otherId));
-                                // Hoàn lại slot tạm giữ về IN_STOCK và chuyển thiết bị thực tế của Kế toán sang INSTALLED để tổng tồn kho giữ nguyên (không bị trừ 2 lần)
-                                Run(c, "UPDATE stock_units SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL, consigned_order_id=NULL, consigned_holder_type='', consigned_supplier_id=NULL, consigned_holder_name='', updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
-                                    ("$w", defaultWh), ("$sid", stockUnitId));
-                                Run(c, "UPDATE stock_units SET status='INSTALLED', warehouse_id=NULL, customer_id=$c, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$oid",
-                                    ("$c", customer), ("$oid", otherId));
-                                if (otherKgId > 0)
-                                    MarkConsignmentUnitInstalled(c, otherKgId, otherId, id, cleanImei, cleanPlate, cleanVin);
-                                Run(c, "UPDATE inventory_transaction_lines SET stock_unit_id=$oid, product_id=$op WHERE stock_unit_id=$sid AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM inventory_transaction_lines x WHERE x.transaction_id=inventory_transaction_lines.transaction_id AND x.stock_unit_id=$oid)",
-                                    ("$oid", otherId), ("$op", otherProdId), ("$sid", stockUnitId));
-                                Run(c, "UPDATE v7_stock_effects SET stock_unit_id=$oid WHERE order_id=$o AND stock_unit_id=$sid",
-                                    ("$oid", otherId), ("$o", id), ("$sid", stockUnitId));
+                                ReleaseOrSwapExistingSlotIntoTargetUnit(c, stockUnitId, otherId, otherProdId, otherStatus, id, customer, defaultWh, cleanImei, cleanPlate, cleanVin);
                                 stockUnitId = otherId;
                             }
                             else
@@ -4471,6 +4876,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     ("$act", actDateStr),
                     ("$notes", effNewNotes),
                     ("$id", id));
+                SyncSupplementedChildOrderToParentConsignment(c, id);
             }
 
             // Đồng bộ ngay thông tin IMEI + Biển số + Ghi chú sang Hóa đơn công nợ SALE (nếu chứng từ chưa chốt số khóa sổ)
@@ -5975,15 +6381,8 @@ public sealed class V7Orders(IWebHostEnvironment env)
                                     throw new InvalidOperationException($"Mã IMEI '{cleanImei}' đang ở trạng thái '{otherStatus}' (không khả dụng trong kho).");
                                 if (Scalar(c, "SELECT COUNT(*) FROM v7_stock_effects WHERE stock_unit_id=$oid AND order_id<>$o", ("$oid", otherId), ("$o", id)) > 0)
                                     DetachStockEffectToArchive(c, otherId, actor);
-                                Run(c, "UPDATE stock_units SET status='IN_STOCK', warehouse_id=$w, customer_id=NULL, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$sid",
-                                    ("$w", effWarehouse), ("$sid", stockUnitId));
-                                Run(c, "UPDATE stock_units SET status='INSTALLED', warehouse_id=NULL, customer_id=$c, employee_id=NULL, updated_at=CURRENT_TIMESTAMP WHERE id=$oid",
-                                    ("$c", effCustomerId), ("$oid", otherId));
                                 var otherProdId = Scalar(c, "SELECT COALESCE((SELECT product_id FROM stock_units WHERE id=$oid), $p)", ("$oid", otherId), ("$p", ln.ProductId));
-                                Run(c, "UPDATE inventory_transaction_lines SET stock_unit_id=$oid, product_id=$op WHERE stock_unit_id=$sid AND NOT EXISTS (SELECT 1 FROM inventory_transaction_lines x WHERE x.transaction_id=inventory_transaction_lines.transaction_id AND x.stock_unit_id=$oid)",
-                                    ("$oid", otherId), ("$op", otherProdId), ("$sid", stockUnitId));
-                                Run(c, "UPDATE v7_stock_effects SET stock_unit_id=$oid WHERE order_id=$o AND stock_unit_id=$sid",
-                                    ("$oid", otherId), ("$o", id), ("$sid", stockUnitId));
+                                ReleaseOrSwapExistingSlotIntoTargetUnit(c, stockUnitId, otherId, otherProdId, otherStatus, id, effCustomerId, effWarehouse, cleanImei, cleanPlate, cleanVin);
                                 stockUnitId = otherId;
                             }
                             else
@@ -6042,6 +6441,7 @@ public sealed class V7Orders(IWebHostEnvironment env)
                     ("$plate", string.Join(", ", allPlates.Distinct())),
                     ("$vin", string.Join(", ", allVins.Distinct())),
                     ("$id", id));
+                SyncSupplementedChildOrderToParentConsignment(c, id);
             }
             else
             {

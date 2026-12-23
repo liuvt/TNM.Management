@@ -497,7 +497,7 @@
                 {
                     <div style="margin-bottom:0.9rem;padding:0.8rem 1rem;background:#f5f3ff;border:1px solid #c4b5fd;border-left:4px solid #7c3aed;border-radius:8px;font-size:0.88rem;color:#4c1d95">
                         <strong>📤 Quy tắc Đơn ký gửi chuẩn ERP (`KG7`):</strong>
-                        Hệ thống chuyển ngay thiết bị từ <strong>Tồn trong kho (Khả dụng)</strong> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong> trên trang Kho, gắn rõ tên người giữ, <strong>CHƯA tính công nợ (`0 ₫`)</strong> và <strong>CHƯA trôi hạn thuê bao</strong>. Khi ở dưới lắp xong bao nhiêu máy gửi <code>BSX + IMEI</code> về thì nghiệm thu ghi công nợ đúng bấy nhiêu máy; máy trả lại bấm thu hồi về kho.
+                        Xuất ký gửi chỉ quản lý theo <strong>Sản phẩm &amp; Số lượng</strong> (<strong>không nhập IMEI khi ký gửi</strong>), chuyển ngay thiết bị từ <strong>Tồn trong kho (Khả dụng)</strong> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong>, <strong>CHƯA tính công nợ (`0 ₫`)</strong> và <strong>CHƯA trôi hạn thuê bao</strong>. Khi hoàn thành lắp đặt thực tế mới nhập <code>IMEI + Biển số</code> (hoặc hoàn thành trước rồi bấm <strong>📝 Bổ sung IMEI</strong> sau giống Đơn lắp đặt); máy chưa lắp trả lại bấm thu hồi về kho.
                     </div>
 
                     <div class="form-grid">
@@ -615,7 +615,7 @@
                     </div>
 
                     <div style="margin-top:1rem;border-top:1px solid #e2e8f0;padding-top:0.85rem">
-                        <h3 style="font-size:0.95rem;margin:0 0 0.5rem 0">Danh sách thiết bị xuất ký gửi (Chọn theo Số lượng hoặc dán danh sách IMEI)</h3>
+                        <h3 style="font-size:0.95rem;margin:0 0 0.5rem 0">Danh sách thiết bị xuất ký gửi (Chỉ khai báo Sản phẩm &amp; Số lượng — Không nhập IMEI lúc ký gửi)</h3>
                         <div class="form-grid">
                             <label style="grid-column:span 2">Chọn sản phẩm xuất ký gửi *
                                 <select @bind="product" @bind:after="OnDraftProductPickChanged">
@@ -632,9 +632,6 @@
                             <label>Đơn giá dự kiến khi nghiệm thu (VND)
                                 <input type="number" min="0" step="1000" value="@EffectivePendingDraftPrice" @onchange="e => OnPendingDraftPriceEdited(e.Value?.ToString())" style="font-weight:700" />
                             </label>
-                            <label style="grid-column:span 3">Danh sách mã IMEI xuất ký gửi cụ thể (Tùy chọn — mỗi dòng 1 mã hoặc cách nhau dấu phẩy; để trống nếu xuất theo Số lượng)
-                                <textarea @bind="consignRawImeis" rows="2" placeholder="VD: 1200013391, 1200013392... (Nếu để trống hệ thống tự rút đủ Số lượng thiết bị từ Kho khả dụng)"></textarea>
-                            </label>
                             <div style="display:flex;align-items:flex-end">
                                 <button type="button" class="btn secondary" data-confirm="none" @onclick="AddConsignmentDraftLines">+ Thêm vào danh sách ký gửi</button>
                             </div>
@@ -649,8 +646,7 @@
                                             <th>STT</th>
                                             <th>Mã SP &amp; Tên thiết bị</th>
                                             <th>Tồn khả dụng</th>
-                                            <th>Mã IMEI chỉ định</th>
-                                            <th>Số lượng</th>
+                                            <th>Số lượng ký gửi</th>
                                             <th>Đơn giá dự kiến (khi lắp)</th>
                                             <th>Xóa</th>
                                         </tr>
@@ -666,7 +662,6 @@
                                                 <td><strong>@(dIdx + 1)</strong></td>
                                                 <td><strong>@(p?.Sku ?? "—")</strong> — @(p?.Name ?? "—")</td>
                                                 <td><span class="chip @(p is not null && p.StockInHand >= item.Quantity ? "green-chip" : "orange-chip")">Tồn: @(p?.StockInHand.ToString("N0") ?? "0")</span></td>
-                                                <td><strong style="color:#6d28d9">@(string.IsNullOrWhiteSpace(item.Imei) ? "Tự rút từ Kho khi tạo đơn" : item.Imei)</strong></td>
                                                 <td><strong>@item.Quantity</strong></td>
                                                 <td>
                                                     <input type="number" min="0" step="1000" value="@uPrice" @onchange="e => UpdateDraftCustomPrice(dIdx, e.Value?.ToString())" style="max-width:135px;font-weight:700" />
@@ -1440,7 +1435,16 @@
                                 var serializedCnt = o.Lines.Count(l => l.IsSerialized);
                                 var filledImeiCnt = o.Lines.Count(l => l.IsSerialized && !string.IsNullOrWhiteSpace(l.Imei));
                             }
-                            @if (serializedCnt > 1)
+                            @if (o.OrderKind == "CONSIGNMENT")
+                            {
+                                var installedSerCnt = o.Lines.Count(l => l.IsSerialized && l.ConsignmentLineStatus == "INSTALLED");
+                                var installedFilledImeiCnt = o.Lines.Count(l => l.IsSerialized && l.ConsignmentLineStatus == "INSTALLED" && !string.IsNullOrWhiteSpace(l.Imei));
+                                if (installedSerCnt > 0)
+                                {
+                                    <div style="margin-top:4px"><small style="color:#0f766e;font-weight:600">IMEI đã lắp: @installedFilledImeiCnt/@installedSerCnt xe</small></div>
+                                }
+                            }
+                            else if (serializedCnt > 1)
                             {
                                 <div style="margin-top:4px"><small style="color:#0f766e;font-weight:600">IMEI: @filledImeiCnt/@serializedCnt xe</small></div>
                             }
@@ -1765,7 +1769,7 @@
                                     <th>Sản phẩm</th>
                                     <th>Trạng thái ký gửi</th>
                                     <th>SL xử lý</th>
-                                    <th>Số IMEI thực tế *</th>
+                                    <th>Số IMEI thực tế (Hoặc bổ sung sau)</th>
                                     <th>Biển số xe</th>
                                     <th>Chủ xe / Số khung</th>
                                     <th>Đơn giá nghiệm thu (VND)</th>
@@ -1833,11 +1837,11 @@
                                         <td>
                                             @if(isHeld && ln.IsSerialized && SelectedOrder.Status != "CANCELLED")
                                             {
-                                                <input list="kg-stock-imeis-list" value="@(rep.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) ? "" : rep.Imei)" @oninput="e => SetKgLineReportAndAutoCheck(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" @onchange="e => SetKgLineReportAndAutoCheck(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" placeholder="@(string.IsNullOrWhiteSpace(ln.Imei) || ln.Imei.StartsWith("KHO-") ? "Nhập IMEI lắp thực tế..." : ln.Imei)" style="min-width:140px;font-weight:700" />
-                                                @if(!string.IsNullOrWhiteSpace(ln.Imei) && ln.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase))
-                                                {
-                                                    <div><small style="color:#6d28d9">Suất kho: @ln.Imei</small></div>
-                                                }
+                                                <input list="kg-stock-imeis-list" value="@(rep.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) ? "" : rep.Imei)" @oninput="e => SetKgLineReportAndAutoCheck(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" @onchange="e => SetKgLineReportAndAutoCheck(ln.Id, e.Value?.ToString() ?? string.Empty, null, null)" placeholder="Nhập IMEI lắp (hoặc bổ sung sau)..." style="min-width:140px;font-weight:700" />
+                                            }
+                                            else if(ln.ConsignmentLineStatus == "INSTALLED" && ln.IsSerialized && string.IsNullOrWhiteSpace(ln.Imei))
+                                            {
+                                                <span class="chip orange-chip" style="font-size:11px">Chờ bổ sung IMEI@(string.IsNullOrWhiteSpace(ln.ConsumedByOrderCode) ? "" : $" ({ln.ConsumedByOrderCode})")</span>
                                             }
                                             else
                                             {
@@ -2647,9 +2651,9 @@
                                 <span class="chip purple-chip">Tách đơn lắp từng phần</span>
                             </div>
                             <div style="font-size:12.5px;line-height:1.58;color:#1e293b">
-                                <div><strong>• Khi nào sử dụng:</strong> Xuất trước một lô thiết bị (IMEI hoặc Số lượng, VD: 10 máy) giao cho <strong>Kỹ thuật nội bộ / Nhà cung cấp / Đại lý – Khách hàng</strong> cầm giữ hộ để lắp dần.</div>
-                                <div style="margin-top:4px"><strong>• Khi mới xuất ký gửi:</strong> Thiết bị chuyển từ <em>Tồn khả dụng</em> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong> trên <code>/inventory</code> · <strong><code>0 ₫</code> công nợ</strong> · <strong>Chưa trôi hạn thuê bao</strong>.</div>
-                                <div style="margin-top:4px"><strong>• Lắp xong đợt nào nghiệm thu đợt đó (VD: lắp 4/10 máy):</strong> Mở đơn <code>KG7</code> → tích 4 dòng đã lắp (điền <code>BSX + IMEI</code>) → bấm <strong>Tách đơn nghiệm thu</strong>. Hệ thống tự tách 1 đơn con <code>SO7</code> / <code>TM7</code> hoàn thành cho đúng <strong>4 máy</strong> (ghi công nợ &amp; kích hoạt đúng 4 xe); <strong>6 máy còn lại</strong> tiếp tục treo Đang ký gửi.</div>
+                                <div><strong>• Khi nào sử dụng:</strong> Xuất trước một lô thiết bị theo <strong>Sản phẩm &amp; Số lượng</strong> (VD: 10 máy — <strong>chưa nhập IMEI lúc ký gửi</strong>) giao cho <strong>Kỹ thuật nội bộ / Nhà cung cấp / Đại lý – Khách hàng</strong> cầm giữ hộ để lắp dần.</div>
+                                <div style="margin-top:4px"><strong>• Khi mới xuất ký gửi:</strong> Thiết bị chuyển từ <em>Tồn khả dụng</em> sang cột <strong>Ký gửi / Kỹ thuật giữ</strong> trên <code>/inventory</code> · <strong><code>0 ₫</code> công nợ</strong> · <strong>Chưa trôi hạn thuê bao</strong> · <strong>Không gắn sẵn IMEI</strong>.</div>
+                                <div style="margin-top:4px"><strong>• Lắp xong đợt nào nghiệm thu đợt đó (VD: lắp 4/10 máy):</strong> Mở đơn <code>KG7</code> → tích 4 dòng đã lắp (điền <code>BSX + IMEI</code> ngay, hoặc để trống IMEI để hoàn thành trước rồi bấm <strong>📝 Bổ sung IMEI</strong> sau trên đơn lắp giống hệt luồng <code>SO7</code>) → bấm <strong>Báo lắp / Nghiệm thu</strong>. Hệ thống tự tách 1 đơn con <code>SO7</code> / <code>TM7</code> hoàn thành cho đúng <strong>4 máy</strong>; <strong>6 máy còn lại</strong> tiếp tục treo Đang ký gửi.</div>
                                 <div style="margin-top:4px"><strong>• Trả lại máy chưa lắp (VD: trả 1 máy):</strong> Tích máy trả lại trên đơn <code>KG7</code> → bấm <strong>Thu hồi về kho</strong> để cộng trả lại <em>Tồn khả dụng</em> (<code>0 ₫</code> công nợ). Khi hết số lượng giữ, đơn <code>KG7</code> tự khép kín.</div>
                             </div>
                         </div>
@@ -2835,7 +2839,7 @@
     private string createSource = "INTERNAL", createInstallerName = "";
 
     // Create form state (4/ CONSIGNMENT - KG7)
-    private string consignHolderType = "TECHNICIAN", consignPartnerName = "", consignRawImeis = "";
+    private string consignHolderType = "TECHNICIAN", consignPartnerName = "";
     private long consignTechnicianEmpId, consignSupplierId;
 
     // Process state for KG7 Consignment Order modal
@@ -3093,7 +3097,6 @@
         pickedPreDeclaredActivationId = 0;
         pickedConsignedLineId = 0;
         createParentConsignmentId = 0;
-        consignRawImeis = "";
         consignPartnerName = "";
         SwitchCreateOrderKind(kind);
         installAtText = DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss");
@@ -4520,14 +4523,17 @@
             createInstallerName = ch.HolderDisplay.Replace("NCC: ", "").Replace("Đối tác: ", "");
         }
 
-        var realImei = ch.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) ? null : ch.Imei;
-        if (!draftLines.Any(d => !string.IsNullOrWhiteSpace(realImei) && string.Equals(d.Imei, realImei, StringComparison.OrdinalIgnoreCase)))
+        var realImei = string.IsNullOrWhiteSpace(ch.Imei) || ch.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) ? null : ch.Imei;
+        var alreadyPickedSid = ch.StockUnitId is > 0 && draftLines.Any(d => d.ReservedStockUnitId == ch.StockUnitId);
+        var alreadyPickedImei = !string.IsNullOrWhiteSpace(realImei) && draftLines.Any(d => string.Equals(d.Imei, realImei, StringComparison.OrdinalIgnoreCase));
+        if (!alreadyPickedSid && !alreadyPickedImei)
         {
             draftLines.Add(new V7OrderLineDraft(
                 ch.ProductId,
                 1,
                 CustomUnitPrice: ch.SuggestedUnitPrice > 0 ? ch.SuggestedUnitPrice : null,
-                Imei: realImei));
+                Imei: realImei,
+                ReservedStockUnitId: ch.StockUnitId));
         }
         pickedConsignedLineId = 0;
         message = $"Đã đưa thiết bị ký gửi từ đơn {ch.ConsignmentOrderCode} ({ch.HolderDisplay}) vào danh sách đơn hàng. Khi đơn hoàn thành, hệ thống tự động trừ từ cột Ký gửi sang Đã lắp đặt (không trừ Kho lần 2).";
@@ -4540,27 +4546,8 @@
             message = "Lỗi: Vui lòng chọn sản phẩm cần xuất ký gửi.";
             return;
         }
-        var rawImeis = (consignRawImeis ?? "")
-            .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var customP = pendingDraftCustomPrice;
-        if (rawImeis.Count > 0)
-        {
-            foreach (var im in rawImeis)
-            {
-                if (!draftLines.Any(x => string.Equals(x.Imei, im, StringComparison.OrdinalIgnoreCase)))
-                    draftLines.Add(new V7OrderLineDraft(product, 1, CustomUnitPrice: customP, Imei: im));
-            }
-            consignRawImeis = "";
-        }
-        else
-        {
-            var qty = Math.Max(1, draftQty);
-            draftLines.Add(new V7OrderLineDraft(product, qty, CustomUnitPrice: customP));
-        }
+        var qty = Math.Max(1, draftQty);
+        draftLines.Add(new V7OrderLineDraft(product, qty, CustomUnitPrice: pendingDraftCustomPrice));
         product = 0;
         draftQty = 1;
         pendingDraftCustomPrice = null;
@@ -4570,23 +4557,9 @@
     private Task CreateConsignmentSubmit() => Act(actor =>
     {
         var items = draftLines.ToList();
-        if (product > 0)
+        if (product > 0 && draftQty > 0)
         {
-            var rawImeis = (consignRawImeis ?? "")
-                .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (rawImeis.Count > 0)
-            {
-                foreach (var im in rawImeis)
-                    if (!items.Any(x => string.Equals(x.Imei, im, StringComparison.OrdinalIgnoreCase)))
-                        items.Add(new V7OrderLineDraft(product, 1, CustomUnitPrice: pendingDraftCustomPrice, Imei: im));
-            }
-            else if (draftQty > 0)
-            {
-                items.Add(new V7OrderLineDraft(product, Math.Max(1, draftQty), CustomUnitPrice: pendingDraftCustomPrice));
-            }
+            items.Add(new V7OrderLineDraft(product, Math.Max(1, draftQty), CustomUnitPrice: pendingDraftCustomPrice));
         }
 
         var (ordId, ordCode, cnt) = Orders.CreateConsignmentOrder(
@@ -4608,7 +4581,6 @@
             durationMonths: 12);
 
         draftLines.Clear();
-        consignRawImeis = "";
         product = 0;
         draftQty = 1;
         pendingDraftCustomPrice = null;
@@ -4688,9 +4660,17 @@
             installAddress: editAddress,
             notes: kgBatchNote);
 
+        var pendingImeiCnt = chosen.Count(c =>
+        {
+            var srcLn = o.Lines.FirstOrDefault(x => x.Id == c.ConsignmentLineId);
+            return srcLn is { IsSerialized: true } && string.IsNullOrWhiteSpace(c.Imei);
+        });
         selectedKgLineIds.Clear();
         kgBatchNote = "";
-        return $"Đã nghiệm thu {res.ConsumedCount} thiết bị lắp đặt → Tự động sinh đơn {res.ChildOrderCode} & Hóa đơn công nợ {res.BilledAmountVnd:N0} ₫ (Đơn ký gửi {o.Code} còn đang giữ: {res.RemainingHeldCount} SP).";
+        var pendingHint = pendingImeiCnt > 0
+            ? $" · {pendingImeiCnt} thiết bị chưa nhập IMEI đang ở trạng thái Chờ nhập IMEI (bấm '📝 Bổ sung IMEI' trên đơn {res.ChildOrderCode} khi có mã)"
+            : "";
+        return $"Đã nghiệm thu {res.ConsumedCount} thiết bị lắp đặt → Tự động sinh đơn {res.ChildOrderCode}{pendingHint} & Hóa đơn công nợ {res.BilledAmountVnd:N0} ₫ (Đơn ký gửi {o.Code} còn đang giữ: {res.RemainingHeldCount} SP).";
     });
 
     private Task ReturnConsignmentSelectedLines() => Act(actor =>

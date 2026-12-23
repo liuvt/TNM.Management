@@ -1254,16 +1254,26 @@ public static class FlowTester
 
                 var sumAfterKg = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
                 var kgDetailRows = db.ProductImeiDetails(nasaProdAId).Where(d => d.OrderCode == kgOrdCode).ToList();
+                var kgCreatedOrd = v7Orders.List().First(o => o.Id == kgOrdId);
+                var kgActiveChoices = v7Orders.GetActiveConsignedStockChoices().Where(c => c.ConsignmentOrderId == kgOrdId).ToList();
                 Assert(kgOrdCode.StartsWith("KG7-") && kgCnt == 10 &&
                        sumAfterKg.InStockQty == 0 && sumAfterKg.ConsignedOrTechQty == 10 &&
                        kgDetailRows.Count == 10 && kgDetailRows.All(d => d.Holder.StartsWith("NCC:")) &&
+                       string.IsNullOrEmpty(kgCreatedOrd.Imei) &&
+                       kgCreatedOrd.Lines.All(l => string.IsNullOrEmpty(l.Imei)) &&
+                       kgActiveChoices.All(c => string.IsNullOrEmpty(c.Imei)) &&
                        !db.Invoices().Any(i => i.RefCode == kgOrdCode),
-                    $"Sau khi tạo Đơn ký gửi {kgOrdCode} (10 TB): Tồn khả dụng = {sumAfterKg.InStockQty}, Ký gửi = {sumAfterKg.ConsignedOrTechQty}, Công nợ lúc mới ký gửi phải bằng 0 ₫.");
+                    $"Sau khi tạo Đơn ký gửi {kgOrdCode} (10 TB): Không gắn sẵn IMEI lên dòng HELD, Tồn khả dụng = {sumAfterKg.InStockQty}, Ký gửi = {sumAfterKg.ConsignedOrTechQty}, Công nợ = 0 ₫.");
 
-                // Đợt 1: Lắp 4 thiết bị gửi BSX + IMEI về -> Nghiệm thu đợt 1 (chỉ ghi công nợ 4.000.000 ₫ cho 4 TB, còn giữ 6 TB)
-                var kgLines = v7Orders.List().First(o => o.Id == kgOrdId).Lines;
-                var batch1Drafts = kgLines.Take(4).Select((ln, idx) =>
-                    new V7ConsignmentConsumeDraft(ln.Id, 1, ln.Imei ?? "", $"60H-400.0{idx + 1}", $"Xe Ký gửi {idx + 1}", 1_000_000)).ToList();
+                // Đợt 1: Lắp 4 thiết bị (2 xe nhập IMEI ngay + 2 xe để trống hoàn thành trước, bổ sung IMEI sau giống Đơn lắp đặt SO7)
+                var kgLines = kgCreatedOrd.Lines;
+                var batch1Drafts = new List<V7ConsignmentConsumeDraft>
+                {
+                    new(kgLines[0].Id, 1, "1200030001", "60H-400.01", "Xe Ký gửi 1", 1_000_000),
+                    new(kgLines[1].Id, 1, "1200030002", "60H-400.02", "Xe Ký gửi 2", 1_000_000),
+                    new(kgLines[2].Id, 1, "", "60H-400.03", "Xe Ký gửi 3 (Bổ sung IMEI sau)", 1_000_000),
+                    new(kgLines[3].Id, 1, "", "60H-400.04", "Xe Ký gửi 4 (Bổ sung IMEI sau)", 1_000_000)
+                };
                 var batch1Res = v7Orders.ConsumeConsignmentBatch(
                     actor: cskhUserId,
                     consignmentOrderId: kgOrdId,
@@ -1271,17 +1281,40 @@ public static class FlowTester
                     targetCustomerId: cust3Id,
                     consumeOrderKind: "INSTALL",
                     sellerRecordId: seller2Id,
-                    notes: "Báo lắp đợt 1 gồm 4 xe");
+                    notes: "Báo lắp đợt 1 gồm 4 xe (2 có IMEI + 2 bổ sung sau)");
 
+                var childBatch1BeforeSup = v7Orders.List().First(o => o.Id == batch1Res.ChildOrderId);
                 var sumAfterBatch1 = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
                 var batch1Inv = db.Invoices().First(i => i.RefCode == batch1Res.ChildOrderCode && i.Type == "SALE");
                 var kgAfterBatch1 = v7Orders.List().First(o => o.Id == kgOrdId);
                 Assert(batch1Res.ConsumedCount == 4 && batch1Res.RemainingHeldCount == 6 &&
                        batch1Inv.Total == 4_000_000 &&
+                       childBatch1BeforeSup.HasMissingImei && childBatch1BeforeSup.MissingImeiCount == 2 &&
                        sumAfterBatch1.InStockQty == 0 && sumAfterBatch1.ConsignedOrTechQty == 6 &&
                        kgAfterBatch1.Status != "COMPLETED" && kgAfterBatch1.ConsignmentInstalledQty == 4 && kgAfterBatch1.ConsignmentHeldQty == 6 &&
-                       db.Devices().Any(d => d.Plate == "60H-400.01"),
-                    $"Sau khi lắp 4 TB: Hóa đơn công nợ phải ghi đúng 4.000.000 ₫ ({batch1Inv.Total:N0}), Ký gửi còn 6 ({sumAfterBatch1.ConsignedOrTechQty}), Tồn kho vẫn 0 ({sumAfterBatch1.InStockQty}).");
+                       kgAfterBatch1.Lines.Where(l => l.ConsignmentLineStatus == "HELD").All(l => string.IsNullOrEmpty(l.Imei)) &&
+                       db.Devices().Any(d => d.Plate == "60H-400.01" && d.Imei == "1200030001"),
+                    $"Sau khi lắp 4 TB (2 chờ nhập IMEI): Đơn con {batch1Res.ChildOrderCode} ở trạng thái Chờ nhập 2 IMEI, Hóa đơn công nợ = {batch1Inv.Total:N0} ₫, Ký gửi còn 6 ({sumAfterBatch1.ConsignedOrTechQty}), Tồn kho vẫn 0 ({sumAfterBatch1.InStockQty}).");
+
+                // Bổ sung IMEI sau cho 2 dòng chờ nhập trên đơn con SO7 (trong đó 1200030003 & 1200020003 đang nằm trong suất giữ ẩn danh của KG7) -> Hoán đổi suất êm, không hụt 6 dòng HELD của KG7!
+                var supPayload = childBatch1BeforeSup.Lines.Select((ln, idx) =>
+                    new V7OrderLineReport(
+                        ln.Id,
+                        idx == 2 ? "1200030003" : idx == 3 ? "1200020003" : (ln.Imei ?? ""),
+                        ln.PlateNo,
+                        ln.VinNo)).ToList();
+                var newlySupCnt = v7Orders.SupplementCompletedOrderImeis(cskhUserId, batch1Res.ChildOrderId, supPayload);
+                var childBatch1AfterSup = v7Orders.List().First(o => o.Id == batch1Res.ChildOrderId);
+                var sumAfterSup = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
+                var kgAfterSup = v7Orders.List().First(o => o.Id == kgOrdId);
+                Assert(newlySupCnt == 2 && !childBatch1AfterSup.HasMissingImei &&
+                       sumAfterSup.InStockQty == 0 && sumAfterSup.ConsignedOrTechQty == 6 &&
+                       kgAfterSup.ConsignmentInstalledQty == 4 && kgAfterSup.ConsignmentHeldQty == 6 &&
+                       kgAfterSup.Lines.Where(l => l.ConsignmentLineStatus == "INSTALLED").All(l => !string.IsNullOrEmpty(l.Imei)) &&
+                       kgAfterSup.Lines.Where(l => l.ConsignmentLineStatus == "HELD").All(l => string.IsNullOrEmpty(l.Imei)) &&
+                       db.Devices().Any(d => d.Plate == "60H-400.03" && d.Imei == "1200030003") &&
+                       db.Devices().Any(d => d.Plate == "60H-400.04" && d.Imei == "1200020003"),
+                    "Sau khi bổ sung 2 IMEI trên đơn con: Kích hoạt đủ 4 xe, đồng bộ IMEI ngược về 4 dòng Đã lắp của KG7, giữ nguyên 6 dòng Đang ký gửi (không trừ trùng tồn kho).");
 
                 // Đợt 2: Khách trả lại 1 thiết bị về kho -> Tồn kho tăng +1, Ký gửi giảm còn 5, Công nợ vẫn giữ nguyên 4.000.000 ₫ (0 ₫ phát sinh)
                 var return1Line = v7Orders.List().First(o => o.Id == kgOrdId).Lines.First(l => l.ConsignmentLineStatus == "HELD");
@@ -1294,11 +1327,25 @@ public static class FlowTester
                        db.Invoices().First(i => i.RefCode == batch1Res.ChildOrderCode && i.Type == "SALE").Total == 4_000_000,
                     $"Sau khi trả lại 1 TB: Tồn kho khả dụng tăng về 1 ({sumAfterRet1.InStockQty}), Ký gửi còn 5 ({sumAfterRet1.ConsignedOrTechQty}), Công nợ không bị biến động.");
 
-                // Đợt 3: CSKH tạo đơn SO7 lẻ bình thường như thường lệ, chọn/nhập IMEI từ mục Ký gửi -> Tự động trừ từ Ký gửi (5 -> 4), không đụng vào 1 máy IN_STOCK!
+                // Kiểm chứng hoán đổi tự động ReclaimAnonymouslyHeldStockUnitIfNeeded:
+                // Khi đơn lắp đặt kho thường (không liên quan KG7) lắp trúng 1 mã IMEI thật đang bị KG7 giữ suất ẩn danh trong lúc IN_STOCK = 1 -> tự đổi suất KG7 sang máy IN_STOCK để giữ nguyên Ký gửi = 5!
+                var anonHeldDetail = db.ProductImeiDetails(nasaProdAId).First(d => d.Status == "CONSIGNED" && !d.Imei.StartsWith("KHO-"));
+                var unrelatedWhOrd = v7Orders.CreateMulti(
+                    cskhUserId, cust2Id,
+                    [new V7OrderLineDraft(nasaProdAId, 1, CustomUnitPrice: 1_100_000, Imei: anonHeldDetail.Imei, PlateNo: "51H-888.77", VinNo: "Xe kho thường")],
+                    "Q1", "Đơn kho thường trùng suất ẩn danh KG7", false, "0901112222", null, "Sale Nội Bộ", "Chủ xe Q1",
+                    durationMonths: 12, warehouseId: wh1Id, partner: false, installer: "Kỹ thuật TNM", installerEmployeeId: installerId,
+                    deductStock: true, sellerRecordId: seller2Id, noInstallFee: false, orderKind: "INSTALL", completeImmediately: true);
+                var sumAfterUnrelated = db.ProductStockSummaries().First(s => s.ProductId == nasaProdAId);
+                Assert(sumAfterUnrelated.InStockQty == 0 && sumAfterUnrelated.ConsignedOrTechQty == 5,
+                    $"Đơn lắp đặt ngoài KG7 dùng hộp IMEI {anonHeldDetail.Imei} phải tự hoán đổi suất giữ ẩn danh, giữ nguyên Ký gửi = 5 (thực tế: {sumAfterUnrelated.ConsignedOrTechQty}), Tồn kho = 0.");
+                v7Orders.SoftDeleteOrder(ownerId, unrelatedWhOrd);
+
+                // Đợt 3: CSKH tạo đơn TM7 lẻ liên kết nguồn Ký gửi (chưa điền IMEI lúc tạo) -> Tự động trừ từ Ký gửi (5 -> 4), không đụng vào 1 máy IN_STOCK!
                 var consignedChoice = v7Orders.GetActiveConsignedStockChoices().First(c => c.ConsignmentOrderId == kgOrdId);
                 var cskhDirectFromKg = v7Orders.CreateMulti(
                     cskhUserId, cust3Id,
-                    [new V7OrderLineDraft(consignedChoice.ProductId, 1, CustomUnitPrice: 1_000_000, Imei: consignedChoice.Imei, PlateNo: "60H-400.99", VinNo: "Xe CSKH lấy từ KG")],
+                    [new V7OrderLineDraft(consignedChoice.ProductId, 1, CustomUnitPrice: 1_000_000, Imei: consignedChoice.Imei, PlateNo: "60H-400.99", VinNo: "Xe CSKH lấy từ KG", ReservedStockUnitId: consignedChoice.StockUnitId)],
                     "Đồng Nai", "CSKH báo đơn lẻ từ nguồn ký gửi", false, "0903334444", null, "Trần Sale Mới", "Chủ xe lẻ KG",
                     durationMonths: 12, warehouseId: wh1Id, partner: true, installer: "NCC lắp", installerEmployeeId: null,
                     deductStock: true, sellerRecordId: seller2Id, noInstallFee: true, orderKind: "COMMERCIAL",
