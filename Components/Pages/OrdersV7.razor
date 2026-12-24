@@ -1641,6 +1641,16 @@
                     </p>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    @if(canCreateSalesReturn && SelectedOrder.Status == "COMPLETED" && SelectedOrder.OrderKind is "INSTALL" or "COMMERCIAL")
+                    {
+                        <button type="button"
+                                class="btn @(showSalesReturnPanel ? "" : "secondary") btn-sm"
+                                style="@(showSalesReturnPanel ? "background:#b45309;border-color:#b45309" : "border-color:#f59e0b;color:#b45309;font-weight:700")"
+                                data-confirm="none"
+                                @onclick="ToggleSalesReturnPanel">
+                            ↩️ Trả lại hàng bán@(orderSalesReturns.Count > 0 ? $" ({orderSalesReturns.Count})" : "")
+                        </button>
+                    }
                     <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ExportSingleOrderExcel(SelectedOrder)">📥 Xuất Excel đơn này</button>
                     <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseOrderModal">✕ Đóng</button>
                 </div>
@@ -2449,6 +2459,167 @@
                                 </table>
                             </div>
                             <TablePager Pager="orderLinePager" TotalCount="totalOrderLines" OnChange="StateHasChanged" />
+
+                            @if(canCreateSalesReturn && showSalesReturnPanel && SelectedOrder.Status == "COMPLETED" && SelectedOrder.OrderKind is "INSTALL" or "COMMERCIAL")
+                            {
+                                var returnableLines = SelectedOrder.Lines
+                                    .Select(l => (Line: l, Returned: returnedQtyByLine.TryGetValue(l.Id, out var rq) ? rq : 0L))
+                                    .Where(x => x.Line.Quantity - x.Returned > 0)
+                                    .ToList();
+                                var pickedRetEntry = returnableLines.FirstOrDefault(x => x.Line.Id == salesReturnLineId);
+                                if (pickedRetEntry.Line is null && returnableLines.Count > 0)
+                                {
+                                    pickedRetEntry = returnableLines[0];
+                                }
+                                var maxRetQty = pickedRetEntry.Line is not null ? Math.Max(1L, pickedRetEntry.Line.Quantity - pickedRetEntry.Returned) : 1L;
+                                var effRetQty = Math.Clamp(salesReturnQty, 1L, maxRetQty);
+                                var estReturnAmt = (pickedRetEntry.Line?.UnitPrice ?? 0L) * effRetQty;
+                                var effRetFee = Math.Clamp(salesReturnFeeVnd, 0L, estReturnAmt);
+                                var estNetCredit = Math.Max(0L, estReturnAmt - effRetFee);
+
+                                <div style="margin-top:14px;padding:14px;border-radius:10px;background:#fffbeb;border:1.5px solid #f59e0b">
+                                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                                        <div>
+                                            <strong style="color:#92400e;font-size:0.95rem">↩️ Lập Phiếu Trả lại hàng đã bán (TH7-...) — Đơn @SelectedOrder.Code</strong>
+                                            <div style="font-size:12px;color:#78350f">Tự động kết chuyển <strong>Giá trị hàng bán bị trả lại (2.2)</strong>, hoàn kho giảm <strong>Giá vốn hàng bán (4)</strong>, ghi nhận <strong>Phí trả hàng (8.1)</strong> và cấn trừ công nợ / hoàn tiền khách hàng (không trùng lặp số liệu).</div>
+                                        </div>
+                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showSalesReturnPanel = false">Thu gọn</button>
+                                    </div>
+
+                                    @if(returnableLines.Count == 0)
+                                    {
+                                        <div style="padding:10px 12px;background:#fef3c7;border-radius:8px;color:#92400e;font-weight:600;font-size:12.5px">
+                                            Toàn bộ sản phẩm trên đơn @SelectedOrder.Code đã được lập Phiếu trả lại hàng bán hết.
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="form-grid">
+                                            <label style="grid-column:span 2">Chọn dòng sản phẩm khách trả lại *
+                                                <select value="@(pickedRetEntry.Line?.Id ?? 0)" @onchange="OnSalesReturnLineChanged">
+                                                    @foreach(var rl in returnableLines)
+                                                    {
+                                                        var rem = rl.Line.Quantity - rl.Returned;
+                                                        var imeiTxt = !string.IsNullOrWhiteSpace(rl.Line.Imei) ? $" · IMEI: {rl.Line.Imei}" : "";
+                                                        var plateTxt = !string.IsNullOrWhiteSpace(rl.Line.PlateNo) ? $" · BS: {rl.Line.PlateNo}" : "";
+                                                        <option value="@rl.Line.Id">[@rl.Line.ProductSku] @rl.Line.ProductName@imeiTxt@plateTxt — Còn trả được: @rem / @rl.Line.Quantity (Đơn giá: @rl.Line.UnitPrice.ToString("N0") ₫)</option>
+                                                    }
+                                                </select>
+                                            </label>
+                                            <label>Số lượng trả lại (Tối đa: @maxRetQty) *
+                                                <input type="number" min="1" max="@maxRetQty" @bind="salesReturnQty" />
+                                            </label>
+                                            <label>Phí trả hàng thu khách (VND → Mục 8.1)
+                                                <input type="number" min="0" max="@estReturnAmt" step="10000" @bind="salesReturnFeeVnd" />
+                                            </label>
+                                            <label>Kho nhận lại hàng trả
+                                                <select @bind="salesReturnWarehouseId" disabled="@(!salesReturnRestock)">
+                                                    @foreach(var w in warehouses)
+                                                    {
+                                                        <option value="@w.Id">@w.Name (@w.Code)</option>
+                                                    }
+                                                </select>
+                                            </label>
+                                            <label>Phương thức hoàn tiền (nếu đơn đã thu tiền)
+                                                <select @bind="salesReturnRefundMethod">
+                                                    <option value="CASH">Tiền mặt (Sổ quỹ TM)</option>
+                                                    <option value="BANK">Chuyển khoản Ngân hàng</option>
+                                                </select>
+                                            </label>
+                                            <label class="checkbox-row" style="grid-column:span 2;padding:7px 10px;background:#fff;border:1px solid #fcd34d;border-radius:8px">
+                                                <input type="checkbox" @bind="salesReturnRestock" />
+                                                <span>
+                                                    <strong>Nhập hoàn lại Kho khả dụng</strong>
+                                                    <small style="display:block;color:#64748b">Tích chọn nếu hàng trả về còn sử dụng được (tự động cộng lại tồn kho, ngừng tính hạn thiết bị trên <code>/devices</code> và giảm Giá vốn hàng bán mục 4).</small>
+                                                </span>
+                                            </label>
+                                            <label style="grid-column:1 / -1">Lý do trả lại hàng bán *
+                                                <input @bind="salesReturnReason" placeholder="VD: Khách đổi sang dòng thiết bị khác / Hủy xe trả lại thiết bị..." />
+                                            </label>
+                                        </div>
+
+                                        <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 12px;background:#fff;border:1px solid #fde68a;border-radius:8px">
+                                            <div style="font-size:12.5px;color:#1e293b">
+                                                Giảm trừ Doanh thu (2.2): <strong style="color:#b45309">@estReturnAmt.ToString("N0") ₫</strong>
+                                                · Phí trả hàng (8.1): <strong style="color:#0f766e">@effRetFee.ToString("N0") ₫</strong>
+                                                · Cấn trừ nợ / Hoàn trả KH: <strong style="color:#1d4ed8">@estNetCredit.ToString("N0") ₫</strong>
+                                            </div>
+                                            <button type="button"
+                                                    class="btn"
+                                                    style="background:#b45309;border-color:#b45309"
+                                                    data-confirm="edit"
+                                                    data-confirm-title="Xác nhận Lập Phiếu Trả lại hàng đã bán"
+                                                    data-confirm-msg="@($"Xác nhận lập Phiếu trả lại {effRetQty:N0} sản phẩm trên đơn {SelectedOrder.Code} (Giá trị hàng trả 2.2: {estReturnAmt:N0} ₫ · Phí trả hàng 8.1: {effRetFee:N0} ₫ · Hoàn/cấn trừ KH: {estNetCredit:N0} ₫)?")"
+                                                    @onclick="() => SubmitSalesReturn(pickedRetEntry.Line?.Id ?? 0, effRetQty, effRetFee)">
+                                                ✓ Xác nhận Lập Phiếu Trả Hàng
+                                            </button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+
+                            @if(orderSalesReturns.Count > 0)
+                            {
+                                <div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid #cbd5e1">
+                                    <div style="font-weight:800;color:#0f172a;font-size:0.9rem;margin-bottom:8px">
+                                        📋 Lịch sử Phiếu Trả lại hàng bán trên đơn @SelectedOrder.Code (@orderSalesReturns.Count phiếu · Tổng giá trị trả: @orderSalesReturns.Sum(x => x.ReturnAmountVnd).ToString("N0") ₫)
+                                    </div>
+                                    <div class="table-wrap">
+                                        <table>
+                                            <thead>
+                                                <tr>
+                                                    <th>Mã phiếu</th>
+                                                    <th>Thời gian</th>
+                                                    <th>Sản phẩm / IMEI</th>
+                                                    <th>SL trả</th>
+                                                    <th>Giá trị trả (2.2)</th>
+                                                    <th>Phí trả hàng (8.1)</th>
+                                                    <th>Hoàn kho &amp; Giá vốn</th>
+                                                    <th>Xử lý công nợ &amp; Lý do</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                @foreach(var sr in orderSalesReturns)
+                                                {
+                                                    <tr>
+                                                        <td><strong style="color:#b45309">@sr.ReturnCode</strong></td>
+                                                        <td><small>@sr.ReturnedAtDisplay</small></td>
+                                                        <td>
+                                                            <strong>@sr.ProductSku</strong> — @sr.ProductName
+                                                            @if(!string.IsNullOrWhiteSpace(sr.Imei))
+                                                            {
+                                                                <div><small style="color:#0f766e;font-weight:700">IMEI: @sr.Imei</small></div>
+                                                            }
+                                                        </td>
+                                                        <td><strong>@sr.Quantity</strong></td>
+                                                        <td><strong style="color:#b45309">@sr.ReturnAmountVnd.ToString("N0") ₫</strong></td>
+                                                        <td><strong style="color:#0f766e">@sr.ReturnFeeVnd.ToString("N0") ₫</strong></td>
+                                                        <td>
+                                                            @if(sr.RestockToWarehouse)
+                                                            {
+                                                                <span class="chip green-chip">Nhập kho @(string.IsNullOrWhiteSpace(sr.WarehouseName) ? "" : sr.WarehouseName)</span>
+                                                                <div><small style="color:#475569">Giảm giá vốn: -@sr.ReturnCogsVnd.ToString("N0") ₫</small></div>
+                                                            }
+                                                            else
+                                                            {
+                                                                <span class="chip orange-chip">Không nhập lại kho</span>
+                                                            }
+                                                        </td>
+                                                        <td>
+                                                            <div>
+                                                                <small style="font-weight:700;color:#1d4ed8">
+                                                                    @(sr.SettlementMode == "CASH_REFUND" ? $"Đã chi hoàn khách ({sr.RefundMethod})" : sr.SettlementMode == "MIXED" ? "Cấn trừ nợ + Hoàn tiền" : "Cấn trừ công nợ KH"): @sr.NetCustomerCreditVnd.ToString("N0") ₫
+                                                                </small>
+                                                            </div>
+                                                            <small style="color:#475569">@sr.Reason (@sr.CreatedByName)</small>
+                                                        </td>
+                                                    </tr>
+                                                }
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            }
                         </div>
                     }
                 }
@@ -2795,9 +2966,14 @@
     [SupplyParameterFromQuery(Name = "deviceId")] public long? QueryDeviceId { get; set; }
 
     private sealed class LineReportInput { public string Imei { get; set; } = ""; public string PlateNo { get; set; } = ""; public string VinNo { get; set; } = ""; }
-    private static readonly string[] orderLogTables = ["v7_orders", "v7_order_lines", "v7_order_events", "v7_stock_effects", "renewals"];
+    private static readonly string[] orderLogTables = ["v7_orders", "v7_order_lines", "v7_order_events", "v7_stock_effects", "renewals", "v7_sales_returns"];
     private static readonly string[] orderAuditEntities = ["V7_ORDER", "ORDER", "SALE_ORDER", "RENEWAL"];
-    private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder, canToggleCompletedStock, canAdjustCompletedOrder, completedExpiryManuallyChanged;
+    private bool canViewLog, showLogModal, showWorkflowHelp, canTransferOnRenew, canSoftDeleteOrder, canToggleCompletedStock, canAdjustCompletedOrder, canCreateSalesReturn, completedExpiryManuallyChanged;
+    private bool showSalesReturnPanel, salesReturnRestock = true;
+    private long salesReturnLineId, salesReturnQty = 1, salesReturnFeeVnd = 0, salesReturnWarehouseId;
+    private string salesReturnRefundMethod = "CASH", salesReturnReason = "";
+    private List<SalesReturnVm> orderSalesReturns = [];
+    private Dictionary<long, long> returnedQtyByLine = [];
     private string workflowHelpTab = "TYPES";
     private string? logInitialTable;
     private long? logInitialRecordId;
@@ -3155,6 +3331,7 @@
             actor = await Gate.RequireAsync(Permissions.OrdersView);
             isMainDev = Orders.IsMainDeveloperActor(actor);
             canAdjustCompletedOrder = await Gate.CanAsync(Permissions.OrdersAdjustCompleted) || Orders.CanAdjustCompletedOrderActor(actor);
+            canCreateSalesReturn = isMainDev || canAdjustCompletedOrder || Db.CanCancelFinancePaymentUser(actor);
             canTransferOnRenew = Db.CanTransferDeviceOnRenewUser(actor);
             canSoftDeleteOrder = Orders.IsAdminActor(actor) || canTransferOnRenew;
             canToggleCompletedStock = Orders.CanToggleCompletedOrderStockActor(actor);
@@ -4073,10 +4250,66 @@
             else
                 completedOrderExpiresInput = activationDateInput.AddMonths((int)editDurationMonths);
             completedExpiryManuallyChanged = false;
+            showSalesReturnPanel = false;
+            ReloadSelectedOrderSalesReturns(o);
 
             SyncSelectedOrderLines();
         }
     }
+
+    private void ReloadSelectedOrderSalesReturns(V7Order? ord)
+    {
+        if (ord is null || ord.Id <= 0)
+        {
+            orderSalesReturns = [];
+            returnedQtyByLine = [];
+            return;
+        }
+        orderSalesReturns = Db.SalesReturnsForOrder(ord.Id);
+        returnedQtyByLine = Db.ReturnedQtyByOrderLine(ord.Id);
+        salesReturnWarehouseId = ord.WarehouseId ?? (warehouses.FirstOrDefault()?.Id ?? 0);
+        var firstAvail = ord.Lines.FirstOrDefault(l => l.Quantity - (returnedQtyByLine.TryGetValue(l.Id, out var rq) ? rq : 0) > 0);
+        salesReturnLineId = firstAvail?.Id ?? 0;
+        salesReturnQty = 1;
+        salesReturnFeeVnd = 0;
+        salesReturnRestock = true;
+        salesReturnReason = "";
+    }
+
+    private void ToggleSalesReturnPanel()
+    {
+        showSalesReturnPanel = !showSalesReturnPanel;
+        if (showSalesReturnPanel && SelectedOrder is not null)
+            ReloadSelectedOrderSalesReturns(SelectedOrder);
+    }
+
+    private void OnSalesReturnLineChanged(ChangeEventArgs e)
+    {
+        if (long.TryParse(e.Value?.ToString(), out var lid) && lid > 0)
+        {
+            salesReturnLineId = lid;
+            salesReturnQty = 1;
+        }
+    }
+
+    private Task SubmitSalesReturn(long lineId, long qty, long feeVnd) => Act(actor =>
+    {
+        if (SelectedOrder is null || lineId <= 0)
+            throw new InvalidOperationException("Vui lòng chọn dòng sản phẩm cần trả lại.");
+        var msg = Db.CreateSalesReturn(
+            orderId: SelectedOrder.Id,
+            orderLineId: lineId,
+            returnQty: qty,
+            returnFeeVnd: feeVnd,
+            restockToWarehouse: salesReturnRestock,
+            targetWarehouseId: salesReturnRestock && salesReturnWarehouseId > 0 ? salesReturnWarehouseId : null,
+            refundMethod: salesReturnRefundMethod,
+            reason: salesReturnReason,
+            actorId: actor);
+        ReloadSelectedOrderSalesReturns(SelectedOrder);
+        showSalesReturnPanel = false;
+        return msg;
+    });
 
     private void OnActivationDateInputChanged()
     {

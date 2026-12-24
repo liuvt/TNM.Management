@@ -227,7 +227,37 @@ public sealed class V6Ops(IWebHostEnvironment environment)
             created_at TEXT NOT NULL DEFAULT (datetime('now','+7 hours')),
             reversed_at TEXT
         )");
+        Execute(c, @"CREATE TABLE IF NOT EXISTS stock_writeoffs(
+            id INTEGER PRIMARY KEY,
+            writeoff_code TEXT NOT NULL UNIQUE,
+            warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+            product_id INTEGER NOT NULL REFERENCES products(id),
+            is_serialized INTEGER NOT NULL DEFAULT 0,
+            stock_unit_id INTEGER REFERENCES stock_units(id),
+            imei TEXT NOT NULL DEFAULT '',
+            quantity INTEGER NOT NULL CHECK(quantity > 0),
+            unit_cost_vnd INTEGER NOT NULL DEFAULT 0,
+            total_cost_vnd INTEGER NOT NULL DEFAULT 0,
+            source_type TEXT NOT NULL DEFAULT 'MANUAL_SCRAP',
+            stock_count_id INTEGER REFERENCES quantity_counts(id),
+            reason TEXT NOT NULL DEFAULT '',
+            occurred_at TEXT NOT NULL,
+            created_at TEXT,
+            created_by INTEGER,
+            updated_at TEXT,
+            updated_by INTEGER,
+            deleted_at TEXT,
+            deleted_by INTEGER
+        )");
     }
+
+    private static long LookupProductUnitCost(SqliteConnection c, long productId) =>
+        Scalar(c, @"SELECT COALESCE(
+            NULLIF((SELECT base_cost_vnd FROM products WHERE id=$p), 0),
+            (SELECT gp.unit_cost_vnd FROM v7_supplier_group_prices gp
+             WHERE gp.product_id=$p AND gp.deleted_at IS NULL AND gp.unit_cost_vnd > 0
+             ORDER BY gp.effective_from DESC, gp.id DESC LIMIT 1),
+            0)", ("$p", productId));
     private static long ResolveDefaultLocation(SqliteConnection c, long warehouse)
     {
         var loc = Scalar(c, @"SELECT COALESCE((
@@ -1081,6 +1111,19 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                 if (!line.IsSer)
                 {
                     RecordMovement(c, user, line.P, header.W, header.L, delta, "ADJUST", $"Duyệt kiểm kê {header.Code}", "COUNT", countId);
+                    if (delta < 0)
+                    {
+                        var shortQty = -delta;
+                        var uCost = LookupProductUnitCost(c, line.P);
+                        var woCode = $"XH-KK{countId}-{line.P}-{Guid.NewGuid().ToString("N")[..5].ToUpperInvariant()}";
+                        Execute(c, @"INSERT INTO stock_writeoffs(
+                            writeoff_code,warehouse_id,product_id,is_serialized,stock_unit_id,imei,quantity,
+                            unit_cost_vnd,total_cost_vnd,source_type,stock_count_id,reason,occurred_at,created_at,created_by)
+                            VALUES($code,$w,$p,0,NULL,'',$q,$uc,$tc,'STOCK_COUNT',$cid,$rsn,datetime('now','+7 hours'),datetime('now','+7 hours'),$u)",
+                            ("$code", woCode), ("$w", header.W), ("$p", line.P), ("$q", shortQty),
+                            ("$uc", uCost), ("$tc", shortQty * uCost), ("$cid", countId),
+                            ("$rsn", $"Xuất hủy hao hụt kiểm kê kho ({header.Code})"), ("$u", user));
+                    }
                     adjustedCount++;
                 }
                 else
@@ -1127,6 +1170,19 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                                 VALUES($cid,$p,$uid,'REMOVED',$orig,$w)",
                                 ("$cid", countId), ("$p", line.P), ("$uid", pu.Uid), ("$orig", pu.Imei), ("$w", pu.Wh));
                         }
+
+                        var uCost = LookupProductUnitCost(c, line.P);
+                        var woCode = $"XH-KK{countId}-{line.P}-{Guid.NewGuid().ToString("N")[..5].ToUpperInvariant()}";
+                        var imeiPreview = string.Join(", ", pickUnits.Select(x => x.Imei).Take(5));
+                        Execute(c, @"INSERT INTO stock_writeoffs(
+                            writeoff_code,warehouse_id,product_id,is_serialized,stock_unit_id,imei,quantity,
+                            unit_cost_vnd,total_cost_vnd,source_type,stock_count_id,reason,occurred_at,created_at,created_by)
+                            VALUES($code,$w,$p,1,$suid,$im,$q,$uc,$tc,'STOCK_COUNT',$cid,$rsn,datetime('now','+7 hours'),datetime('now','+7 hours'),$u)",
+                            ("$code", woCode), ("$w", header.W), ("$p", line.P),
+                            ("$suid", pickUnits.Count == 1 ? pickUnits[0].Uid : null),
+                            ("$im", imeiPreview), ("$q", (long)needRemove),
+                            ("$uc", uCost), ("$tc", (long)needRemove * uCost), ("$cid", countId),
+                            ("$rsn", $"Xuất hủy thiết bị thiếu hụt kiểm kê ({header.Code})"), ("$u", user));
                     }
                     Audit(c, user, "QTY_ADJUST", "PRODUCT", line.P, $"Kho {header.W}, điều chỉnh kiểm kê {(delta > 0 ? "+" : "")}{delta}. Duyệt kiểm kê {header.Code}");
                     anySerializedAdjusted = true;
@@ -1285,6 +1341,12 @@ public sealed class V6Ops(IWebHostEnvironment environment)
                 }
                 if (unitAdjs.Count > 0)
                     reversedItems += unitAdjs.Select(x => x.ProdId).Distinct().Count();
+
+                // 3. Hoàn tác bút toán giá vốn Xuất hủy hàng hóa (stock_writeoffs) của phiên kiểm kê này
+                Execute(c, @"UPDATE stock_writeoffs
+                    SET deleted_at=datetime('now','+7 hours'), deleted_by=$u
+                    WHERE stock_count_id=$cid AND deleted_at IS NULL",
+                    ("$u", user), ("$cid", countId));
             }
 
             // Làm mới số lượng trong kho (book_qty) theo số dư thực tại sau khi hoàn tác để đếm lại chuẩn xác

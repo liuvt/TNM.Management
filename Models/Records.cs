@@ -125,6 +125,60 @@ public record FinancialIncomeStatementVm(
     List<FinancialPeriodColVm> Columns,
     List<FinancialStatementLineVm> Lines,
     List<FinancialDetailEntryVm> DetailEntries);
+
+public record SalesReturnVm(
+    long Id,
+    string ReturnCode,
+    long OrderId,
+    string OrderCode,
+    long OrderLineId,
+    long CustomerId,
+    string CustomerName,
+    long ProductId,
+    string ProductSku,
+    string ProductName,
+    long? WarehouseId,
+    string WarehouseName,
+    string Imei,
+    long Quantity,
+    long UnitSalePriceVnd,
+    long ReturnAmountVnd,
+    long UnitCostVnd,
+    long ReturnCogsVnd,
+    long ReturnFeeVnd,
+    bool RestockToWarehouse,
+    string SettlementMode,
+    string RefundMethod,
+    string Reason,
+    string ReturnedAt,
+    string CreatedByName)
+{
+    public long NetCustomerCreditVnd => Math.Max(0, ReturnAmountVnd - ReturnFeeVnd);
+    public string ReturnedAtDisplay => VnDateTimeHelper.FormatDisplay(ReturnedAt, false);
+}
+
+public record StockWriteOffVm(
+    long Id,
+    string WriteOffCode,
+    long WarehouseId,
+    string WarehouseName,
+    long ProductId,
+    string ProductSku,
+    string ProductName,
+    bool IsSerialized,
+    string Imei,
+    long Quantity,
+    long UnitCostVnd,
+    long TotalCostVnd,
+    string SourceType,
+    long? StockCountId,
+    string Reason,
+    string OccurredAt,
+    string CreatedByName)
+{
+    public string OccurredAtDisplay => VnDateTimeHelper.FormatDisplay(OccurredAt, false);
+    public string SourceDisplay => SourceType == "STOCK_COUNT" ? "Kiểm kê hao hụt kho" : "Phiếu xuất hủy hàng hỏng";
+}
 public record ProductVm(long Id, string Sku, string Name, string Group, long Cost, long Renewal,
     long Installation, int WarrantyMonths, bool IsSerialized, long StockInHand = 0, string Kind = "GOODS");
 public record CustomerVm(long Id, string Code, string Name, string Group, string Source, string Phone, string Address = "", string RepresentativeName = "", long? SellerId = null)

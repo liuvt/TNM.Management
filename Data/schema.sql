@@ -791,3 +791,65 @@ WHEN (SELECT status FROM v7_orders WHERE id = NEW.order_id) = 'COMPLETED'
 BEGIN
   SELECT RAISE(ABORT,'COMPLETED_ORDER_LINE_IMMUTABLE: Đơn hàng đã hoàn thành, không thể thêm dòng sản phẩm mới.');
 END;
+
+-- Phiếu Trả lại hàng bán trên đơn SO7 / TM7 đã hoàn thành (Giảm trừ doanh thu 2.2 & Phí trả hàng 8.1)
+CREATE TABLE IF NOT EXISTS v7_sales_returns(
+  id INTEGER PRIMARY KEY,
+  return_code TEXT NOT NULL UNIQUE,
+  order_id INTEGER NOT NULL REFERENCES v7_orders(id),
+  order_line_id INTEGER NOT NULL REFERENCES v7_order_lines(id),
+  customer_id INTEGER NOT NULL REFERENCES customers(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  warehouse_id INTEGER REFERENCES warehouses(id),
+  stock_unit_id INTEGER REFERENCES stock_units(id),
+  imei TEXT NOT NULL DEFAULT '',
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  unit_sale_price_vnd INTEGER NOT NULL DEFAULT 0,
+  return_amount_vnd INTEGER NOT NULL DEFAULT 0,
+  unit_cost_vnd INTEGER NOT NULL DEFAULT 0,
+  return_cogs_vnd INTEGER NOT NULL DEFAULT 0,
+  return_fee_vnd INTEGER NOT NULL DEFAULT 0,
+  restock_to_warehouse INTEGER NOT NULL DEFAULT 1,
+  settlement_mode TEXT NOT NULL DEFAULT 'DEBT_OFFSET',
+  refund_method TEXT NOT NULL DEFAULT 'CASH',
+  refund_payment_id INTEGER REFERENCES payments(id),
+  fee_payment_id INTEGER REFERENCES payments(id),
+  invoice_id INTEGER REFERENCES invoices(id),
+  invoice_offset_delta_vnd INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT '',
+  returned_at TEXT NOT NULL,
+  created_at TEXT,
+  created_by INTEGER,
+  updated_at TEXT,
+  updated_by INTEGER,
+  deleted_at TEXT,
+  deleted_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_v7_sales_returns_order ON v7_sales_returns(order_id, order_line_id);
+CREATE INDEX IF NOT EXISTS ix_v7_sales_returns_date ON v7_sales_returns(returned_at);
+
+-- Phiếu Xuất hủy hàng hóa & Kết chuyển giá vốn hao hụt kiểm kê kho (Chi phí Xuất hủy hàng hóa mục 6)
+CREATE TABLE IF NOT EXISTS stock_writeoffs(
+  id INTEGER PRIMARY KEY,
+  writeoff_code TEXT NOT NULL UNIQUE,
+  warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  is_serialized INTEGER NOT NULL DEFAULT 0,
+  stock_unit_id INTEGER REFERENCES stock_units(id),
+  imei TEXT NOT NULL DEFAULT '',
+  quantity INTEGER NOT NULL CHECK(quantity > 0),
+  unit_cost_vnd INTEGER NOT NULL DEFAULT 0,
+  total_cost_vnd INTEGER NOT NULL DEFAULT 0,
+  source_type TEXT NOT NULL DEFAULT 'MANUAL_SCRAP',
+  stock_count_id INTEGER REFERENCES quantity_counts(id),
+  reason TEXT NOT NULL DEFAULT '',
+  occurred_at TEXT NOT NULL,
+  created_at TEXT,
+  created_by INTEGER,
+  updated_at TEXT,
+  updated_by INTEGER,
+  deleted_at TEXT,
+  deleted_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_stock_writeoffs_date ON stock_writeoffs(occurred_at);
+CREATE INDEX IF NOT EXISTS ix_stock_writeoffs_count ON stock_writeoffs(stock_count_id);

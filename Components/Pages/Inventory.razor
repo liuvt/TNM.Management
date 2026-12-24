@@ -72,6 +72,12 @@
           🔄 Điều chuyển IMEI
         </button>
       }
+      @if (canWriteOffStock)
+      {
+        <button type="button" class="btn secondary" style="border-color:#dc2626;color:#b91c1c;font-weight:700" data-confirm="none" @onclick="OpenWriteOffModal">
+          🗑️ Xuất hủy hàng hóa
+        </button>
+      }
     }
     else if (activeTab == "QUANTITY" && canQtyView)
     {
@@ -90,6 +96,12 @@
           + Thêm vị trí
         </button>
       }
+      @if (canWriteOffStock)
+      {
+        <button type="button" class="btn secondary" style="border-color:#dc2626;color:#b91c1c;font-weight:700" data-confirm="none" @onclick="OpenWriteOffModal">
+          🗑️ Xuất hủy hàng hóa
+        </button>
+      }
     }
   </div>
 </div>
@@ -98,6 +110,173 @@
 {
   <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #86efac;color:#166534;font-weight:600">
     @inventoryNotice
+  </div>
+}
+
+@if (showWriteOffModal && canWriteOffStock)
+{
+  var selectedWoProd = products.FirstOrDefault(p => p.Id == writeOffProdId && p.Kind == "GOODS");
+  var isWoSerialized = selectedWoProd?.IsSerialized == true;
+  var availWoImeis = isWoSerialized
+    ? stock.Where(s => s.Status == "IN_STOCK" && s.WarehouseId == writeOffWhId && string.Equals(s.Sku, selectedWoProd!.Sku, StringComparison.OrdinalIgnoreCase) &&
+                       (string.IsNullOrWhiteSpace(writeOffImeiFilter) || s.Imei.Contains(writeOffImeiFilter.Trim(), StringComparison.OrdinalIgnoreCase)))
+           .ToList()
+    : [];
+  var selectedWhName = warehouses.FirstOrDefault(w => w.Id == writeOffWhId).Name ?? "";
+  var availWoQtyBal = !isWoSerialized && selectedWoProd is not null
+    ? balances.Where(b => string.Equals(b.Sku, selectedWoProd.Sku, StringComparison.OrdinalIgnoreCase) && string.Equals(b.Warehouse, selectedWhName, StringComparison.OrdinalIgnoreCase)).Sum(b => b.Quantity)
+    : 0L;
+  var effWoCount = isWoSerialized ? writeOffSelectedUnitIds.Count : Math.Max(0L, writeOffQty);
+  var estWoTotalCost = effWoCount * Math.Max(0L, writeOffUnitCost);
+
+  <div class="so-modal-overlay" @onclick="() => showWriteOffModal = false">
+    <div class="so-modal-dialog" style="max-width:860px;width:95vw" @onclick:stopPropagation="true">
+      <div class="so-modal-header">
+        <div>
+          <div class="eyebrow" style="color:#b91c1c">KẾT CHUYỂN GIÁ VỐN HƯ HỎNG · MỤC 6 BÁO CÁO TÀI CHÍNH</div>
+          <h2>🗑️ Phiếu xuất hủy hàng hóa hỏng / lỗi (XH7-...)</h2>
+          <p>Trừ tồn kho vật lý khả dụng và tự động nhân đơn giá vốn đẩy thẳng sang chỉ tiêu <strong>Xuất hủy hàng hóa</strong> trên Báo cáo tài chính.</p>
+        </div>
+        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showWriteOffModal = false">✕ Đóng</button>
+      </div>
+      <div class="so-modal-body">
+        @if (!string.IsNullOrWhiteSpace(writeOffError))
+        {
+          <div class="panel-note" style="margin-bottom:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;font-weight:600">
+            @writeOffError
+          </div>
+        }
+
+        <div class="form-grid">
+          <label>Kho xuất hủy *
+            <select @bind="writeOffWhId" @bind:after="OnWriteOffWarehouseOrProductChanged">
+              @foreach (var w in warehouses)
+              {
+                <option value="@w.Id">@w.Name</option>
+              }
+            </select>
+          </label>
+          <label>Sản phẩm cần xuất hủy *
+            <select @bind="writeOffProdId" @bind:after="OnWriteOffWarehouseOrProductChanged">
+              @foreach (var p in products.Where(x => x.Kind == "GOODS"))
+              {
+                <option value="@p.Id">@p.Sku — @p.Name (@(p.IsSerialized ? "IMEI" : "Số lượng") · Tồn: @p.StockInHand.ToString("N0"))</option>
+              }
+            </select>
+          </label>
+          @if (!isWoSerialized)
+          {
+            <label>Số lượng xuất hủy (Tồn tại kho chọn: @availWoQtyBal.ToString("N0")) *
+              <input type="number" min="1" max="@Math.Max(1L, availWoQtyBal)" @bind="writeOffQty" />
+            </label>
+          }
+          <label>Đơn giá vốn kết chuyển / ĐVT (VND) *
+            <input type="number" min="0" step="1000" @bind="writeOffUnitCost" style="font-weight:700;color:#b91c1c" />
+          </label>
+          <label style="grid-column:1 / -1">Lý do xuất hủy hàng hóa *
+            <input @bind="writeOffReason" placeholder="VD: Thiết bị chập cháy hư hỏng không sửa được / Vật tư đứt gãy xuất hủy..." />
+          </label>
+        </div>
+
+        @if (isWoSerialized)
+        {
+          <div style="margin-top:12px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+              <strong style="font-size:12.8px">Tích chọn mã IMEI đang Tồn khả dụng tại @selectedWhName (@writeOffSelectedUnitIds.Count đã chọn / @availWoImeis.Count khả dụng)</strong>
+              <div style="display:flex;gap:6px;align-items:center">
+                <input class="search-input" style="padding:4px 8px;font-size:12px;min-width:170px" @bind="writeOffImeiFilter" @bind:event="oninput" placeholder="Tìm nhanh IMEI..." />
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => ToggleAllVisibleWriteOffImeis(availWoImeis, true)">Chọn hết</button>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => writeOffSelectedUnitIds.Clear()">Bỏ chọn</button>
+              </div>
+            </div>
+            @if (availWoImeis.Count == 0)
+            {
+              <div style="padding:10px;color:#64748b;font-size:12.5px">Không có mã IMEI nào đang ở trạng thái Tồn khả dụng tại kho này.</div>
+            }
+            else
+            {
+              <div style="max-height:175px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px">
+                @foreach (var su in availWoImeis)
+                {
+                  var isChecked = writeOffSelectedUnitIds.Contains(su.Id);
+                  <label class="checkbox-row" style="padding:5px 8px;background:@(isChecked ? "#fef2f2" : "#fff");border:1px solid @(isChecked ? "#f87171" : "#cbd5e1");border-radius:6px;font-size:12px">
+                    <input type="checkbox" checked="@isChecked" @onchange="e => ToggleSingleWriteOffImei(su.Id, e.Value is true)" />
+                    <span style="font-weight:700;color:#0f172a">@su.Imei</span>
+                  </label>
+                }
+              </div>
+            }
+          </div>
+        }
+
+        <div style="margin-top:12px;padding:10px 14px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+          <div style="font-size:13px;color:#7f1d1d">
+            Số lượng xuất hủy: <strong>@effWoCount.ToString("N0")</strong> × Đơn giá vốn <strong>@writeOffUnitCost.ToString("N0") ₫</strong>
+            = Kết chuyển Chi phí Xuất hủy hàng hóa: <strong style="font-size:14px;color:#b91c1c">@estWoTotalCost.ToString("N0") ₫</strong>
+          </div>
+        </div>
+
+        @if (recentWriteOffs.Count > 0)
+        {
+          <div style="margin-top:14px;border-top:1px solid #e2e8f0;padding-top:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <strong style="font-size:13px;color:#0f172a">📋 Sổ Phiếu xuất hủy &amp; Hao hụt kiểm kê gần đây (@recentWriteOffs.Count phiếu · Tổng giá vốn: @recentWriteOffs.Sum(x => x.TotalCostVnd).ToString("N0") ₫)</strong>
+              <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ExportWriteOffsExcel">📥 Xuất Excel (.xlsx)</button>
+            </div>
+            <div class="table-wrap" style="max-height:210px;overflow-y:auto">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Mã phiếu</th>
+                    <th>Thời gian</th>
+                    <th>Nguồn</th>
+                    <th>Kho</th>
+                    <th>Sản phẩm / IMEI</th>
+                    <th>SL</th>
+                    <th>Giá vốn hủy</th>
+                    <th>Lý do</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @foreach (var wo in recentWriteOffs.Take(25))
+                  {
+                    <tr>
+                      <td><strong style="color:#b91c1c">@wo.WriteOffCode</strong></td>
+                      <td><small>@wo.OccurredAtDisplay</small></td>
+                      <td><span class="chip @(wo.SourceType == "STOCK_COUNT" ? "blue-chip" : "orange-chip")">@wo.SourceDisplay</span></td>
+                      <td>@wo.WarehouseName</td>
+                      <td>
+                        <strong>@wo.ProductSku</strong> — @wo.ProductName
+                        @if (!string.IsNullOrWhiteSpace(wo.Imei))
+                        {
+                          <div><small style="color:#475569">IMEI: @wo.Imei</small></div>
+                        }
+                      </td>
+                      <td><strong>@wo.Quantity.ToString("N0")</strong></td>
+                      <td><strong style="color:#b91c1c">@wo.TotalCostVnd.ToString("N0") ₫</strong></td>
+                      <td><small>@wo.Reason (@wo.CreatedByName)</small></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+        }
+      </div>
+      <div class="so-modal-footer">
+        <button type="button"
+                class="btn"
+                style="background:#dc2626;border-color:#dc2626"
+                disabled="@(effWoCount <= 0)"
+                data-confirm="delete"
+                data-confirm-title="Xác nhận Lập Phiếu xuất hủy hàng hóa"
+                data-confirm-msg="@($"Xác nhận xuất hủy {effWoCount:N0} sản phẩm khỏi kho {selectedWhName} và kết chuyển {estWoTotalCost:N0} ₫ vào Chi phí Xuất hủy hàng hóa trên Báo cáo tài chính?")"
+                @onclick="SubmitStockWriteOff">
+          🗑️ Xác nhận Xuất hủy (@effWoCount.ToString("N0") SP · @estWoTotalCost.ToString("N0") ₫)
+        </button>
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showWriteOffModal = false">Đóng</button>
+      </div>
+    </div>
   </div>
 }
 
@@ -1666,9 +1845,14 @@ else if (activeTab == "QUANTITY" && canQtyView)
   private bool detailSortAsc = true;
   private readonly PagerState detailPager = new();
 
-  // Role Quản lý (Sửa số lượng / vị trí, Xóa mềm) & Role Main (Xóa cứng toàn bộ luồng + Xem log SP)
+  // Role Quản lý (Sửa số lượng / vị trí, Xóa mềm), Xuất hủy hàng hóa & Role Main (Xóa cứng toàn bộ luồng + Xem log SP)
   private long currentUserId;
-  private bool isMainRole, canManageStock;
+  private bool isMainRole, canManageStock, canWriteOffStock;
+  private bool showWriteOffModal;
+  private long writeOffWhId, writeOffProdId, writeOffQty = 1, writeOffUnitCost;
+  private string writeOffReason = "", writeOffError = "", writeOffImeiFilter = "";
+  private readonly HashSet<long> writeOffSelectedUnitIds = [];
+  private List<StockWriteOffVm> recentWriteOffs = [];
   private List<(long Id, long WarehouseId, string WarehouseName, string Code, string Name)> allWarehouseLocations = [];
 
   private bool showEditQtyMoveModal;
@@ -2032,6 +2216,7 @@ else if (activeTab == "QUANTITY" && canQtyView)
     currentUserId = await Gate.CurrentUserIdAsync();
     isMainRole = Db.IsMainDeveloperUser(currentUserId);
     canManageStock = isMainRole || Db.CanManageInventoryStockUser(currentUserId) || await Gate.CanAsync(Permissions.InventoryManageStock);
+    canWriteOffStock = isMainRole || canManageStock || Db.CanWriteOffStockUser(currentUserId);
 
     canImeiView = await Gate.CanAsync(Permissions.InventoryView);
     canQtyView = await Gate.CanAsync(Permissions.QuantityStockView);
@@ -2669,5 +2854,91 @@ else if (activeTab == "QUANTITY" && canQtyView)
       x.Details
     });
     await ExcelExporter.DownloadAsync(JS, $"log-thao-tac-san-pham-{productLogSku}", $"Log {productLogSku}", headers, rows);
+  }
+
+  private void OpenWriteOffModal()
+  {
+    if (!canWriteOffStock) return;
+    if (products.Count == 0) products = Db.Products();
+    if (warehouses.Count == 0) warehouses = Db.Warehouses();
+    if (canImeiView) stock = Db.Stock();
+    if (canQtyView) balances = Ops.Balances(actor);
+
+    writeOffWhId = warehouses.FirstOrDefault().Id;
+    writeOffProdId = products.FirstOrDefault(x => x.Kind == "GOODS" && x.StockInHand > 0)?.Id
+      ?? products.FirstOrDefault(x => x.Kind == "GOODS")?.Id ?? 0;
+    writeOffQty = 1;
+    writeOffReason = "";
+    writeOffError = "";
+    writeOffImeiFilter = "";
+    writeOffSelectedUnitIds.Clear();
+    writeOffUnitCost = writeOffProdId > 0 ? Db.SuggestProductUnitCost(writeOffProdId) : 0;
+    recentWriteOffs = Db.StockWriteOffs(100);
+    showWriteOffModal = true;
+  }
+
+  private void OnWriteOffWarehouseOrProductChanged()
+  {
+    writeOffSelectedUnitIds.Clear();
+    writeOffQty = 1;
+    writeOffError = "";
+    writeOffUnitCost = writeOffProdId > 0 ? Db.SuggestProductUnitCost(writeOffProdId) : 0;
+  }
+
+  private void ToggleSingleWriteOffImei(long suId, bool isChecked)
+  {
+    if (isChecked) writeOffSelectedUnitIds.Add(suId);
+    else writeOffSelectedUnitIds.Remove(suId);
+  }
+
+  private void ToggleAllVisibleWriteOffImeis(List<StockVm> visible, bool selectAll)
+  {
+    foreach (var su in visible)
+    {
+      if (selectAll) writeOffSelectedUnitIds.Add(su.Id);
+      else writeOffSelectedUnitIds.Remove(su.Id);
+    }
+  }
+
+  private async Task SubmitStockWriteOff()
+  {
+    if (!canWriteOffStock) return;
+    try
+    {
+      var uid = await Gate.CurrentUserIdAsync();
+      var prod = products.FirstOrDefault(p => p.Id == writeOffProdId);
+      var isSer = prod?.IsSerialized == true;
+      var msg = Db.CreateStockWriteOff(
+        warehouseId: writeOffWhId,
+        productId: writeOffProdId,
+        stockUnitIds: isSer ? writeOffSelectedUnitIds.ToList() : null,
+        quantity: isSer ? writeOffSelectedUnitIds.Count : writeOffQty,
+        customUnitCostVnd: writeOffUnitCost,
+        reason: writeOffReason,
+        actorId: uid);
+
+      writeOffSelectedUnitIds.Clear();
+      writeOffReason = "";
+      writeOffError = "";
+      inventoryNotice = msg;
+      ReloadAllInventoryAndCurrentDetail();
+      recentWriteOffs = Db.StockWriteOffs(100);
+      showWriteOffModal = false;
+    }
+    catch (Exception ex)
+    {
+      writeOffError = "Lỗi: " + ex.Message;
+    }
+  }
+
+  private async Task ExportWriteOffsExcel()
+  {
+    var headers = new[] { "STT", "Mã phiếu", "Thời gian", "Nguồn phát sinh", "Kho xuất hủy", "Mã SP", "Tên sản phẩm", "Danh sách IMEI", "Số lượng", "Đơn giá vốn (VND)", "Tổng giá vốn hủy (VND)", "Lý do", "Người lập" };
+    var rows = recentWriteOffs.Select((x, idx) => new object?[]
+    {
+      idx + 1, x.WriteOffCode, x.OccurredAtDisplay, x.SourceDisplay, x.WarehouseName,
+      x.ProductSku, x.ProductName, x.Imei, x.Quantity, x.UnitCostVnd, x.TotalCostVnd, x.Reason, x.CreatedByName
+    });
+    await ExcelExporter.DownloadAsync(JS, "so-phieu-xuat-huy-hang-hoa", "Xuất hủy hàng hóa", headers, rows);
   }
 }

@@ -470,6 +470,8 @@ public static class VnLabels
         (@"\bpurchase_orders\b", "Đơn mua hàng NCC"),
         (@"\bv7_orders\b", "Đơn hàng lắp đặt"),
         (@"\bv7_order_lines\b", "Chi tiết mặt hàng đơn lắp"),
+        (@"\bv7_sales_returns\b", "Phiếu trả lại hàng bán"),
+        (@"\bstock_writeoffs\b", "Phiếu xuất hủy hàng hóa"),
         (@"\bv7_stock_effects\b", "Đối chiếu xuất kho"),
         (@"\bv7_sellers\b", "Danh mục NV bán hàng"),
         (@"\bv7_installer_product_rates\b", "Định mức công lắp đặt"),

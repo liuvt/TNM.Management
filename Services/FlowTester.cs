@@ -2345,6 +2345,158 @@ public static class FlowTester
 
                 return $"Nâng cấp [{camSku}] Số lượng → IMEI chuẩn xác · Tách dòng SL=1 cho đơn hoàn thành & ký gửi · Bổ sung 3 IMEI kích hoạt ngay · 0 công nợ trùng.";
             });
+
+            // =========================================================================
+            // 11. BÁO CÁO TÀI CHÍNH TOÀN DIỆN: TRẢ LẠI HÀNG BÁN (2.2), XUẤT HỦY KHO, THUÊ XE, VOUCHER/ĐTGH/ĐIỂM/LÀM TRÒN & CHỐNG TRÙNG PHÍ TRẢ HÀNG
+            // =========================================================================
+            Step("11. Chuẩn hóa Báo cáo tài chính", "Trả lại hàng bán (TH7 → 2.2, -4, 8.1), Xuất hủy kho & Kiểm kê hao hụt, Thuê xe, Voucher/ĐTGH/Điểm/Làm tròn, bỏ Chi trả lương NV & chống trùng 100%", () =>
+            {
+                var curYear = DateTime.Today.Year;
+                var curMonth = DateTime.Today.Month;
+
+                // 1. Kiểm tra đã loại bỏ dòng trùng "Chi trả lương NV" và chỉ dùng "Lương nhân viên" + đủ 10 khoản thu/chi mới
+                var baseStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(!baseStmt.Lines.Any(l => l.Label.Contains("Chi trả lương NV", StringComparison.OrdinalIgnoreCase)),
+                    "Phải loại bỏ dòng trùng 'Chi trả lương NV' khỏi Báo cáo tài chính.");
+                Assert(baseStmt.Lines.Any(l => l.Code == "EXP_LUONG" && l.Label == "Lương nhân viên"),
+                    "Dòng 'Lương nhân viên' phải được giữ chuẩn trên Báo cáo tài chính.");
+
+                var outCats = db.ExpenseCategories(includeInactive: true, direction: "OUT");
+                var inCats = db.ExpenseCategories(includeInactive: true, direction: "IN");
+                string[] requiredOutCodes = ["CHI_THUE_XE", "CHI_XUAT_HUY_HANG", "CHI_VOUCHER", "CHI_PHI_DTGH", "CHI_THANH_TOAN_DIEM", "CHI_LECH_TRON_NHAP", "CHI_LECH_TRON_BAN"];
+                string[] requiredInCodes = ["THU_PHI_TRA_HANG", "THU_LECH_TRON_NHAP", "THU_LECH_TRON_BAN"];
+                foreach (var oc in requiredOutCodes)
+                    Assert(outCats.Any(c => c.Code == oc && c.IsActive), $"Thiếu khoản chi mặc định [{oc}] trong /expenses.");
+                foreach (var ic in requiredInCodes)
+                    Assert(inCats.Any(c => c.Code == ic && c.IsActive), $"Thiếu khoản thu mặc định [{ic}] trong /expenses.");
+
+                long GetLineVal(Models.FinancialIncomeStatementVm s, string code) =>
+                    s.Lines.FirstOrDefault(x => x.Code == code)?.TotalValue ?? 0L;
+
+                var ret22Before = GetLineVal(baseStmt, "2.2");
+                var cogs4Before = GetLineVal(baseStmt, "4");
+                var fee81Before = GetLineVal(baseStmt, "8.1");
+                var xuatHuyBefore = GetLineVal(baseStmt, "EXP_XUAT_HUY");
+
+                // 2. Tạo 1 đơn TM7 hoàn thành đã thanh toán đủ (SL=2 × 500.000 = 1.000.000, giá vốn 300.000/cái) rồi lập Phiếu trả lại 1 cái có thu Phí trả hàng 50.000
+                var retTestSku = productMaster.Save(ownerId, new ProductMaster.ProductDraft(
+                    null, prodGroupId, "Thiết bị Test Trả hàng & Xuất hủy", "GOODS", "Cái", UsesImei: false, WarrantyMonths: 12, CustomSku: "SP_FIN_TEST", StandardPriceVnd: 500_000, RenewalPriceVnd: 0));
+                var retTestProd = productMaster.Products().First(p => p.Sku == retTestSku);
+                catalog.SetSupplierGroupPrice(ownerId, supGroupId, retTestProd.Id, 300_000, DateTime.Today);
+                ops.MoveQuantity(ownerId, retTestProd.Id, wh1Id, loc1Id, 10, incoming: true, "Nhập 10 cái test BCTC", supplierId, 300_000);
+
+                var paidTmOrdId = v7Orders.CreateMulti(
+                    actor: ownerId,
+                    customer: customerId,
+                    items: [new V7OrderLineDraft(retTestProd.Id, 2, CustomUnitPrice: 500_000)],
+                    address: "TP.HCM",
+                    notes: "Đơn TM7 test trả lại hàng bán",
+                    cod: false,
+                    customerPhone: "0909111222",
+                    installAt: null,
+                    saleSource: "Trực tiếp",
+                    contactName: "Khách Test Trả Hàng",
+                    durationMonths: 12,
+                    warehouseId: wh1Id,
+                    partner: false,
+                    installer: "",
+                    installerEmployeeId: null,
+                    deductStock: true,
+                    orderKind: "COMMERCIAL",
+                    completeImmediately: true);
+                var paidTmOrd = v7Orders.List().First(o => o.Id == paidTmOrdId);
+                var paidTmInv = db.Invoices().First(i => i.Type == "SALE" && i.RefCode == paidTmOrd.Code);
+                db.PayInvoice(paidTmInv.Id, paidTmInv.Total, "BANK"); // Đã thanh toán đủ 1.000.000 ₫
+
+                var afterSaleStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                var revAfterSale = GetLineVal(afterSaleStmt, "1");
+                var cogsAfterSale = GetLineVal(afterSaleStmt, "4");
+                Assert(cogsAfterSale == cogs4Before + 600_000, $"Giá vốn sau khi bán 2 SP (2×300k) phải tăng 600.000 (thực tế: {cogs4Before} -> {cogsAfterSale}).");
+
+                // Lập Phiếu Trả lại 1 SP (Giá bán 500k, Phí trả hàng 50k, Nhập lại kho = true => Hoàn khách 450k qua PC CHI_KH_HOAN_TIEN)
+                var retLine = paidTmOrd.Lines.Single();
+                var retMsg = db.CreateSalesReturn(
+                    orderId: paidTmOrd.Id,
+                    orderLineId: retLine.Id,
+                    returnQty: 1,
+                    returnFeeVnd: 50_000,
+                    restockToWarehouse: true,
+                    targetWarehouseId: wh1Id,
+                    refundMethod: "BANK",
+                    reason: "Khách đổi ý trả lại 1 sản phẩm",
+                    actorId: ownerId);
+                var orderReturns = db.SalesReturnsForOrder(paidTmOrd.Id);
+                Assert(orderReturns.Count == 1 && orderReturns[0].ReturnAmountVnd == 500_000 && orderReturns[0].ReturnFeeVnd == 50_000 && orderReturns[0].ReturnCogsVnd == 300_000,
+                    $"Phiếu trả hàng TH7 chưa ghi đúng số liệu: {retMsg}");
+
+                // Kiểm tra chống double dữ liệu: Giả sử nhân viên lập thêm 1 Phiếu Thu THU_PHI_TRA_HANG gắn cùng đơn paidTmOrd.Id hoặc mã TH7 -> Không được nhân đôi!
+                var phiTraHangCatId = inCats.First(c => c.Code == "THU_PHI_TRA_HANG").Id;
+                db.SaveExpenseVoucher(null, phiTraHangCatId, "CASH", 50_000, null, "Khách Test Trả Hàng", null, customerId, null, null, paidTmOrd.Id, null, orderReturns[0].ReturnCode, "Thu phí trả hàng trùng mã TH7", "IN");
+
+                var afterRetStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(GetLineVal(afterRetStmt, "1") == revAfterSale, "Doanh thu gốc (1) phải giữ nguyên khi phát sinh trả hàng.");
+                Assert(GetLineVal(afterRetStmt, "2.2") == ret22Before + 500_000,
+                    $"Chỉ tiêu 2.2 phải đúng +500.000 ₫ (không bị cộng trùng phiếu chi hoàn tiền 450k): thực tế {GetLineVal(afterRetStmt, "2.2") - ret22Before:N0}.");
+                Assert(GetLineVal(afterRetStmt, "4") == cogsAfterSale - 300_000,
+                    $"Giá vốn (4) phải giảm đúng 300.000 ₫ khi nhập hoàn kho hàng bán trả lại: thực tế {GetLineVal(afterRetStmt, "4"):N0}.");
+                Assert(GetLineVal(afterRetStmt, "8.1") == fee81Before + 50_000,
+                    $"Phí trả hàng (8.1) phải đúng +50.000 ₫ (chống double với phiếu thu gắn cùng đơn/TH7): thực tế {GetLineVal(afterRetStmt, "8.1") - fee81Before:N0}.");
+
+                // Nhưng nếu có 1 Phiếu Thu Phí trả hàng độc lập (không gắn đơn TH7) thì vẫn được ghi nhận bình thường
+                db.SaveExpenseVoucher(null, phiTraHangCatId, "CASH", 30_000, null, "Khách lẻ đổi phụ kiện", null, null, null, null, null, null, "", "Phí đổi trả phụ kiện lẻ độc lập", "IN");
+                var afterStandaloneFeeStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(GetLineVal(afterStandaloneFeeStmt, "8.1") == fee81Before + 80_000,
+                    "Phiếu thu Phí trả hàng độc lập (chưa tính ở TH7) phải được cộng đúng +30.000 ₫.");
+
+                // Đối soát kế toán sau khi hoàn kho hàng bán trả lại không được đẻ hóa đơn NCC ảo
+                var invCntPreRecon = db.Invoices().Count;
+                db.ActorId = 0;
+                var (pr, sr, rr, srvr) = db.ReconcileAccountingData();
+                db.ActorId = ownerId;
+                Assert(pr == 0 && sr == 0 && rr == 0 && srvr == 0 && db.Invoices().Count == invCntPreRecon,
+                    "Hoàn kho hàng bán trả lại không được sinh công nợ NCC trùng khi đối soát.");
+
+                // 3. Kiểm tra Phiếu xuất hủy hàng hóa (XH7-...) + Hao hụt Kiểm kê kho (ApproveCount & ReopenCount) -> Chỉ tiêu Xuất hủy hàng hóa
+                db.CreateStockWriteOff(wh1Id, retTestProd.Id, null, 2, null, "Hỏng mạch nguồn xuất hủy", ownerId);
+                var afterManualScrapStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(GetLineVal(afterManualScrapStmt, "EXP_XUAT_HUY") == xuatHuyBefore + 600_000,
+                    $"Xuất hủy 2 SP × 300k phải đẩy +600.000 ₫ vào Xuất hủy hàng hóa (thực tế: {GetLineVal(afterManualScrapStmt, "EXP_XUAT_HUY") - xuatHuyBefore:N0}).");
+
+                // Kiểm kê kho thiếu 1 SP -> tự động cộng thêm 300.000 ₫ vào Xuất hủy hàng hóa; Mở khóa kiểm kê lại -> tự động hoàn tác 300.000 ₫
+                var countId = ops.StartCount(ownerId, wh1Id, loc1Id, "Kiểm kê test hao hụt giá vốn BCTC", "QUANTITY", autoPopulate: true);
+                var prodCountLine = ops.CountLines(ownerId, countId).First(l => l.ProductId == retTestProd.Id);
+                ops.SetCountLine(ownerId, countId, retTestProd.Id, prodCountLine.Book - 1, "Thiếu 1 cái khi kiểm kê");
+                ops.ApproveCount(ownerId, countId);
+
+                var afterCountApproveStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(GetLineVal(afterCountApproveStmt, "EXP_XUAT_HUY") == xuatHuyBefore + 900_000,
+                    $"Duyệt kiểm kê thiếu 1 SP (300k) phải nâng Xuất hủy hàng hóa lên +900.000 ₫ (thực tế: {GetLineVal(afterCountApproveStmt, "EXP_XUAT_HUY") - xuatHuyBefore:N0}).");
+
+                ops.ReopenCount(ownerId, countId, "Mở lại kiểm tra đếm sót");
+                var afterCountReopenStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(GetLineVal(afterCountReopenStmt, "EXP_XUAT_HUY") == xuatHuyBefore + 600_000,
+                    "Khi Kế toán mở lại phiên kiểm kê, bút toán giá vốn hao hụt của phiên đó phải tự động hoàn tác.");
+
+                // 4. Kiểm tra các khoản chi Thuê xe, Voucher, Phí trả ĐTGH, Thanh toán bằng điểm & Chênh lệch làm tròn nhập/bán
+                db.SaveExpenseVoucher(null, outCats.First(c => c.Code == "CHI_THUE_XE").Id, "BANK", 450_000, null, "Nhà xe Minh Phát", null, null, null, null, null, null, "", "Thuê xe đi lắp tỉnh", "OUT");
+                db.SaveExpenseVoucher(null, outCats.First(c => c.Code == "CHI_VOUCHER").Id, "CASH", 100_000, null, "KM Khách mới", null, customerId, null, null, null, null, "", "Tặng voucher lắp đặt", "OUT");
+                db.SaveExpenseVoucher(null, outCats.First(c => c.Code == "CHI_PHI_DTGH").Id, "BANK", 75_000, null, "Viettel Post", null, null, null, null, null, null, "", "Phí trả ĐTGH đơn tỉnh", "OUT");
+                db.SaveExpenseVoucher(null, outCats.First(c => c.Code == "CHI_THANH_TOAN_DIEM").Id, "CASH", 40_000, null, "Đổi điểm KH", null, customerId, null, null, null, null, "", "Quy đổi điểm thưởng", "OUT");
+                db.SaveExpenseVoucher(null, outCats.First(c => c.Code == "CHI_LECH_TRON_NHAP").Id, "CASH", 500, null, "Làm tròn HĐ nhập", null, null, supplierId, null, null, null, "", "Lệch làm tròn nhập", "OUT");
+                db.SaveExpenseVoucher(null, outCats.First(c => c.Code == "CHI_LECH_TRON_BAN").Id, "CASH", 300, null, "Làm tròn HĐ bán", null, customerId, null, null, null, null, "", "Lệch làm tròn bán", "OUT");
+                db.SaveExpenseVoucher(null, inCats.First(c => c.Code == "THU_LECH_TRON_NHAP").Id, "CASH", 200, null, "Thu lệch tròn nhập", null, null, supplierId, null, null, null, "", "Thu làm tròn nhập", "IN");
+                db.SaveExpenseVoucher(null, inCats.First(c => c.Code == "THU_LECH_TRON_BAN").Id, "CASH", 400, null, "Thu lệch tròn bán", null, customerId, null, null, null, null, "", "Thu làm tròn bán", "IN");
+
+                var finalStmt = db.FinancialIncomeStatement(curYear, curMonth);
+                Assert(GetLineVal(finalStmt, "EXP_THUE_XE") >= 450_000, "Khoản chi Thuê xe phải nhảy đúng vào dòng Thuê xe.");
+                Assert(GetLineVal(finalStmt, "EXP_VOUCHER") >= 100_000, "Khoản chi Voucher phải nhảy đúng vào dòng Chi phí voucher.");
+                Assert(GetLineVal(finalStmt, "EXP_DTGH") >= 75_000, "Khoản chi ĐTGH phải nhảy đúng vào dòng Phí trả ĐTGH.");
+                Assert(GetLineVal(finalStmt, "EXP_DIEM") >= 40_000, "Khoản chi Điểm phải nhảy đúng vào dòng Giá trị thanh toán bằng điểm.");
+                Assert(GetLineVal(finalStmt, "EXP_TRON_NHAP") >= 500 && GetLineVal(finalStmt, "EXP_TRON_BAN") >= 300, "Chênh lệch làm tròn nhập/bán (Chi) phải nhảy đúng dòng.");
+                Assert(GetLineVal(finalStmt, "8.2") >= 200 && GetLineVal(finalStmt, "8.3") >= 400, "Chênh lệch làm tròn nhập/bán (Thu) phải nhảy đúng dòng 8.2 & 8.3.");
+
+                return "Đủ 100% luồng BCTC: Trả hàng bán TH7 (2.2, -4, 8.1 chống double) · Xuất hủy XH7 & Kiểm kê hao hụt · Thuê xe · Voucher/ĐTGH/Điểm/Làm tròn · Đã bỏ dòng trùng Chi trả lương NV.";
+            });
         }
         finally
         {

@@ -304,6 +304,9 @@ public sealed class DemoDb
             ("THU_DAT_COC", "IN", "Thu tiền đặt cọc đơn hàng / hợp đồng", "1. Thu bán hàng & Lắp đặt", "CUSTOMER", "Thu tiền khách hàng đặt cọc trước khi lắp đặt", 40, 0),
             ("THU_HOAN_NCC", "IN", "Thu hoàn tiền / chiết khấu từ Nhà cung cấp", "3. Thu hoàn ứng & Đối tác", "SUPPLIER", "Nhận tiền chiết khấu thương mại hoặc hoàn tiền từ Nhà cung cấp", 50, 0),
             ("THU_HOAN_UNG_NS", "IN", "Thu hoàn tạm ứng Kỹ thuật / Nhân sự", "3. Thu hoàn ứng & Đối tác", "INSTALLER", "Thu hồi tiền tạm ứng công tác / vật tư từ nhân sự", 60, 0),
+            ("THU_PHI_TRA_HANG", "IN", "Phí trả hàng", "1. Thu bán hàng & Lắp đặt", "CUSTOMER", "Thu phí khách hàng đổi / trả lại hàng đã mua", 65, 0),
+            ("THU_LECH_TRON_NHAP", "IN", "Chênh lệch làm tròn nhập hàng (Thu)", "4. Thu tài chính & Khác", "SUPPLIER", "Khoản chênh lệch làm tròn có lợi khi thanh toán nhập hàng NCC", 66, 0),
+            ("THU_LECH_TRON_BAN", "IN", "Chênh lệch làm tròn bán hàng (Thu)", "4. Thu tài chính & Khác", "CUSTOMER", "Khoản chênh lệch làm tròn có lợi khi thu tiền bán hàng", 67, 0),
             ("THU_KHAC", "IN", "Khoản thu khác (Tùy chỉnh)", "4. Thu tài chính & Khác", "FREE", "Khoản thu phát sinh khác (lãi tiền gửi, thanh lý, thu khác...)", 70, 1),
 
             // Danh mục Khoản Chi (OUT) mặc định
@@ -316,8 +319,15 @@ public sealed class DemoDb
             ("CHI_VAN_CHUYEN", "OUT", "Chi vận chuyển, gửi hàng & công tác phí", "2. Bán hàng & Lắp đặt", "FREE", "Chi phí gửi chành xe, chuyển phát nhanh, xăng xe đi lắp", 70, 0),
             ("CHI_BAO_HANH_VAT_TU", "OUT", "Chi vật tư phụ lắp đặt & sửa chữa bảo hành", "2. Bán hàng & Lắp đặt", "SUPPLIER", "Mua dây điện, rơ-le, băng keo, chi phí gửi bảo hành", 80, 0),
             ("CHI_VAN_PHONG", "OUT", "Chi văn phòng (Mặt bằng, Điện, Nước, Internet, VPP)", "4. Văn phòng & Quản lý", "FREE", "Thanh toán chi phí thuê mặt bằng, điện nước, văn phòng phẩm", 90, 0),
+            ("CHI_THUE_XE", "OUT", "Thuê xe", "4. Văn phòng & Quản lý", "FREE", "Chi phí thuê xe đi công tác, vận chuyển, giao nhận thiết bị", 95, 0),
+            ("CHI_XUAT_HUY_HANG", "OUT", "Xuất hủy hàng hóa", "1. Giá vốn & Nhập hàng NCC", "FREE", "Chi phí xử lý / xuất hủy hàng hóa hư hỏng không qua tồn kho", 96, 0),
             ("CHI_TIEP_KHACH_MKT", "OUT", "Chi tiếp khách, quảng cáo & chăm sóc Đại lý", "2. Bán hàng & Lắp đặt", "CUSTOMER", "Chi phí tiếp khách, hội nghị HTX, marketing", 100, 0),
+            ("CHI_VOUCHER", "OUT", "Chi phí voucher", "2. Bán hàng & Lắp đặt", "CUSTOMER", "Chi phí tài trợ mã giảm giá / voucher khuyến mãi cho khách hàng", 102, 0),
+            ("CHI_PHI_DTGH", "OUT", "Phí trả ĐTGH", "2. Bán hàng & Lắp đặt", "FREE", "Phí trả đối tác giao hàng / đơn vị vận chuyển thu hộ", 104, 0),
+            ("CHI_THANH_TOAN_DIEM", "OUT", "Giá trị thanh toán bằng điểm", "2. Bán hàng & Lắp đặt", "CUSTOMER", "Giá trị quy đổi điểm thưởng khách hàng trừ vào thanh toán", 106, 0),
             ("CHI_THUE_PHI_NH", "OUT", "Chi thuế, lệ phí & phí giao dịch ngân hàng", "4. Văn phòng & Quản lý", "FREE", "Nộp thuế, lệ phí môn bài, phí chuyển khoản ngân hàng", 110, 0),
+            ("CHI_LECH_TRON_NHAP", "OUT", "Chênh lệch làm tròn nhập hàng", "5. Chi phí Khác", "SUPPLIER", "Khoản chênh lệch làm tròn số tiền khi nhập hàng NCC", 114, 0),
+            ("CHI_LECH_TRON_BAN", "OUT", "Chênh lệch làm tròn bán hàng", "5. Chi phí Khác", "CUSTOMER", "Khoản chênh lệch làm tròn số tiền khi bán hàng cho khách", 116, 0),
             ("CHI_KHAC", "OUT", "Khoản chi khác (Tùy chỉnh)", "5. Chi phí Khác", "FREE", "Chi phí phát sinh khác theo thực tế", 120, 1)
         ];
         foreach (var dc in defaultCashCats)
@@ -327,6 +337,68 @@ public sealed class DemoDb
                 ("$c", dc.Code), ("$dir", dc.Dir), ("$n", dc.Name), ("$g", dc.Group), ("$t", dc.Target), ("$note", dc.Note), ("$sort", dc.Sort), ("$sys", dc.Sys));
         }
         Exec(c, null, "UPDATE expense_categories SET direction='IN' WHERE code LIKE 'THU_%' AND COALESCE(direction,'OUT')<>'IN'");
+
+        // Đảm bảo bảng Trả lại hàng bán (v7_sales_returns) và Xuất hủy hàng hóa (stock_writeoffs) luôn có sẵn trên DB đang chạy
+        Exec(c, null, @"
+            CREATE TABLE IF NOT EXISTS v7_sales_returns(
+                id INTEGER PRIMARY KEY,
+                return_code TEXT NOT NULL UNIQUE,
+                order_id INTEGER NOT NULL REFERENCES v7_orders(id),
+                order_line_id INTEGER NOT NULL REFERENCES v7_order_lines(id),
+                customer_id INTEGER NOT NULL REFERENCES customers(id),
+                product_id INTEGER NOT NULL REFERENCES products(id),
+                warehouse_id INTEGER REFERENCES warehouses(id),
+                stock_unit_id INTEGER REFERENCES stock_units(id),
+                imei TEXT NOT NULL DEFAULT '',
+                quantity INTEGER NOT NULL CHECK(quantity > 0),
+                unit_sale_price_vnd INTEGER NOT NULL DEFAULT 0,
+                return_amount_vnd INTEGER NOT NULL DEFAULT 0,
+                unit_cost_vnd INTEGER NOT NULL DEFAULT 0,
+                return_cogs_vnd INTEGER NOT NULL DEFAULT 0,
+                return_fee_vnd INTEGER NOT NULL DEFAULT 0,
+                restock_to_warehouse INTEGER NOT NULL DEFAULT 1,
+                settlement_mode TEXT NOT NULL DEFAULT 'DEBT_OFFSET',
+                refund_method TEXT NOT NULL DEFAULT 'CASH',
+                refund_payment_id INTEGER REFERENCES payments(id),
+                fee_payment_id INTEGER REFERENCES payments(id),
+                invoice_id INTEGER REFERENCES invoices(id),
+                invoice_offset_delta_vnd INTEGER NOT NULL DEFAULT 0,
+                reason TEXT NOT NULL DEFAULT '',
+                returned_at TEXT NOT NULL,
+                created_at TEXT,
+                created_by INTEGER,
+                updated_at TEXT,
+                updated_by INTEGER,
+                deleted_at TEXT,
+                deleted_by INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS ix_v7_sales_returns_order ON v7_sales_returns(order_id, order_line_id);
+            CREATE INDEX IF NOT EXISTS ix_v7_sales_returns_date ON v7_sales_returns(returned_at);
+
+            CREATE TABLE IF NOT EXISTS stock_writeoffs(
+                id INTEGER PRIMARY KEY,
+                writeoff_code TEXT NOT NULL UNIQUE,
+                warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
+                product_id INTEGER NOT NULL REFERENCES products(id),
+                is_serialized INTEGER NOT NULL DEFAULT 0,
+                stock_unit_id INTEGER REFERENCES stock_units(id),
+                imei TEXT NOT NULL DEFAULT '',
+                quantity INTEGER NOT NULL CHECK(quantity > 0),
+                unit_cost_vnd INTEGER NOT NULL DEFAULT 0,
+                total_cost_vnd INTEGER NOT NULL DEFAULT 0,
+                source_type TEXT NOT NULL DEFAULT 'MANUAL_SCRAP',
+                stock_count_id INTEGER REFERENCES quantity_counts(id),
+                reason TEXT NOT NULL DEFAULT '',
+                occurred_at TEXT NOT NULL,
+                created_at TEXT,
+                created_by INTEGER,
+                updated_at TEXT,
+                updated_by INTEGER,
+                deleted_at TEXT,
+                deleted_by INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS ix_stock_writeoffs_date ON stock_writeoffs(occurred_at);
+            CREATE INDEX IF NOT EXISTS ix_stock_writeoffs_count ON stock_writeoffs(stock_count_id);");
 
         var payCols = Query(c, "PRAGMA table_info(payments)", r => S(r, 1));
         if (!payCols.Any(x => string.Equals(x, "expense_category_id", StringComparison.OrdinalIgnoreCase)))
@@ -1182,6 +1254,7 @@ public sealed class DemoDb
             WHERE p.deleted_at IS NULL
               AND p.direction = 'OUT'
               AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.deleted_at IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM v7_sales_returns sr WHERE sr.deleted_at IS NULL AND sr.refund_payment_id = p.id)
               AND COALESCE(ec.code, '') NOT IN ('CHI_NCC', 'CHI_GIA_HAN_DINH_VI')",
             r =>
             {
@@ -1192,6 +1265,38 @@ public sealed class DemoDb
                     Year: ok ? y : today.Year,
                     Month: ok ? m : today.Month,
                     Amount: Math.Max(0, L(r, 3))
+                );
+            });
+
+        var writeOffDashRows = Query(c, @"
+            SELECT occurred_at, total_cost_vnd
+            FROM stock_writeoffs
+            WHERE deleted_at IS NULL AND total_cost_vnd > 0",
+            r =>
+            {
+                var ok = TryParseYm(S(r, 0), out var y, out var m);
+                return (
+                    Code: "CHI_XUAT_HUY_HANG",
+                    Name: "Xuất hủy hàng hóa",
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    Amount: Math.Max(0, L(r, 1))
+                );
+            });
+        directOutRows.AddRange(writeOffDashRows);
+
+        var salesRetDashRows = Query(c, @"
+            SELECT returned_at, return_amount_vnd, return_cogs_vnd
+            FROM v7_sales_returns
+            WHERE deleted_at IS NULL",
+            r =>
+            {
+                var ok = TryParseYm(S(r, 0), out var y, out var m);
+                return (
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    ReturnAmt: Math.Max(0, L(r, 1)),
+                    ReturnCogs: Math.Max(0, L(r, 2))
                 );
             });
 
@@ -1264,17 +1369,19 @@ public sealed class DemoDb
 
         DashboardPeriodPointVm BuildPoint(string key, string label, int y, int? m,
             IEnumerable<(long Id, string No, string Type, int Year, int Month, long Amount, long Settled, long Cogs)> invSub,
-            IEnumerable<(string Code, string Name, int Year, int Month, long Amount)> outSub)
+            IEnumerable<(string Code, string Name, int Year, int Month, long Amount)> outSub,
+            IEnumerable<(int Year, int Month, long ReturnAmt, long ReturnCogs)> retSub)
         {
             var invs = invSub.ToList();
             var outs = outSub.ToList();
+            var rets = retSub.ToList();
             var custInvs = invs.Where(x => x.Type is "SALE" or "RENEWAL").ToList();
             var supInvs = invs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").ToList();
-            var saleRev = custInvs.Where(x => x.Type == "SALE").Sum(x => x.Amount);
+            var saleRev = Math.Max(0, custInvs.Where(x => x.Type == "SALE").Sum(x => x.Amount) - rets.Sum(x => x.ReturnAmt));
             var renRev = custInvs.Where(x => x.Type == "RENEWAL").Sum(x => x.Amount);
             var totRev = saleRev + renRev;
             var rec = custInvs.Sum(x => x.Settled);
-            var cogs = custInvs.Sum(x => x.Cogs);
+            var cogs = Math.Max(0, custInvs.Sum(x => x.Cogs) - rets.Sum(x => x.ReturnCogs));
             var (opEx, _) = CalcOperatingExpenses(invs, outs);
             return new DashboardPeriodPointVm(
                 key, label, y, m,
@@ -1292,7 +1399,8 @@ public sealed class DemoDb
                 chartYear,
                 m,
                 invRows.Where(x => x.Year == chartYear && x.Month == m),
-                directOutRows.Where(x => x.Year == chartYear && x.Month == m)))
+                directOutRows.Where(x => x.Year == chartYear && x.Month == m),
+                salesRetDashRows.Where(x => x.Year == chartYear && x.Month == m)))
             .ToList();
 
         var yearlySeries = availableYears
@@ -1303,23 +1411,25 @@ public sealed class DemoDb
                 y,
                 null,
                 invRows.Where(x => x.Year == y),
-                directOutRows.Where(x => x.Year == y)))
+                directOutRows.Where(x => x.Year == y),
+                salesRetDashRows.Where(x => x.Year == y)))
             .ToList();
 
         // 3. Tổng hợp số liệu tài chính & KH/NCC cho Kỳ đang chọn
         var periodInvs = invRows.Where(x => InPeriod(x.Year, x.Month)).ToList();
         var periodOuts = directOutRows.Where(x => InPeriod(x.Year, x.Month)).ToList();
+        var periodRets = salesRetDashRows.Where(x => InPeriod(x.Year, x.Month)).ToList();
 
         var periodCustInvs = periodInvs.Where(x => x.Type is "SALE" or "RENEWAL").ToList();
         var periodSaleInvs = periodCustInvs.Where(x => x.Type == "SALE").ToList();
         var periodRenInvs = periodCustInvs.Where(x => x.Type == "RENEWAL").ToList();
         var periodSupInvs = periodInvs.Where(x => x.Type is "PURCHASE" or "SUPPLIER").ToList();
 
-        var saleRevPeriod = periodSaleInvs.Sum(x => x.Amount);
+        var saleRevPeriod = Math.Max(0, periodSaleInvs.Sum(x => x.Amount) - periodRets.Sum(x => x.ReturnAmt));
         var renRevPeriod = periodRenInvs.Sum(x => x.Amount);
         var totalRevPeriod = saleRevPeriod + renRevPeriod;
 
-        var saleCogsPeriod = periodSaleInvs.Sum(x => x.Cogs);
+        var saleCogsPeriod = Math.Max(0, periodSaleInvs.Sum(x => x.Cogs) - periodRets.Sum(x => x.ReturnCogs));
         var renCogsPeriod = periodRenInvs.Sum(x => x.Cogs);
         var totalCogsPeriod = saleCogsPeriod + renCogsPeriod;
 
@@ -1686,7 +1796,9 @@ public sealed class DemoDb
                    COALESCE(NULLIF(p.paid_at,''), p.created_at) AS eff_date,
                    p.amount_vnd,
                    COALESCE(NULLIF(p.payee_name,''), NULLIF(cu.name,''), NULLIF(sp.name,''), 'Nội bộ / Đối tác') AS target_name,
-                   COALESCE(p.notes, '') AS notes
+                   COALESCE(p.notes, '') AS notes,
+                   COALESCE(p.reference_doc, '') AS ref_doc,
+                   COALESCE(p.v7_order_id, 0) AS ord_id
             FROM payments p
             LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
             LEFT JOIN customers cu ON cu.id = p.customer_id
@@ -1708,13 +1820,126 @@ public sealed class DemoDb
                     DisplayDate: string.IsNullOrWhiteSpace(disp) ? S(r, 5) : disp,
                     Amount: Math.Max(0, L(r, 6)),
                     Target: S(r, 7),
-                    Notes: S(r, 8)
+                    Notes: S(r, 8),
+                    RefDoc: S(r, 9),
+                    OrderId: L(r, 10)
                 );
             });
+
+        // 2B. Nạp Phiếu Trả lại hàng bán (v7_sales_returns -> Chỉ tiêu 2.2, Giảm Giá vốn 4 & Phí trả hàng 8.1)
+        var salesReturnRows = Query(c, @"
+            SELECT sr.id,
+                   sr.return_code,
+                   sr.order_id,
+                   COALESCE(o.code, '') AS order_code,
+                   COALESCE(cu.name, 'Khách hàng') AS customer_name,
+                   COALESCE(p.sku, '') AS product_sku,
+                   COALESCE(p.name, '') AS product_name,
+                   sr.quantity,
+                   sr.return_amount_vnd,
+                   sr.return_cogs_vnd,
+                   sr.return_fee_vnd,
+                   COALESCE(sr.refund_payment_id, 0),
+                   COALESCE(sr.fee_payment_id, 0),
+                   COALESCE(sr.invoice_id, 0),
+                   COALESCE(sr.invoice_offset_delta_vnd, 0),
+                   COALESCE(sr.reason, ''),
+                   COALESCE(NULLIF(sr.returned_at,''), sr.created_at) AS eff_date
+            FROM v7_sales_returns sr
+            LEFT JOIN v7_orders o ON o.id = sr.order_id
+            LEFT JOIN customers cu ON cu.id = sr.customer_id
+            LEFT JOIN products p ON p.id = sr.product_id
+            WHERE sr.deleted_at IS NULL",
+            r =>
+            {
+                var ok = TryParseYmAndDisplay(S(r, 16), out var y, out var m, out var disp);
+                return (
+                    Id: L(r, 0),
+                    ReturnCode: S(r, 1),
+                    OrderId: L(r, 2),
+                    OrderCode: S(r, 3),
+                    CustomerName: S(r, 4),
+                    ProductSku: S(r, 5),
+                    ProductName: S(r, 6),
+                    Quantity: L(r, 7),
+                    ReturnAmount: Math.Max(0, L(r, 8)),
+                    ReturnCogs: Math.Max(0, L(r, 9)),
+                    ReturnFee: Math.Max(0, L(r, 10)),
+                    RefundPaymentId: L(r, 11),
+                    FeePaymentId: L(r, 12),
+                    InvoiceId: L(r, 13),
+                    InvoiceOffsetDelta: Math.Max(0, L(r, 14)),
+                    Reason: S(r, 15),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    DisplayDate: string.IsNullOrWhiteSpace(disp) ? S(r, 16) : disp
+                );
+            });
+
+        // 2C. Nạp Phiếu Xuất hủy hàng hóa & Hao hụt kiểm kê kho (stock_writeoffs -> Chỉ tiêu Chi phí Xuất hủy hàng hóa mục 6)
+        var stockWriteOffRows = Query(c, @"
+            SELECT sw.id,
+                   sw.writeoff_code,
+                   COALESCE(w.name, 'Kho hàng') AS wh_name,
+                   COALESCE(p.sku, '') AS product_sku,
+                   COALESCE(p.name, '') AS product_name,
+                   sw.quantity,
+                   sw.unit_cost_vnd,
+                   sw.total_cost_vnd,
+                   COALESCE(sw.source_type, 'MANUAL_SCRAP'),
+                   COALESCE(sw.reason, ''),
+                   COALESCE(NULLIF(sw.occurred_at,''), sw.created_at) AS eff_date
+            FROM stock_writeoffs sw
+            LEFT JOIN warehouses w ON w.id = sw.warehouse_id
+            LEFT JOIN products p ON p.id = sw.product_id
+            WHERE sw.deleted_at IS NULL AND sw.total_cost_vnd > 0",
+            r =>
+            {
+                var ok = TryParseYmAndDisplay(S(r, 10), out var y, out var m, out var disp);
+                return (
+                    Id: L(r, 0),
+                    WriteOffCode: S(r, 1),
+                    WarehouseName: S(r, 2),
+                    ProductSku: S(r, 3),
+                    ProductName: S(r, 4),
+                    Quantity: L(r, 5),
+                    UnitCost: Math.Max(0, L(r, 6)),
+                    TotalCost: Math.Max(0, L(r, 7)),
+                    SourceType: S(r, 8),
+                    Reason: S(r, 9),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    DisplayDate: string.IsNullOrWhiteSpace(disp) ? S(r, 10) : disp
+                );
+            });
+
+        // Tập hợp ID phiếu thu/chi và mã chứng từ đã gắn trực tiếp vào v7_sales_returns / stock_writeoffs để chống nhân đôi (double-count) 100%
+        var excludedPaymentIds = new HashSet<long>();
+        var activeReturnCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var returnFeeOrderIds = new HashSet<long>();
+        var returnOffsetByInvoiceId = new Dictionary<long, long>();
+        foreach (var sr in salesReturnRows)
+        {
+            if (sr.RefundPaymentId > 0) excludedPaymentIds.Add(sr.RefundPaymentId);
+            if (sr.FeePaymentId > 0) excludedPaymentIds.Add(sr.FeePaymentId);
+            if (!string.IsNullOrWhiteSpace(sr.ReturnCode)) activeReturnCodes.Add(sr.ReturnCode);
+            if (sr.ReturnFee > 0 && sr.OrderId > 0) returnFeeOrderIds.Add(sr.OrderId);
+            if (sr.InvoiceId > 0 && sr.InvoiceOffsetDelta > 0)
+            {
+                returnOffsetByInvoiceId[sr.InvoiceId] = returnOffsetByInvoiceId.TryGetValue(sr.InvoiceId, out var curOff)
+                    ? curOff + sr.InvoiceOffsetDelta
+                    : sr.InvoiceOffsetDelta;
+            }
+        }
+        var activeWriteOffCodes = new HashSet<string>(
+            stockWriteOffRows.Where(x => !string.IsNullOrWhiteSpace(x.WriteOffCode)).Select(x => x.WriteOffCode),
+            StringComparer.OrdinalIgnoreCase);
 
         var yearSet = new HashSet<int> { today.Year, effYear };
         foreach (var i in invRows) yearSet.Add(i.Year);
         foreach (var p in directPayRows) yearSet.Add(p.Year);
+        foreach (var sr in salesReturnRows) yearSet.Add(sr.Year);
+        foreach (var sw in stockWriteOffRows) yearSet.Add(sw.Year);
         var availableYears = yearSet.OrderByDescending(x => x).ToList();
 
         // Xác định danh sách cột Tháng theo chế độ người dùng chọn (thứ tự Mới -> Cũ đúng chuẩn mẫu Excel: T12.2026, T11.2026, T10.2026, T9.2026, Tổng)
@@ -1725,6 +1950,8 @@ public sealed class DemoDb
             {
                 var activeUpTo = invRows.Where(x => x.Year == effYear && x.Month <= effMonth.Value).Select(x => x.Month)
                     .Concat(directPayRows.Where(x => x.Year == effYear && x.Month <= effMonth.Value).Select(x => x.Month))
+                    .Concat(salesReturnRows.Where(x => x.Year == effYear && x.Month <= effMonth.Value).Select(x => x.Month))
+                    .Concat(stockWriteOffRows.Where(x => x.Year == effYear && x.Month <= effMonth.Value).Select(x => x.Month))
                     .Append(effMonth.Value)
                     .Distinct()
                     .OrderByDescending(m => m)
@@ -1744,6 +1971,8 @@ public sealed class DemoDb
         {
             var activeInYear = invRows.Where(x => x.Year == effYear).Select(x => x.Month)
                 .Concat(directPayRows.Where(x => x.Year == effYear).Select(x => x.Month))
+                .Concat(salesReturnRows.Where(x => x.Year == effYear).Select(x => x.Month))
+                .Concat(stockWriteOffRows.Where(x => x.Year == effYear).Select(x => x.Month))
                 .Distinct()
                 .OrderByDescending(m => m)
                 .ToList();
@@ -1768,7 +1997,7 @@ public sealed class DemoDb
         var ret2_2 = new long[colCount];        // Giá trị hàng bán bị trả lại (2.2)
         var cogs4 = new long[colCount];         // Giá vốn hàng bán (4)
 
-        // Các dòng chi phí chuẩn theo đúng mẫu Excel + các khoản chi thực tế phát sinh trong phần mềm
+        // Các dòng chi phí chuẩn (đã loại bỏ dòng trùng "Chi trả lương NV", chỉ sử dụng duy nhất "Lương nhân viên")
         (string Key, string Label)[] baseExpenseDefs =
         [
             ("EXP_VOUCHER", "Chi phí voucher"),
@@ -1786,7 +2015,6 @@ public sealed class DemoDb
             ("EXP_THUE_VP", "Thuê văn phòng & Điện nước, Viễn thông"),
             ("EXP_THUE_XE", "Thuê xe"),
             ("EXP_CK_TT_KH", "Chiết khấu thanh toán cho khách"),
-            ("EXP_CHI_LUONG_NV", "Chi trả lương NV"),
             ("EXP_TRON_NHAP", "Chênh lệch làm tròn nhập hàng"),
             ("EXP_TRON_BAN", "Chênh lệch làm tròn bán hàng")
         ];
@@ -1854,17 +2082,66 @@ public sealed class DemoDb
                         $"Giá vốn tương ứng chứng từ {inv.No}"));
                 }
 
-                // Nếu hóa đơn có cấn trừ chiết khấu trực tiếp (ghi rõ chiết khấu trong ghi chú)
-                if (inv.OffsetVnd > 0 &&
+                // Nếu hóa đơn có cấn trừ chiết khấu trực tiếp (loại trừ phần cấn trừ công nợ từ Phiếu trả lại hàng bán TH7-...)
+                var returnOffsetOnInv = returnOffsetByInvoiceId.TryGetValue(inv.Id, out var rOff) ? rOff : 0L;
+                var discountOffsetVnd = Math.Max(0, inv.OffsetVnd - returnOffsetOnInv);
+                if (discountOffsetVnd > 0 &&
                     (inv.Notes.Contains("chiết khấu", StringComparison.OrdinalIgnoreCase) ||
                      inv.Notes.Contains("giảm giá", StringComparison.OrdinalIgnoreCase)))
                 {
-                    disc2_1[cIdx] += inv.OffsetVnd;
+                    disc2_1[cIdx] += discountOffsetVnd;
                     details.Add(new FinancialDetailEntryVm(
                         pLbl, inv.DisplayDate, "Giảm trừ Doanh thu (2)", "Chiết khấu hóa đơn (2.1)",
-                        inv.No, inv.Partner, inv.OffsetVnd, inv.Notes));
+                        inv.No, inv.Partner, discountOffsetVnd, inv.Notes));
                 }
             }
+        }
+
+        // A2. Phân bổ Phiếu Trả lại hàng bán (v7_sales_returns -> Chỉ tiêu 2.2, Giảm Giá vốn 4 & Phí trả hàng 8.1)
+        foreach (var sr in salesReturnRows.Where(x => x.Year == effYear && monthToColIdx.ContainsKey(x.Month)))
+        {
+            var cIdx = monthToColIdx[sr.Month];
+            var pLbl = columns[cIdx].Label;
+            var itemDesc = $"Đơn {sr.OrderCode} · [{sr.ProductSku}] {sr.ProductName} × {sr.Quantity:N0}" +
+                           (string.IsNullOrWhiteSpace(sr.Reason) ? "" : $" — {sr.Reason}");
+
+            if (sr.ReturnAmount > 0)
+            {
+                ret2_2[cIdx] += sr.ReturnAmount;
+                details.Add(new FinancialDetailEntryVm(
+                    pLbl, sr.DisplayDate, "Giảm trừ Doanh thu (2)", "Giá trị hàng bán bị trả lại (2.2)",
+                    sr.ReturnCode, sr.CustomerName, sr.ReturnAmount, itemDesc));
+            }
+
+            if (sr.ReturnCogs > 0)
+            {
+                cogs4[cIdx] -= sr.ReturnCogs;
+                details.Add(new FinancialDetailEntryVm(
+                    pLbl, sr.DisplayDate, "Giá vốn hàng bán (4)", "Giảm giá vốn hàng bán bị trả lại nhập kho",
+                    sr.ReturnCode, sr.CustomerName, -sr.ReturnCogs, $"Hoàn nhập kho giá vốn — {itemDesc}"));
+            }
+
+            if (sr.ReturnFee > 0)
+            {
+                inc8_PhiTraHang[cIdx] += sr.ReturnFee;
+                details.Add(new FinancialDetailEntryVm(
+                    pLbl, sr.DisplayDate, "Thu nhập khác (8)", "Phí trả hàng",
+                    sr.ReturnCode, sr.CustomerName, sr.ReturnFee, $"Phí trả hàng thu khách — {itemDesc}"));
+            }
+        }
+
+        // A3. Phân bổ Phiếu Xuất hủy hàng hóa & Hao hụt kiểm kê kho (stock_writeoffs -> Chỉ tiêu Xuất hủy hàng hóa mục 6)
+        foreach (var sw in stockWriteOffRows.Where(x => x.Year == effYear && monthToColIdx.ContainsKey(x.Month)))
+        {
+            var cIdx = monthToColIdx[sw.Month];
+            var pLbl = columns[cIdx].Label;
+            var srcLabel = sw.SourceType == "STOCK_COUNT" ? "Kiểm kê hao hụt kho" : "Phiếu xuất hủy hàng hỏng";
+            var swNote = $"{srcLabel}: [{sw.ProductSku}] {sw.ProductName} × {sw.Quantity:N0} × {sw.UnitCost:N0} ₫" +
+                         (string.IsNullOrWhiteSpace(sw.Reason) ? "" : $" — {sw.Reason}");
+            AddExpenseVal("EXP_XUAT_HUY", "Xuất hủy hàng hóa", cIdx, sw.TotalCost);
+            details.Add(new FinancialDetailEntryVm(
+                pLbl, sw.DisplayDate, "Chi phí (6)", "Xuất hủy hàng hóa",
+                sw.WriteOffCode, sw.WarehouseName, sw.TotalCost, swNote));
         }
 
         // B. Đối chiếu Công lắp kỹ thuật (SERVICE vs CHI_CONG_LAP) & Hoa hồng NVBH (COMMISSION vs CHI_HOA_HONG) theo từng cột tháng để không cộng trùng
@@ -1914,11 +2191,30 @@ public sealed class DemoDb
             }
         }
 
-        // C. Phân bổ toàn bộ các Phiếu Thu / Chi trực tiếp còn lại vào đúng chỉ tiêu (2), (6), (8), (9)
+        static bool ReferencesAnyDocCode(string refDoc, string notes, HashSet<string> docCodes)
+        {
+            if (docCodes.Count == 0) return false;
+            if (!string.IsNullOrWhiteSpace(refDoc) && docCodes.Contains(refDoc.Trim())) return true;
+            foreach (var dc in docCodes)
+            {
+                if ((!string.IsNullOrWhiteSpace(refDoc) && refDoc.Contains(dc, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(notes) && notes.Contains(dc, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // C. Phân bổ toàn bộ các Phiếu Thu / Chi trực tiếp còn lại vào đúng chỉ tiêu (2), (6), (8), (9) — chống trùng 100% với Phiếu Trả hàng & Xuất hủy
         foreach (var p in directPayRows.Where(x => x.Year == effYear && monthToColIdx.ContainsKey(x.Month)))
         {
             if (p.Direction == "OUT" && p.CatCode is "CHI_CONG_LAP" or "CHI_HOA_HONG")
                 continue; // Đã đối chiếu chống trùng ở bước B
+
+            // Loại bỏ mọi phiếu thu/chi đã gắn trực tiếp hoặc tham chiếu tới Phiếu trả hàng TH7-... để không bị nhân đôi (2.2) hoặc Phí trả hàng (8.1)
+            if (excludedPaymentIds.Contains(p.Id) || ReferencesAnyDocCode(p.RefDoc, p.Notes, activeReturnCodes))
+                continue;
 
             var cIdx = monthToColIdx[p.Month];
             var pLbl = columns[cIdx].Label;
@@ -1928,7 +2224,14 @@ public sealed class DemoDb
 
             if (p.Direction == "OUT")
             {
-                if (code == "CHI_KH_HOAN_TIEN")
+                if (code == "CHI_XUAT_HUY_HANG" || nmLower.Contains("xuất hủy"))
+                {
+                    if (ReferencesAnyDocCode(p.RefDoc, p.Notes, activeWriteOffCodes))
+                        continue; // Đã kết chuyển giá vốn qua stock_writeoffs ở bước A3
+                    AddExpenseVal("EXP_XUAT_HUY", "Xuất hủy hàng hóa", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Xuất hủy hàng hóa", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_KH_HOAN_TIEN")
                 {
                     if (noteLower.Contains("chiết khấu thanh toán"))
                     {
@@ -1943,13 +2246,43 @@ public sealed class DemoDb
                     else
                     {
                         ret2_2[cIdx] += p.Amount;
-                        details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Giảm trừ Doanh thu (2)", "Giá trị hàng bán bị trả lại (2.2)", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                        details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Giảm trừ Doanh thu (2)", "Giá trị hàng bán bị trả lại (2.2)", p.PaymentNo, p.Target, p.Notes != "" ? p.Amount : p.Amount, p.Notes));
                     }
                 }
                 else if (code == "CHI_KHAC")
                 {
                     otherExp9[cIdx] += p.Amount;
                     details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí khác (9)", p.CatName, p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_THUE_XE" || nmLower.Contains("thuê xe"))
+                {
+                    AddExpenseVal("EXP_THUE_XE", "Thuê xe", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Thuê xe", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_VOUCHER" || nmLower.Contains("voucher"))
+                {
+                    AddExpenseVal("EXP_VOUCHER", "Chi phí voucher", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chi phí voucher", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_PHI_DTGH" || nmLower.Contains("đtgh") || nmLower.Contains("đối tác giao hàng"))
+                {
+                    AddExpenseVal("EXP_DTGH", "Phí trả ĐTGH", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Phí trả ĐTGH", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_THANH_TOAN_DIEM" || nmLower.Contains("bằng điểm"))
+                {
+                    AddExpenseVal("EXP_DIEM", "Giá trị thanh toán bằng điểm", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Giá trị thanh toán bằng điểm", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_LECH_TRON_NHAP" || (nmLower.Contains("làm tròn") && nmLower.Contains("nhập")))
+                {
+                    AddExpenseVal("EXP_TRON_NHAP", "Chênh lệch làm tròn nhập hàng", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chênh lệch làm tròn nhập hàng", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_LECH_TRON_BAN" || (nmLower.Contains("làm tròn") && nmLower.Contains("bán")))
+                {
+                    AddExpenseVal("EXP_TRON_BAN", "Chênh lệch làm tròn bán hàng", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chênh lệch làm tròn bán hàng", p.PaymentNo, p.Target, p.Amount, p.Notes));
                 }
                 else if (code is "CHI_CHI_PHI_GUI_HO_SO" or "CHI_VAN_CHUYEN" || nmLower.Contains("gửi hồ sơ") || nmLower.Contains("vận chuyển"))
                 {
@@ -1986,16 +2319,6 @@ public sealed class DemoDb
                     AddExpenseVal("EXP_XANG_CTP", "Ký quỹ xăng & Công tác phí", cIdx, p.Amount);
                     details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Ký quỹ xăng & Công tác phí", p.PaymentNo, p.Target, p.Amount, p.Notes));
                 }
-                else if (nmLower.Contains("thuê xe"))
-                {
-                    AddExpenseVal("EXP_THUE_XE", "Thuê xe", cIdx, p.Amount);
-                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Thuê xe", p.PaymentNo, p.Target, p.Amount, p.Notes));
-                }
-                else if (nmLower.Contains("voucher"))
-                {
-                    AddExpenseVal("EXP_VOUCHER", "Chi phí voucher", cIdx, p.Amount);
-                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chi phí voucher", p.PaymentNo, p.Target, p.Amount, p.Notes));
-                }
                 else
                 {
                     AddExpenseVal($"EXP_DYN_{code}", p.CatName, cIdx, p.Amount);
@@ -2009,10 +2332,23 @@ public sealed class DemoDb
                     inc8_CkTuNcc[cIdx] += p.Amount;
                     details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", "Chiết khấu thanh toán từ NCC", p.PaymentNo, p.Target, p.Amount, p.Notes));
                 }
-                else if (nmLower.Contains("trả hàng"))
+                else if (code == "THU_PHI_TRA_HANG" || nmLower.Contains("trả hàng"))
                 {
+                    // Chống double dữ liệu: Nếu đơn hàng của phiếu thu này đã được ghi nhận Phí trả hàng trong v7_sales_returns thì bỏ qua không cộng lại
+                    if (p.OrderId > 0 && returnFeeOrderIds.Contains(p.OrderId))
+                        continue;
                     inc8_PhiTraHang[cIdx] += p.Amount;
                     details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", "Phí trả hàng", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "THU_LECH_TRON_NHAP" || (nmLower.Contains("làm tròn") && nmLower.Contains("nhập")))
+                {
+                    inc8_TronNhap[cIdx] += p.Amount;
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", "Chênh lệch làm tròn nhập hàng", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "THU_LECH_TRON_BAN" || (nmLower.Contains("làm tròn") && nmLower.Contains("bán")))
+                {
+                    inc8_TronBan[cIdx] += p.Amount;
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", "Chênh lệch làm tròn bán hàng", p.PaymentNo, p.Target, p.Amount, p.Notes));
                 }
                 else
                 {
@@ -6400,6 +6736,15 @@ public sealed class DemoDb
                   AND UPPER(COALESCE(sg.code,''))<>'HOANTRA'
                   AND LOWER(COALESCE(s.name,'')) NOT LIKE '%hoàn trả%'
                   AND LOWER(COALESCE(sg.name,'')) NOT LIKE '%hoàn trả%'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM v7_sales_returns sr
+                      WHERE sr.stock_unit_id = u.id AND sr.deleted_at IS NULL
+                        AND NOT EXISTS (
+                            SELECT 1 FROM inventory_transaction_lines tl
+                            JOIN inventory_transactions tx ON tx.id = tl.transaction_id
+                            WHERE tl.stock_unit_id = u.id AND tx.movement_type = 'RECEIVE' AND tx.deleted_at IS NULL
+                        )
+                  )
                 GROUP BY u.supplier_id, u.product_id",
                 r => (SupId: L(r, 0), ProdId: L(r, 1), Label: S(r, 2), StockQty: L(r, 3), UnitCost: L(r, 4)));
 
@@ -6466,6 +6811,7 @@ public sealed class DemoDb
                 JOIN warehouse_locations l ON l.id=q.location_id
                 WHERE q.deleted_at IS NULL AND p.deleted_at IS NULL AND w.deleted_at IS NULL AND p.is_serialized=0
                   AND COALESCE(q.movement_type,'') <> 'ADJUST'
+                  AND COALESCE(q.ref_type,'') <> 'SALES_RETURN'
                 GROUP BY q.product_id
                 HAVING COALESCE(SUM(q.delta_qty), 0) > 0",
                 r => (ProdId: L(r, 0), Label: S(r, 1), InQty: L(r, 2), SupId: L(r, 3), UnitCost: L(r, 4)));
@@ -9689,5 +10035,651 @@ public sealed class DemoDb
             // Bỏ qua lỗi parse JSON nếu có bản ghi phi chuẩn
         }
         return op;
+    }
+
+    private static long LookupProductUnitCostTx(SqliteConnection c, SqliteTransaction? t, long productId)
+    {
+        if (productId <= 0) return 0;
+        return N(c, t, @"SELECT COALESCE(
+            NULLIF(p.base_cost_vnd, 0),
+            (SELECT gp.unit_cost_vnd FROM v7_supplier_group_prices gp
+             WHERE gp.product_id = p.id AND gp.deleted_at IS NULL AND gp.unit_cost_vnd > 0
+             ORDER BY gp.effective_from DESC, gp.id DESC LIMIT 1),
+            0)
+            FROM products p WHERE p.id = $p", ("$p", productId));
+    }
+
+    public long SuggestProductUnitCost(long productId)
+    {
+        if (productId <= 0) return 0;
+        using var c = Open();
+        return LookupProductUnitCostTx(c, null, productId);
+    }
+
+    public bool CanWriteOffStockUser(long userId)
+    {
+        if (userId <= 0) return false;
+        using var c = Open();
+        return IsMainOrOwnerOrAdmin(c, null, userId)
+            || CanManageInventoryStock(c, null, userId)
+            || CanCancelFinancePayment(c, null, userId);
+    }
+
+    public List<SalesReturnVm> SalesReturnsForOrder(long orderId)
+    {
+        if (orderId <= 0) return [];
+        using var c = Open();
+        return Query(c, @"
+            SELECT sr.id,
+                   sr.return_code,
+                   sr.order_id,
+                   COALESCE(o.code, ''),
+                   sr.order_line_id,
+                   sr.customer_id,
+                   COALESCE(cu.name, ''),
+                   sr.product_id,
+                   COALESCE(p.sku, ''),
+                   COALESCE(p.name, ''),
+                   sr.warehouse_id,
+                   COALESCE(w.name, ''),
+                   COALESCE(sr.imei, ''),
+                   sr.quantity,
+                   sr.unit_sale_price_vnd,
+                   sr.return_amount_vnd,
+                   sr.unit_cost_vnd,
+                   sr.return_cogs_vnd,
+                   sr.return_fee_vnd,
+                   COALESCE(sr.restock_to_warehouse, 1),
+                   COALESCE(sr.settlement_mode, 'DEBT_OFFSET'),
+                   COALESCE(sr.refund_method, 'CASH'),
+                   COALESCE(sr.reason, ''),
+                   COALESCE(sr.returned_at, ''),
+                   COALESCE(NULLIF(u.display_name,''), COALESCE(u.username,''), 'Hệ thống')
+            FROM v7_sales_returns sr
+            LEFT JOIN v7_orders o ON o.id = sr.order_id
+            LEFT JOIN customers cu ON cu.id = sr.customer_id
+            LEFT JOIN products p ON p.id = sr.product_id
+            LEFT JOIN warehouses w ON w.id = sr.warehouse_id
+            LEFT JOIN app_users u ON u.id = sr.created_by
+            WHERE sr.order_id = $oid AND sr.deleted_at IS NULL
+            ORDER BY sr.id DESC",
+            r => new SalesReturnVm(
+                Id: L(r, 0),
+                ReturnCode: S(r, 1),
+                OrderId: L(r, 2),
+                OrderCode: S(r, 3),
+                OrderLineId: L(r, 4),
+                CustomerId: L(r, 5),
+                CustomerName: S(r, 6),
+                ProductId: L(r, 7),
+                ProductSku: S(r, 8),
+                ProductName: S(r, 9),
+                WarehouseId: r.IsDBNull(10) ? null : L(r, 10),
+                WarehouseName: S(r, 11),
+                Imei: S(r, 12),
+                Quantity: L(r, 13),
+                UnitSalePriceVnd: L(r, 14),
+                ReturnAmountVnd: L(r, 15),
+                UnitCostVnd: L(r, 16),
+                ReturnCogsVnd: L(r, 17),
+                ReturnFeeVnd: L(r, 18),
+                RestockToWarehouse: L(r, 19) == 1,
+                SettlementMode: S(r, 20),
+                RefundMethod: S(r, 21),
+                Reason: S(r, 22),
+                ReturnedAt: S(r, 23),
+                CreatedByName: ScrubHiddenMainIdentifier(S(r, 24))),
+            ("$oid", orderId));
+    }
+
+    public Dictionary<long, long> ReturnedQtyByOrderLine(long orderId)
+    {
+        var map = new Dictionary<long, long>();
+        if (orderId <= 0) return map;
+        using var c = Open();
+        var rows = Query(c, @"
+            SELECT order_line_id, COALESCE(SUM(quantity), 0)
+            FROM v7_sales_returns
+            WHERE order_id = $oid AND deleted_at IS NULL
+            GROUP BY order_line_id",
+            r => (LineId: L(r, 0), Qty: L(r, 1)),
+            ("$oid", orderId));
+        foreach (var row in rows)
+            map[row.LineId] = row.Qty;
+        return map;
+    }
+
+    public string CreateSalesReturn(
+        long orderId,
+        long orderLineId,
+        long returnQty,
+        long returnFeeVnd,
+        bool restockToWarehouse,
+        long? targetWarehouseId,
+        string refundMethod,
+        string? reason,
+        long actorId = 0)
+    {
+        if (orderId <= 0 || orderLineId <= 0)
+            throw new InvalidOperationException("Vui lòng chọn đơn hàng và dòng sản phẩm cần trả lại.");
+        if (returnQty <= 0)
+            throw new InvalidOperationException("Số lượng trả lại phải lớn hơn 0.");
+        if (returnFeeVnd < 0)
+            throw new InvalidOperationException("Phí trả hàng không được là số âm.");
+
+        var cleanReason = string.IsNullOrWhiteSpace(reason) ? "Khách trả lại hàng đã bán" : reason.Trim();
+        var effMethod = string.Equals(refundMethod, "BANK", StringComparison.OrdinalIgnoreCase) ? "BANK" : "CASH";
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
+        try
+        {
+            return Tx((c, t) =>
+            {
+                var canReturn = IsMainOrOwnerOrAdmin(c, t, effActor)
+                    || CanCancelFinancePayment(c, t, effActor)
+                    || HasSinglePermissionGrantDb(c, t, effActor, TNM.Management.Security.Permissions.OrdersAdjustCompleted);
+                if (!canReturn)
+                    throw new UnauthorizedAccessException("Tài khoản hiện tại không có quyền lập Phiếu trả lại hàng bán trên đơn đã hoàn thành (Chỉ dành cho Kế toán, Owner, Admin hoặc Role được chỉ định).");
+
+                var ord = QueryTx(c, t, @"
+                    SELECT o.id, o.code, COALESCE(o.order_kind,'INSTALL'), o.status, o.customer_id,
+                           COALESCE(cu.name,''), COALESCE(o.warehouse_id, 0), COALESCE(o.deduct_stock, 1)
+                    FROM v7_orders o
+                    JOIN customers cu ON cu.id = o.customer_id
+                    WHERE o.id = $oid AND o.deleted_at IS NULL",
+                    r => (Id: L(r, 0), Code: S(r, 1), Kind: S(r, 2), Status: S(r, 3), CustId: L(r, 4),
+                          CustName: S(r, 5), WhId: L(r, 6), DeductStock: L(r, 7) == 1),
+                    ("$oid", orderId)).SingleOrDefault();
+
+                if (ord.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy đơn hàng.");
+                if (!string.Equals(ord.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Đơn hàng {ord.Code} chưa hoàn thành, vui lòng Hủy / Điều chỉnh trực tiếp trên đơn thay vì lập Phiếu trả lại hàng bán.");
+                if (ord.Kind is not ("INSTALL" or "COMMERCIAL"))
+                    throw new InvalidOperationException($"Phiếu trả lại hàng đã bán chỉ áp dụng cho Đơn lắp đặt (SO7) hoặc Đơn bán thương mại (TM7) đã hoàn thành.");
+
+                var ln = QueryTx(c, t, @"
+                    SELECT l.id, l.product_id, COALESCE(p.sku,''), COALESCE(p.name,''), COALESCE(p.is_serialized,0),
+                           COALESCE(m.product_kind,'GOODS'), l.quantity, l.unit_price_vnd, COALESCE(l.unit_cost_snapshot_vnd,0),
+                           COALESCE(l.stock_unit_id,0), COALESCE(l.imei,''), COALESCE(l.activation_id,0)
+                    FROM v7_order_lines l
+                    JOIN products p ON p.id = l.product_id
+                    LEFT JOIN product_catalog_metadata m ON m.product_id = p.id
+                    WHERE l.id = $lid AND l.order_id = $oid AND l.deleted_at IS NULL",
+                    r => (Id: L(r, 0), ProdId: L(r, 1), Sku: S(r, 2), ProdName: S(r, 3), IsSerialized: L(r, 4) == 1,
+                          Kind: S(r, 5), Qty: L(r, 6), UnitPrice: L(r, 7), UnitCost: L(r, 8),
+                          StockUnitId: L(r, 9), Imei: S(r, 10), ActivationId: L(r, 11)),
+                    ("$lid", orderLineId), ("$oid", orderId)).SingleOrDefault();
+
+                if (ln.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy dòng sản phẩm trên đơn hàng.");
+
+                var alreadyReturned = N(c, t, @"
+                    SELECT COALESCE(SUM(quantity), 0)
+                    FROM v7_sales_returns
+                    WHERE order_line_id = $lid AND deleted_at IS NULL",
+                    ("$lid", orderLineId));
+                var remainingQty = Math.Max(0, ln.Qty - alreadyReturned);
+                if (remainingQty <= 0)
+                    throw new InvalidOperationException($"Dòng sản phẩm [{ln.Sku}] trên đơn {ord.Code} đã được trả lại toàn bộ ({alreadyReturned}/{ln.Qty}).");
+                if (returnQty > remainingQty)
+                    throw new InvalidOperationException($"Số lượng trả ({returnQty:N0}) vượt quá số lượng còn lại có thể trả ({remainingQty:N0}).");
+
+                var unitSalePrice = Math.Max(0, ln.UnitPrice);
+                var returnAmount = unitSalePrice * returnQty;
+                if (returnFeeVnd > returnAmount)
+                    throw new InvalidOperationException($"Phí trả hàng ({returnFeeVnd:N0} ₫) không được vượt quá giá trị hàng bán trả lại ({returnAmount:N0} ₫).");
+
+                var unitCost = ln.UnitCost > 0 ? ln.UnitCost : LookupProductUnitCostTx(c, t, ln.ProdId);
+                var isGoods = string.Equals(ln.Kind, "GOODS", StringComparison.OrdinalIgnoreCase);
+                var doRestock = restockToWarehouse && isGoods;
+                var returnCogs = doRestock ? unitCost * returnQty : 0L;
+
+                long? effWhId = null;
+                string effWhName = "";
+                if (doRestock)
+                {
+                    var pickedWh = targetWarehouseId is > 0
+                        ? targetWarehouseId.Value
+                        : (ord.WhId > 0 ? ord.WhId : N(c, t, "SELECT COALESCE((SELECT id FROM warehouses WHERE deleted_at IS NULL ORDER BY id LIMIT 1), 0)"));
+                    if (pickedWh <= 0)
+                        throw new InvalidOperationException("Vui lòng chọn Kho nhận lại hàng bán trả về.");
+                    effWhName = QueryTx(c, t, "SELECT name FROM warehouses WHERE id=$w AND deleted_at IS NULL", r => S(r, 0), ("$w", pickedWh)).FirstOrDefault() ?? "";
+                    if (string.IsNullOrWhiteSpace(effWhName))
+                        throw new InvalidOperationException("Kho nhận lại hàng trả không hợp lệ.");
+                    effWhId = pickedWh;
+                }
+
+                var nowVn = VnDateTimeHelper.NowVn.ToString("yyyy-MM-dd HH:mm:ss");
+                var nextSeq = N(c, t, "SELECT COALESCE(MAX(id), 0) + 1 FROM v7_sales_returns");
+                var returnCode = $"TH7-{nextSeq:000000}";
+                while (N(c, t, "SELECT COUNT(*) FROM v7_sales_returns WHERE return_code = $rc", ("$rc", returnCode)) > 0)
+                {
+                    nextSeq++;
+                    returnCode = $"TH7-{nextSeq:000000}";
+                }
+
+                // 1. Ngừng kích hoạt thiết bị trên /devices (nếu là thiết bị IMEI đã kích hoạt) để không tính gia hạn kỳ sau
+                long? resolvedStockUnitId = ln.StockUnitId > 0 ? ln.StockUnitId : null;
+                var cleanLineImei = (ln.Imei ?? "").Trim();
+                if (resolvedStockUnitId is null && !string.IsNullOrWhiteSpace(cleanLineImei))
+                {
+                    var foundSu = N(c, t, "SELECT COALESCE((SELECT id FROM stock_units WHERE LOWER(imei)=LOWER($im) AND deleted_at IS NULL LIMIT 1), 0)", ("$im", cleanLineImei));
+                    if (foundSu > 0) resolvedStockUnitId = foundSu;
+                }
+
+                if (ln.IsSerialized)
+                {
+                    long actId = 0;
+                    if (ln.ActivationId > 0)
+                        actId = N(c, t, "SELECT COALESCE((SELECT id FROM activations WHERE id=$aid AND deleted_at IS NULL), 0)", ("$aid", ln.ActivationId));
+                    if (actId <= 0 && resolvedStockUnitId is > 0)
+                        actId = N(c, t, "SELECT COALESCE((SELECT id FROM activations WHERE stock_unit_id=$sid AND deleted_at IS NULL ORDER BY id DESC LIMIT 1), 0)", ("$sid", resolvedStockUnitId.Value));
+                    if (actId > 0)
+                    {
+                        Exec(c, t, @"UPDATE activations
+                            SET deleted_at = $now,
+                                deleted_by = $actor,
+                                notes = TRIM(COALESCE(notes,'') || ' [Trả lại hàng bán ' || $rc || ': ' || $reason || ']')
+                            WHERE id = $aid AND deleted_at IS NULL",
+                            ("$now", nowVn), ("$actor", effActor > 0 ? effActor : null), ("$rc", returnCode), ("$reason", cleanReason), ("$aid", actId));
+                    }
+                }
+
+                // 2. Nhập hoàn lại Kho khả dụng (nếu tích chọn Nhập lại kho)
+                if (doRestock && effWhId is > 0)
+                {
+                    if (ln.IsSerialized)
+                    {
+                        if (resolvedStockUnitId is > 0)
+                        {
+                            var suImei = QueryTx(c, t, "SELECT imei FROM stock_units WHERE id=$id", r => S(r, 0), ("$id", resolvedStockUnitId.Value)).FirstOrDefault() ?? "";
+                            if (suImei.StartsWith("CHO-NHAP-IMEI-", StringComparison.OrdinalIgnoreCase))
+                            {
+                                Exec(c, t, "UPDATE stock_units SET imei = imei || '#THDEL#' || id, deleted_at = $now, deleted_by = $actor WHERE id = $id AND deleted_at IS NULL",
+                                    ("$now", nowVn), ("$actor", effActor > 0 ? effActor : null), ("$id", resolvedStockUnitId.Value));
+                                if (ord.DeductStock)
+                                {
+                                    var restockSlotImei = $"KHO-{effWhId.Value}-HOAN-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}";
+                                    Exec(c, t, @"INSERT INTO stock_units(product_id,imei,status,warehouse_id,notes,created_at,updated_at)
+                                        VALUES($p,$im,'IN_STOCK',$wh,$note,$now,$now)",
+                                        ("$p", ln.ProdId), ("$im", restockSlotImei), ("$wh", effWhId.Value),
+                                        ("$note", $"Hoàn kho trả hàng {returnCode} từ đơn {ord.Code}"), ("$now", nowVn));
+                                    resolvedStockUnitId = N(c, t, "SELECT last_insert_rowid()");
+                                }
+                            }
+                            else
+                            {
+                                Exec(c, t, @"UPDATE stock_units
+                                    SET status = 'IN_STOCK',
+                                        warehouse_id = $wh,
+                                        customer_id = NULL,
+                                        employee_id = NULL,
+                                        consigned_order_id = NULL,
+                                        consigned_holder_type = '',
+                                        consigned_supplier_id = NULL,
+                                        consigned_holder_name = '',
+                                        notes = TRIM(COALESCE(notes,'') || ' [Hoàn kho trả hàng ' || $rc || ']'),
+                                        updated_at = $now
+                                    WHERE id = $id",
+                                    ("$wh", effWhId.Value), ("$rc", returnCode), ("$now", nowVn), ("$id", resolvedStockUnitId.Value));
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(cleanLineImei))
+                        {
+                            Exec(c, t, @"INSERT INTO stock_units(product_id,imei,status,warehouse_id,notes,created_at,updated_at)
+                                VALUES($p,$im,'IN_STOCK',$wh,$note,$now,$now)",
+                                ("$p", ln.ProdId), ("$im", cleanLineImei), ("$wh", effWhId.Value),
+                                ("$note", $"Hoàn kho trả hàng {returnCode} từ đơn {ord.Code}"), ("$now", nowVn));
+                            resolvedStockUnitId = N(c, t, "SELECT last_insert_rowid()");
+                        }
+                    }
+                    else
+                    {
+                        var locId = N(c, t, @"SELECT COALESCE(
+                            (SELECT id FROM warehouse_locations WHERE warehouse_id=$w AND code='MAIN' AND is_active=1 AND deleted_at IS NULL LIMIT 1),
+                            (SELECT id FROM warehouse_locations WHERE warehouse_id=$w AND is_active=1 AND deleted_at IS NULL ORDER BY id LIMIT 1),
+                            0)", ("$w", effWhId.Value));
+                        if (locId <= 0)
+                        {
+                            Exec(c, t, "INSERT OR IGNORE INTO warehouse_locations(warehouse_id,code,name,is_active) VALUES($w,'MAIN','Vị trí chính',1)", ("$w", effWhId.Value));
+                            locId = N(c, t, "SELECT id FROM warehouse_locations WHERE warehouse_id=$w AND code='MAIN' LIMIT 1", ("$w", effWhId.Value));
+                        }
+                        Exec(c, t, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,ref_type,ref_id,note,actor_user_id,occurred_at)
+                            VALUES($doc,$p,$w,$loc,$qty,'RECEIVE','SALES_RETURN',$oid,$note,$actor,$now)",
+                            ("$doc", returnCode), ("$p", ln.ProdId), ("$w", effWhId.Value), ("$loc", locId),
+                            ("$qty", returnQty), ("$oid", ord.Id),
+                            ("$note", $"Nhập hoàn kho hàng bán trả lại ({returnCode} · Đơn {ord.Code}): {cleanReason}"),
+                            ("$actor", effActor > 0 ? effActor : null), ("$now", nowVn));
+                    }
+                }
+
+                // 3. Cấn trừ công nợ Hóa đơn SALE của đơn hàng (nếu còn nợ) và/hoặc sinh Phiếu Chi hoàn tiền cho Khách (nếu đã thu tiền)
+                var netCustomerCredit = Math.Max(0, returnAmount - returnFeeVnd);
+                long? saleInvId = null;
+                long invoiceOffsetDelta = 0;
+                long refundVoucherVnd = 0;
+                long? refundPayId = null;
+
+                var saleInv = QueryTx(c, t, @"
+                    SELECT id, invoice_no, amount_vnd, COALESCE(offset_vnd, 0), status
+                    FROM invoices
+                    WHERE v7_order_id = $oid AND invoice_type = 'SALE' AND deleted_at IS NULL AND status <> 'VOID'
+                    ORDER BY id DESC LIMIT 1",
+                    r => (Id: L(r, 0), No: S(r, 1), Total: L(r, 2), Offset: L(r, 3), Status: S(r, 4)),
+                    ("$oid", ord.Id)).FirstOrDefault();
+
+                if (saleInv.Id > 0)
+                {
+                    saleInvId = saleInv.Id;
+                    var allocPaid = N(c, t, "SELECT COALESCE(SUM(allocated_vnd), 0) FROM payment_allocations WHERE invoice_id = $i AND deleted_at IS NULL", ("$i", saleInv.Id));
+                    var effectivePaid = string.Equals(saleInv.Status, "PAID", StringComparison.OrdinalIgnoreCase)
+                        ? saleInv.Total
+                        : Math.Min(saleInv.Total, allocPaid + saleInv.Offset);
+                    var unpaidBalance = Math.Max(0, saleInv.Total - effectivePaid);
+
+                    invoiceOffsetDelta = Math.Min(netCustomerCredit, unpaidBalance);
+                    refundVoucherVnd = Math.Max(0, netCustomerCredit - invoiceOffsetDelta);
+
+                    if (invoiceOffsetDelta > 0)
+                    {
+                        var offsetNote = $"[Cấn trừ trả hàng {returnCode}: -{invoiceOffsetDelta:N0} ₫]";
+                        Exec(c, t, @"UPDATE invoices
+                            SET offset_vnd = COALESCE(offset_vnd, 0) + $delta,
+                                notes = CASE WHEN COALESCE(TRIM(notes),'')='' THEN $n ELSE notes || ' · ' || $n END
+                            WHERE id = $i",
+                            ("$delta", invoiceOffsetDelta), ("$n", offsetNote), ("$i", saleInv.Id));
+                        RecalculateInvoiceSettlementStatus(c, t, saleInv.Id);
+                    }
+                }
+                else
+                {
+                    refundVoucherVnd = netCustomerCredit;
+                }
+
+                if (refundVoucherVnd > 0)
+                {
+                    var pcNo = "PC-" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
+                    var refundCatId = N(c, t, @"SELECT COALESCE(
+                        (SELECT id FROM expense_categories WHERE code='CHI_KH_HOAN_TIEN' AND deleted_at IS NULL LIMIT 1),
+                        (SELECT id FROM expense_categories WHERE direction='OUT' AND deleted_at IS NULL ORDER BY id LIMIT 1),
+                        0)");
+                    var feePart = returnFeeVnd > 0 ? $" (Giá trị trả: {returnAmount:N0} ₫ - Phí trả hàng: {returnFeeVnd:N0} ₫)" : "";
+                    var pcNote = $"Hoàn tiền hàng bán trả lại {returnCode} (Đơn {ord.Code} · [{ln.Sku}] × {returnQty:N0}){feePart}: {cleanReason}";
+                    Exec(c, t, @"INSERT INTO payments(
+                            payment_no,direction,paid_at,method,amount_vnd,notes,
+                            expense_category_id,customer_id,v7_order_id,payee_name,reference_doc)
+                        VALUES($no,'OUT',$now,$m,$amt,$notes,$cat,$cust,$ord,$payee,$ref)",
+                        ("$no", pcNo), ("$now", nowVn), ("$m", effMethod), ("$amt", refundVoucherVnd), ("$notes", pcNote),
+                        ("$cat", refundCatId > 0 ? refundCatId : null), ("$cust", ord.CustId), ("$ord", ord.Id),
+                        ("$payee", ord.CustName), ("$ref", returnCode));
+                    refundPayId = N(c, t, "SELECT last_insert_rowid()");
+                }
+
+                var settlementMode = (invoiceOffsetDelta > 0 && refundVoucherVnd > 0)
+                    ? "MIXED"
+                    : (refundVoucherVnd > 0 ? "CASH_REFUND" : "DEBT_OFFSET");
+
+                Exec(c, t, @"INSERT INTO v7_sales_returns(
+                        return_code,order_id,order_line_id,customer_id,product_id,warehouse_id,stock_unit_id,imei,
+                        quantity,unit_sale_price_vnd,return_amount_vnd,unit_cost_vnd,return_cogs_vnd,return_fee_vnd,
+                        restock_to_warehouse,settlement_mode,refund_method,refund_payment_id,fee_payment_id,
+                        invoice_id,invoice_offset_delta_vnd,reason,returned_at,created_at,created_by)
+                    VALUES(
+                        $rc,$oid,$lid,$cid,$pid,$wh,$su,$imei,
+                        $qty,$uprice,$ramt,$ucost,$rcogs,$rfee,
+                        $restock,$smode,$rmethod,$rpay,NULL,
+                        $inv,$ioff,$reason,$now,$now,$actor)",
+                    ("$rc", returnCode), ("$oid", ord.Id), ("$lid", ln.Id), ("$cid", ord.CustId), ("$pid", ln.ProdId),
+                    ("$wh", effWhId), ("$su", resolvedStockUnitId), ("$imei", cleanLineImei),
+                    ("$qty", returnQty), ("$uprice", unitSalePrice), ("$ramt", returnAmount),
+                    ("$ucost", unitCost), ("$rcogs", returnCogs), ("$rfee", returnFeeVnd),
+                    ("$restock", doRestock ? 1 : 0), ("$smode", settlementMode), ("$rmethod", effMethod),
+                    ("$rpay", refundPayId), ("$inv", saleInvId), ("$ioff", invoiceOffsetDelta),
+                    ("$reason", cleanReason), ("$now", nowVn), ("$actor", effActor > 0 ? effActor : null));
+
+                Log(c, t, "CREATE_SALES_RETURN", "ORDER", ord.Id,
+                    $"Lập Phiếu trả lại hàng bán {returnCode} trên đơn {ord.Code}: [{ln.Sku}] × {returnQty:N0} · Giảm trừ DT (2.2): {returnAmount:N0} ₫ · Phí trả hàng (8.1): {returnFeeVnd:N0} ₫ · Cấn trừ nợ: {invoiceOffsetDelta:N0} ₫ · Hoàn tiền: {refundVoucherVnd:N0} ₫");
+
+                var settleDesc = new List<string>();
+                if (doRestock && !string.IsNullOrWhiteSpace(effWhName))
+                    settleDesc.Add($"Đã hoàn kho {effWhName} (giảm giá vốn {returnCogs:N0} ₫)");
+                if (invoiceOffsetDelta > 0)
+                    settleDesc.Add($"Cấn trừ công nợ KH -{invoiceOffsetDelta:N0} ₫");
+                if (refundVoucherVnd > 0)
+                    settleDesc.Add($"Sinh phiếu chi hoàn tiền KH {refundVoucherVnd:N0} ₫ ({(effMethod == "BANK" ? "CK" : "TM")})");
+                if (returnFeeVnd > 0)
+                    settleDesc.Add($"Ghi nhận Phí trả hàng +{returnFeeVnd:N0} ₫");
+
+                return $"Đã lập Phiếu trả lại hàng bán {returnCode} cho đơn {ord.Code} ([{ln.Sku}] × {returnQty:N0} · Giá trị trả: {returnAmount:N0} ₫" +
+                       (settleDesc.Count > 0 ? " · " + string.Join(" · ", settleDesc) : "") + ").";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
+    }
+
+    public List<StockWriteOffVm> StockWriteOffs(int limit = 200)
+    {
+        using var c = Open();
+        return Query(c, @"
+            SELECT sw.id,
+                   sw.writeoff_code,
+                   sw.warehouse_id,
+                   COALESCE(w.name, 'Kho hàng'),
+                   sw.product_id,
+                   COALESCE(p.sku, ''),
+                   COALESCE(p.name, ''),
+                   COALESCE(sw.is_serialized, 0),
+                   COALESCE(sw.imei, ''),
+                   sw.quantity,
+                   sw.unit_cost_vnd,
+                   sw.total_cost_vnd,
+                   COALESCE(sw.source_type, 'MANUAL_SCRAP'),
+                   sw.stock_count_id,
+                   COALESCE(sw.reason, ''),
+                   COALESCE(sw.occurred_at, ''),
+                   COALESCE(NULLIF(u.display_name,''), COALESCE(u.username,''), 'Hệ thống')
+            FROM stock_writeoffs sw
+            LEFT JOIN warehouses w ON w.id = sw.warehouse_id
+            LEFT JOIN products p ON p.id = sw.product_id
+            LEFT JOIN app_users u ON u.id = sw.created_by
+            WHERE sw.deleted_at IS NULL
+            ORDER BY sw.id DESC
+            LIMIT $lim",
+            r => new StockWriteOffVm(
+                Id: L(r, 0),
+                WriteOffCode: S(r, 1),
+                WarehouseId: L(r, 2),
+                WarehouseName: S(r, 3),
+                ProductId: L(r, 4),
+                ProductSku: S(r, 5),
+                ProductName: S(r, 6),
+                IsSerialized: L(r, 7) == 1,
+                Imei: S(r, 8),
+                Quantity: L(r, 9),
+                UnitCostVnd: L(r, 10),
+                TotalCostVnd: L(r, 11),
+                SourceType: S(r, 12),
+                StockCountId: r.IsDBNull(13) ? null : L(r, 13),
+                Reason: S(r, 14),
+                OccurredAt: S(r, 15),
+                CreatedByName: ScrubHiddenMainIdentifier(S(r, 16))),
+            ("$lim", Math.Clamp(limit, 10, 1000)));
+    }
+
+    public string CreateStockWriteOff(
+        long warehouseId,
+        long productId,
+        IReadOnlyList<long>? stockUnitIds,
+        long quantity,
+        long? customUnitCostVnd,
+        string? reason,
+        long actorId = 0)
+    {
+        if (warehouseId <= 0)
+            throw new InvalidOperationException("Vui lòng chọn Kho xuất hủy.");
+        if (productId <= 0)
+            throw new InvalidOperationException("Vui lòng chọn Sản phẩm cần xuất hủy.");
+        var cleanReason = (reason ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(cleanReason))
+            throw new InvalidOperationException("Vui lòng nhập lý do xuất hủy hàng hóa (hư hỏng, lỗi kỹ thuật, thanh lý hủy...) để lưu chứng từ.");
+
+        var effActor = actorId > 0 ? actorId : ActorId;
+        var prevActor = ActorId;
+        if (effActor > 0) ActorId = effActor;
+        using var scope = effActor > 0 ? AuditRuntime.As(effActor) : null;
+        try
+        {
+            return Tx((c, t) =>
+            {
+                var highPriv = IsMainOrOwnerOrAdmin(c, t, effActor);
+                var canWriteOff = highPriv
+                    || CanManageInventoryStock(c, t, effActor)
+                    || CanCancelFinancePayment(c, t, effActor);
+                if (!canWriteOff)
+                    throw new UnauthorizedAccessException("Tài khoản không có quyền lập Phiếu xuất hủy hàng hóa (Chỉ dành cho Quản lý, Kế toán, Owner, Admin).");
+
+                RequireWarehouseAccessForManager(c, t, effActor, warehouseId, highPriv);
+
+                var whName = QueryTx(c, t, "SELECT name FROM warehouses WHERE id=$w AND deleted_at IS NULL", r => S(r, 0), ("$w", warehouseId)).FirstOrDefault() ?? "";
+                if (string.IsNullOrWhiteSpace(whName))
+                    throw new InvalidOperationException("Không tìm thấy Kho xuất hủy đã chọn.");
+
+                var prod = QueryTx(c, t, @"
+                    SELECT p.id, p.sku, p.name, p.is_serialized, COALESCE(m.product_kind,'GOODS')
+                    FROM products p
+                    LEFT JOIN product_catalog_metadata m ON m.product_id = p.id
+                    WHERE p.id = $p AND p.deleted_at IS NULL",
+                    r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2), IsSerialized: L(r, 3) == 1, Kind: S(r, 4)),
+                    ("$p", productId)).SingleOrDefault();
+
+                if (prod.Id == 0)
+                    throw new InvalidOperationException("Không tìm thấy sản phẩm.");
+                if (!string.Equals(prod.Kind, "GOODS", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Chỉ áp dụng Xuất hủy kho cho mặt hàng vật lý (Hàng hóa / Thiết bị).");
+
+                var unitCost = customUnitCostVnd is >= 0
+                    ? customUnitCostVnd.Value
+                    : LookupProductUnitCostTx(c, t, prod.Id);
+
+                var nowVn = VnDateTimeHelper.NowVn.ToString("yyyy-MM-dd HH:mm:ss");
+                var nextSeq = N(c, t, "SELECT COALESCE(MAX(id), 0) + 1 FROM stock_writeoffs");
+                var writeOffCode = $"XH7-{nextSeq:000000}";
+                while (N(c, t, "SELECT COUNT(*) FROM stock_writeoffs WHERE writeoff_code = $wc", ("$wc", writeOffCode)) > 0)
+                {
+                    nextSeq++;
+                    writeOffCode = $"XH7-{nextSeq:000000}";
+                }
+
+                long effQty;
+                long? singleSuId = null;
+                string imeiSummary = "";
+
+                if (prod.IsSerialized)
+                {
+                    var pickedIds = (stockUnitIds ?? []).Where(x => x > 0).Distinct().ToList();
+                    if (pickedIds.Count == 0)
+                        throw new InvalidOperationException("Vui lòng tích chọn ít nhất 1 mã IMEI đang Tồn trong kho để xuất hủy.");
+
+                    var pickedUnits = new List<(long Id, string Imei)>();
+                    foreach (var sid in pickedIds)
+                    {
+                        var su = QueryTx(c, t, @"
+                            SELECT id, imei, status, COALESCE(warehouse_id, 0)
+                            FROM stock_units
+                            WHERE id = $id AND product_id = $p AND deleted_at IS NULL",
+                            r => (Id: L(r, 0), Imei: S(r, 1), Status: S(r, 2), WhId: L(r, 3)),
+                            ("$id", sid), ("$p", prod.Id)).SingleOrDefault();
+                        if (su.Id == 0)
+                            throw new InvalidOperationException($"Không tìm thấy thiết bị IMEI #{sid} trong kho.");
+                        if (su.Status != "IN_STOCK" || su.WhId != warehouseId)
+                            throw new InvalidOperationException($"Thiết bị IMEI {su.Imei} không ở trạng thái Tồn khả dụng tại {whName}.");
+                        pickedUnits.Add((su.Id, su.Imei));
+                    }
+
+                    foreach (var u in pickedUnits)
+                    {
+                        Exec(c, t, @"UPDATE stock_units
+                            SET imei = imei || '#XHDEL#' || id,
+                                notes = TRIM(COALESCE(notes,'') || ' [Xuất hủy ' || $wc || ': ' || $reason || ']'),
+                                deleted_at = $now,
+                                deleted_by = $actor
+                            WHERE id = $id AND deleted_at IS NULL",
+                            ("$wc", writeOffCode), ("$reason", cleanReason), ("$now", nowVn),
+                            ("$actor", effActor > 0 ? effActor : null), ("$id", u.Id));
+                    }
+
+                    effQty = pickedUnits.Count;
+                    singleSuId = pickedUnits.Count == 1 ? pickedUnits[0].Id : null;
+                    imeiSummary = string.Join(", ", pickedUnits.Select(x => x.Imei));
+                }
+                else
+                {
+                    if (quantity <= 0)
+                        throw new InvalidOperationException("Số lượng xuất hủy phải lớn hơn 0.");
+
+                    var locBalances = QueryTx(c, t, @"
+                        SELECT location_id, COALESCE(SUM(delta_qty), 0) AS bal
+                        FROM quantity_movements
+                        WHERE product_id = $p AND warehouse_id = $w AND deleted_at IS NULL
+                        GROUP BY location_id
+                        HAVING COALESCE(SUM(delta_qty), 0) > 0
+                        ORDER BY bal DESC, location_id ASC",
+                        r => (LocId: L(r, 0), Bal: L(r, 1)),
+                        ("$p", prod.Id), ("$w", warehouseId));
+
+                    var totalAvail = locBalances.Sum(x => x.Bal);
+                    if (totalAvail < quantity)
+                        throw new InvalidOperationException($"Tồn kho khả dụng của [{prod.Sku}] tại {whName} chỉ còn {totalAvail:N0}, không đủ để xuất hủy {quantity:N0}.");
+
+                    var remToDeduct = quantity;
+                    var partIdx = 0;
+                    foreach (var lb in locBalances)
+                    {
+                        if (remToDeduct <= 0) break;
+                        var deductHere = Math.Min(remToDeduct, lb.Bal);
+                        partIdx++;
+                        var docNo = partIdx == 1 ? writeOffCode : $"{writeOffCode}-P{partIdx}";
+                        Exec(c, t, @"INSERT INTO quantity_movements(document_no,product_id,warehouse_id,location_id,delta_qty,movement_type,ref_type,ref_id,note,actor_user_id,occurred_at)
+                            VALUES($doc,$p,$w,$loc,$d,'ISSUE','WRITEOFF',NULL,$note,$actor,$now)",
+                            ("$doc", docNo), ("$p", prod.Id), ("$w", warehouseId), ("$loc", lb.LocId),
+                            ("$d", -deductHere),
+                            ("$note", $"Phiếu xuất hủy hàng hóa {writeOffCode}: {cleanReason}"),
+                            ("$actor", effActor > 0 ? effActor : null), ("$now", nowVn));
+                        remToDeduct -= deductHere;
+                    }
+
+                    effQty = quantity;
+                }
+
+                var totalCost = effQty * unitCost;
+                Exec(c, t, @"INSERT INTO stock_writeoffs(
+                        writeoff_code,warehouse_id,product_id,is_serialized,stock_unit_id,imei,
+                        quantity,unit_cost_vnd,total_cost_vnd,source_type,stock_count_id,reason,
+                        occurred_at,created_at,created_by)
+                    VALUES(
+                        $wc,$w,$p,$ser,$su,$imei,
+                        $qty,$ucost,$tcost,'MANUAL_SCRAP',NULL,$reason,
+                        $now,$now,$actor)",
+                    ("$wc", writeOffCode), ("$w", warehouseId), ("$p", prod.Id),
+                    ("$ser", prod.IsSerialized ? 1 : 0), ("$su", singleSuId), ("$imei", imeiSummary),
+                    ("$qty", effQty), ("$ucost", unitCost), ("$tcost", totalCost),
+                    ("$reason", cleanReason), ("$now", nowVn), ("$actor", effActor > 0 ? effActor : null));
+
+                Log(c, t, "CREATE_STOCK_WRITEOFF", "PRODUCT", prod.Id,
+                    $"Lập Phiếu xuất hủy hàng hóa {writeOffCode} tại {whName}: [{prod.Sku}] {prod.Name} × {effQty:N0} × {unitCost:N0} ₫ = {totalCost:N0} ₫ · Lý do: {cleanReason}");
+
+                return $"Đã lập Phiếu xuất hủy {writeOffCode}: trừ kho {effQty:N0} [{prod.Sku}] tại {whName} và kết chuyển {totalCost:N0} ₫ vào chỉ tiêu Xuất hủy hàng hóa trên Báo cáo tài chính.";
+            });
+        }
+        finally
+        {
+            ActorId = prevActor;
+        }
     }
 }
