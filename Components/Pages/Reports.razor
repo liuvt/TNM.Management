@@ -130,20 +130,6 @@
             <div class="rpt-mod-desc">Cân đối Quỹ Tiền mặt &amp; Ngân hàng, hạng mục Thu/Chi &amp; Hoa hồng NVBH</div>
         </button>
     }
-    @if (canFinancialReportView)
-    {
-        <button type="button"
-                class="rpt-mod-card @(activeModule == "FINANCIAL" ? "active" : "")"
-                data-confirm="none"
-                @onclick='() => SelectModule("FINANCIAL")'>
-            <div class="rpt-mod-top">
-                <span class="rpt-mod-step">08 · BÁO CÁO TÀI CHÍNH</span>
-                <span class="rpt-mod-badge">@finStatement.Columns.Count kỳ · PDF</span>
-            </div>
-            <div class="rpt-mod-title">📄 Báo cáo Tài chính (KQKD)</div>
-            <div class="rpt-mod-desc">Báo cáo kết quả hoạt động kinh doanh dạng PDF theo Tháng/Năm &amp; Xuất Excel mẫu chuẩn</div>
-        </button>
-    }
 </section>
 
 @if (string.IsNullOrWhiteSpace(activeModule))
@@ -181,24 +167,12 @@ else
                     📨 Xuất Mẫu Thông báo Đối tác (Có Logo · @FilteredDevices.Count xe)
                 </button>
             }
-            @if (activeModule == "FINANCIAL" && canFinancialReportView)
-            {
-                <button type="button"
-                        class="btn secondary"
-                        style="border-color:#dc2626;color:#b91c1c;background:#fff5f5;font-weight:750"
-                        data-confirm="none"
-                        @onclick="PrintFinancialReportPdf">
-                    🖨️ Xuất / In PDF Báo cáo
-                </button>
-            }
             <button type="button"
                     class="btn"
                     style="background:#0f766e;border-color:#0f766e;font-weight:700"
                     data-confirm="none"
                     @onclick="ExportActiveModuleTwoSheetExcel">
-                @(activeModule == "FINANCIAL"
-                    ? "📥 Xuất Excel Mẫu Báo cáo Tài chính (Sheet \"Tổng\" + \"Chi tiết\")"
-                    : "📥 Xuất Excel Báo cáo (Sheet \"Tổng\" + \"Chi tiết\")")
+                📥 Xuất Excel Báo cáo (Sheet &ldquo;Tổng&rdquo; + &ldquo;Chi tiết&rdquo;)
             </button>
         </div>
     </section>
@@ -1658,274 +1632,6 @@ else
             </section>
         }
     }
-
-    @* =================================================================================================
-       PHÂN HỆ 8: BÁO CÁO TÀI CHÍNH (BÁO CÁO KẾT QUẢ HOẠT ĐỘNG KINH DOANH — DẠNG TỜ PDF & EXCEL MẪU CHUẨN)
-       ================================================================================================= *@
-    @if (activeModule == "FINANCIAL" && canFinancialReportView)
-    {
-        var visibleStmtLines = finHideZeroSubRows
-            ? finStatement.Lines.Where(l => l.IsMajor || l.TotalValue != 0 || l.MonthValues.Any(v => v != 0)).ToList()
-            : finStatement.Lines;
-        var filteredFinDetails = FilteredFinancialDetails;
-        var pagedFinDetails = finDetailPager.Slice(filteredFinDetails, out var totalFinDetailCount);
-
-        var lineRev1 = finStatement.Lines.FirstOrDefault(x => x.Code == "1")?.TotalValue ?? 0;
-        var lineNetRev3 = finStatement.Lines.FirstOrDefault(x => x.Code == "3")?.TotalValue ?? 0;
-        var lineCogs4 = finStatement.Lines.FirstOrDefault(x => x.Code == "4")?.TotalValue ?? 0;
-        var lineGross5 = finStatement.Lines.FirstOrDefault(x => x.Code == "5")?.TotalValue ?? 0;
-        var lineExp6 = finStatement.Lines.FirstOrDefault(x => x.Code == "6")?.TotalValue ?? 0;
-        var lineNet10 = finStatement.Lines.FirstOrDefault(x => x.Code == "10")?.TotalValue ?? 0;
-
-        <section class="panel rpt-filter-panel">
-            <div class="rpt-filter-grid">
-                <label>Chọn Năm báo cáo (Tự động cập nhật)
-                    <select value="@finStmtYear" @onchange="OnFinStmtYearChanged" style="font-weight:800;border-color:#0f766e">
-                        @foreach (var y in finStatement.AvailableYears)
-                        {
-                            <option value="@y">📆 Năm @y</option>
-                        }
-                    </select>
-                </label>
-                <label>Chọn Tháng báo cáo (Tự động cập nhật)
-                    <select value="@finStmtMonthSelection" @onchange="OnFinStmtMonthChanged" style="font-weight:800;border-color:#0f766e">
-                        <option value="ACTIVE">📅 Các tháng có phát sinh trong Năm @finStmtYear (Mới → Cũ như mẫu)</option>
-                        <option value="ALL12">📆 Đủ 12 tháng Năm @finStmtYear (T12.@finStmtYear → T1.@finStmtYear)</option>
-                        @for (var m = 12; m >= 1; m--)
-                        {
-                            <option value="@m">🗓️ Tháng @m.ToString("00")/@finStmtYear (T@(m).@finStmtYear)</option>
-                        }
-                    </select>
-                </label>
-                <label>Chi nhánh / Đơn vị hiển thị trên tờ Báo cáo
-                    <input @bind="finStmtBranch" @bind:event="oninput" @bind:after="ReloadFinancialStatement" placeholder="VD: Chi nhánh Hồ Chí Minh" />
-                </label>
-                <label>Chế độ hiển thị dòng chỉ tiêu
-                    <select value="@(finHideZeroSubRows ? "COMPACT" : "FULL")" @onchange="OnFinHideZeroChanged">
-                        <option value="FULL">📋 Hiển thị đầy đủ tất cả chỉ tiêu theo mẫu chuẩn</option>
-                        <option value="COMPACT">✨ Thu gọn các dòng chi tiết có giá trị = 0</option>
-                    </select>
-                </label>
-            </div>
-
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0">
-                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                    <span style="font-size:12px;font-weight:800;color:#0f766e">⚡ CHỌN NHANH KỲ:</span>
-                    <button type="button" class="btn btn-sm @(finStmtYear == DateTime.Today.Year && finStmtMonthSelection == DateTime.Today.Month.ToString() && !finCompareYtd ? "" : "secondary")" data-confirm="none" @onclick="SelectFinThisMonth">
-                        Tháng này (T@(DateTime.Today.Month).@DateTime.Today.Year)
-                    </button>
-                    <button type="button" class="btn btn-sm @(IsFinPrevMonthSelected ? "" : "secondary")" data-confirm="none" @onclick="SelectFinPrevMonth">
-                        Tháng trước
-                    </button>
-                    <button type="button" class="btn btn-sm @(finStmtYear == DateTime.Today.Year && finStmtMonthSelection == "ACTIVE" ? "" : "secondary")" data-confirm="none" @onclick="SelectFinActiveYear">
-                        Các tháng phát sinh @DateTime.Today.Year (Chuẩn mẫu)
-                    </button>
-                    <button type="button" class="btn btn-sm @(finStmtMonthSelection == "ALL12" ? "" : "secondary")" data-confirm="none" @onclick="SelectFinAll12Months">
-                        Đủ 12 tháng @finStmtYear
-                    </button>
-                </div>
-                @if (int.TryParse(finStmtMonthSelection, out var pickedM))
-                {
-                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#0f172a;cursor:pointer;margin:0">
-                        <input type="checkbox" checked="@finCompareYtd" @onchange="OnFinCompareYtdChanged" />
-                        <span>Hiển thị kèm các tháng trước trong năm (Từ T@(pickedM).@finStmtYear lùi về đầu năm)</span>
-                    </label>
-                }
-            </div>
-        </section>
-
-        <div class="cards" style="margin-bottom:14px">
-            <div class="card">
-                <span>Doanh thu thuần (3)</span>
-                <strong style="color:#0369a1">@Money(lineNetRev3)</strong>
-                <small>Doanh thu bán hàng (1): @Money(lineRev1)</small>
-            </div>
-            <div class="card">
-                <span>Giá vốn hàng bán (4)</span>
-                <strong style="color:#b45309">@Money(lineCogs4)</strong>
-                <small>Giá nhập hàng hóa &amp; vốn gia hạn NCC</small>
-            </div>
-            <div class="card">
-                <span>Lợi nhuận gộp (5 = 3 − 4)</span>
-                <strong style="color:@(lineGross5 >= 0 ? "#15803d" : "#dc2626")">@Money(lineGross5)</strong>
-                <small>Lãi gộp trước chi phí vận hành</small>
-            </div>
-            <div class="card">
-                <span>Lợi nhuận thuần (10)</span>
-                <strong style="color:@(lineNet10 >= 0 ? "#15803d" : "#dc2626")">@Money(lineNet10)</strong>
-                <small>Sau khi trừ Tổng chi phí (6): @Money(lineExp6)</small>
-            </div>
-        </div>
-
-        @if (sheetViewMode is "BOTH" or "SUMMARY")
-        {
-            <div class="fin-pdf-viewer">
-                <div class="fin-pdf-viewer-bar">
-                    <div class="fin-pdf-doc-badge">
-                        <span class="fin-pdf-tag">PDF</span>
-                        <span>Báo_cáo_kết_quả_hoạt_động_kinh_doanh_@(finStatement.SelectedYear).pdf</span>
-                        <span style="opacity:.75">· Trang 1 / 1 · Khổ A4 Ngang (@finStatement.Columns.Count cột kỳ + Cột Tổng)</span>
-                    </div>
-                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                        <button type="button" class="btn btn-sm" style="background:#dc2626;border-color:#dc2626" data-confirm="none" @onclick="PrintFinancialReportPdf">
-                            🖨️ In / Lưu file PDF
-                        </button>
-                        <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportFinancialStatementExcel">
-                            📥 Xuất Excel chuẩn mẫu (.xlsx)
-                        </button>
-                    </div>
-                </div>
-
-                <article id="tnm-financial-pdf-sheet" class="fin-pdf-sheet" aria-label="Tờ PDF Báo cáo kết quả hoạt động kinh doanh">
-                    <header class="fin-pdf-topbar">
-                        <div class="fin-pdf-company">
-                            <img src="imgs/logo.png" alt="Logo TNM" />
-                            <div>
-                                <strong>CÔNG TY TNHH TM DV TRƯỜNG NHẬT MINH</strong>
-                                <span>Hệ thống Quản trị Thiết bị &amp; Tài chính ERP · @finStatement.BranchName</span>
-                            </div>
-                        </div>
-                        <div class="fin-pdf-formcode">
-                            <strong>Mẫu biểu: Báo cáo Tài chính KQKD</strong>
-                            <div>Số liệu trích xuất trực tiếp từ Hệ thống TNM</div>
-                            <div>Trạng thái: Đối soát tự động Thời gian thực</div>
-                        </div>
-                    </header>
-
-                    <div class="fin-pdf-title-box">
-                        <h2>Báo cáo kết quả hoạt động kinh doanh</h2>
-                        <div class="fin-pdf-meta">Ngày lập: @finStatement.GeneratedAtDisplay</div>
-                        <div class="fin-pdf-branch">@finStatement.BranchName</div>
-                    </div>
-
-                    <div class="fin-pdf-unit">
-                        <span>Phạm vi kỳ báo cáo: <strong>@string.Join(", ", finStatement.Columns.Select(c => c.Label))</strong></span>
-                        <span>Đơn vị tính: <strong>VND</strong></span>
-                    </div>
-
-                    <div class="fin-pdf-table-scroll">
-                        <table class="fin-pdf-table" data-custom-dblclick="1">
-                            <thead>
-                                <tr>
-                                    <th>Chỉ tiêu</th>
-                                    @foreach (var col in finStatement.Columns)
-                                    {
-                                        <th>@col.Label</th>
-                                    }
-                                    <th class="is-total-col">Tổng</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var ln in visibleStmtLines)
-                                {
-                                    var rowCls = ln.IsHighlightNet
-                                        ? "is-major is-net"
-                                        : ln.IsMajor
-                                            ? "is-major"
-                                            : "is-sub";
-                                    <tr class="@rowCls">
-                                        <td>@ln.Label</td>
-                                        @for (var cIdx = 0; cIdx < finStatement.Columns.Count; cIdx++)
-                                        {
-                                            var val = cIdx < ln.MonthValues.Length ? ln.MonthValues[cIdx] : 0L;
-                                            <td class="@(val < 0 ? "is-neg" : "")">@val.ToString("N0")</td>
-                                        }
-                                        <td class="is-total-col @(ln.TotalValue < 0 ? "is-neg" : "")">@ln.TotalValue.ToString("N0")</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <footer class="fin-pdf-signatures">
-                        <div class="fin-pdf-sig-box">
-                            <strong>Người lập biểu</strong>
-                            <small>(Ký, ghi rõ họ tên)</small>
-                            <div class="fin-pdf-sig-space"></div>
-                        </div>
-                        <div class="fin-pdf-sig-box">
-                            <strong>Kế toán trưởng</strong>
-                            <small>(Ký, ghi rõ họ tên)</small>
-                            <div class="fin-pdf-sig-space"></div>
-                        </div>
-                        <div class="fin-pdf-sig-box">
-                            <strong>Giám đốc / Đại diện đơn vị</strong>
-                            <small>(Ký, họ tên, đóng dấu)</small>
-                            <div class="fin-pdf-sig-space"></div>
-                        </div>
-                    </footer>
-                </article>
-            </div>
-        }
-
-        @if (sheetViewMode is "BOTH" or "DETAIL")
-        {
-            <section class="panel">
-                <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 02 · CHI TIẾT</span>
-                        <h2 style="margin:4px 0 0">Sổ chi tiết Chứng từ Doanh thu, Giá vốn &amp; Khoản chi kết chuyển KQKD (@filteredFinDetails.Count dòng)</h2>
-                    </div>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-                        <select class="search-input" style="min-width:215px;width:auto" @bind="finDetailSectionFilter" @bind:after="() => finDetailPager.Reset()">
-                            <option value="ALL">— Tất cả Nhóm chỉ tiêu (1..9) —</option>
-                            <option value="Doanh thu bán hàng (1)">1. Doanh thu bán hàng (1)</option>
-                            <option value="Giảm trừ Doanh thu (2)">2. Giảm trừ Doanh thu (2)</option>
-                            <option value="Giá vốn hàng bán (4)">4. Giá vốn hàng bán (4)</option>
-                            <option value="Chi phí (6)">6. Chi phí vận hành (6)</option>
-                            <option value="Thu nhập khác (8)">8. Thu nhập khác (8)</option>
-                            <option value="Chi phí khác (9)">9. Chi phí khác (9)</option>
-                        </select>
-                        <input class="search-input" style="min-width:240px" @bind="finDetailSearch" @bind:event="oninput" @bind:after="() => finDetailPager.Reset()" placeholder="🔍 Tìm mã chứng từ, đối tác, khoản mục..." />
-                    </div>
-                </div>
-
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th style="width:52px">STT</th>
-                                <th>KỲ BÁO CÁO</th>
-                                <th>NGÀY CHỨNG TỪ</th>
-                                <th>NHÓM CHỈ TIÊU KQKD</th>
-                                <th>KHOẢN MỤC CHI TIẾT</th>
-                                <th>MÃ CHỨNG TỪ / SỐ PHIẾU</th>
-                                <th>ĐỐI TÁC / ĐƠN VỊ</th>
-                                <th style="text-align:right">SỐ TIỀN (VND)</th>
-                                <th>GHI CHÚ</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @if (pagedFinDetails.Count == 0)
-                            {
-                                <tr>
-                                    <td colspan="9" style="text-align:center;padding:24px;color:#64748b">Không có dòng chứng từ chi tiết nào khớp bộ lọc trong kỳ đã chọn.</td>
-                                </tr>
-                            }
-                            else
-                            {
-                                @foreach (var (stt, d) in pagedFinDetails)
-                                {
-                                    <tr>
-                                        <td><strong>@stt</strong></td>
-                                        <td><span class="chip blue-chip">@d.PeriodLabel</span></td>
-                                        <td>@d.OccurredAt</td>
-                                        <td><strong>@d.SectionLabel</strong></td>
-                                        <td class="wrap-cell">@d.LineLabel</td>
-                                        <td><code>@d.DocCode</code></td>
-                                        <td class="wrap-cell"><strong>@d.PartnerName</strong></td>
-                                        <td style="text-align:right;font-weight:800;color:#0f172a">@Money(d.AmountVnd)</td>
-                                        <td class="wrap-cell"><small style="color:#475569">@(string.IsNullOrWhiteSpace(d.Note) ? "—" : d.Note)</small></td>
-                                    </tr>
-                                }
-                            }
-                        </tbody>
-                    </table>
-                </div>
-                <TablePager Pager="finDetailPager" TotalCount="totalFinDetailCount" OnChange="StateHasChanged" />
-            </section>
-        }
-    }
 }
 
 <SystemLogModal IsOpen="showLogModal"
@@ -2236,7 +1942,6 @@ else
 
     private bool canCustomerDebtNumbers => canFinanceView && (canFinCustomer || canFinRenew);
     private bool canSupplierDebtNumbers => canFinanceView && canFinSupplier;
-    private bool canFinancialReportView => canFinanceView || canProfitView;
 
     // Navigation & View state
     private string activeModule = "";
@@ -2319,19 +2024,6 @@ else
     private string cashDirFilter = "ALL";
     private string cashSearch = "";
 
-    // Module 8: Financial Income Statement (Báo cáo Tài chính KQKD dạng PDF & Excel mẫu chuẩn)
-    private int finStmtYear = DateTime.Today.Year;
-    private string finStmtMonthSelection = "ACTIVE";
-    private bool finCompareYtd;
-    private string finStmtBranch = "Chi nhánh Hồ Chí Minh";
-    private bool finHideZeroSubRows;
-    private string finDetailSectionFilter = "ALL";
-    private string finDetailSearch = "";
-    private readonly PagerState finDetailPager = new() { PageSize = 20 };
-    private FinancialIncomeStatementVm finStatement = new(
-        [DateTime.Today.Year], DateTime.Today.Year, null, "ACTIVE_MONTHS",
-        "Chi nhánh Hồ Chí Minh", "", [], [], []);
-
     protected override async Task OnInitializedAsync()
     {
         currentUserId = await Gate.RequireAsync(Permissions.ReportsView);
@@ -2409,11 +2101,6 @@ else
         {
             ReloadFinancePeriodData();
         }
-
-        if (canFinancialReportView)
-        {
-            ReloadFinancialStatement();
-        }
     }
 
     private void ReloadFinancePeriodData()
@@ -2457,13 +2144,17 @@ else
         "DEVICES" => canDevicesView,
         "DEBT" => canFinanceView,
         "CASHBOOK" => canFinanceView,
-        "FINANCIAL" => canFinancialReportView,
         _ => false
     };
 
     private void EnsureValidActiveModule(string? preferred)
     {
         var norm = (preferred ?? "").Trim().ToUpperInvariant();
+        if (norm == "FINANCIAL")
+        {
+            Nav.NavigateTo("/financial-reports", replace: true);
+            return;
+        }
         if (!string.IsNullOrWhiteSpace(norm) && IsModulePermitted(norm))
         {
             activeModule = norm;
@@ -2472,7 +2163,7 @@ else
         if (!string.IsNullOrWhiteSpace(activeModule) && IsModulePermitted(activeModule))
             return;
 
-        string[] order = ["FINANCIAL", "CUSTOMERS", "SUPPLIERS", "INVENTORY", "ORDERS", "DEVICES", "DEBT", "CASHBOOK"];
+        string[] order = ["CUSTOMERS", "SUPPLIERS", "INVENTORY", "ORDERS", "DEVICES", "DEBT", "CASHBOOK"];
         activeModule = order.FirstOrDefault(IsModulePermitted) ?? "";
     }
 
@@ -2492,7 +2183,6 @@ else
         "DEVICES" => "05 · BÁO CÁO THIẾT BỊ & HẠN GIA HẠN",
         "DEBT" => "06 · BÁO CÁO CÔNG NỢ PHẢI THU / PHẢI TRẢ",
         "CASHBOOK" => "07 · BÁO CÁO SỔ QUỸ THU/CHI & HOA HỒNG",
-        "FINANCIAL" => "08 · BÁO CÁO TÀI CHÍNH (KẾT QUẢ HOẠT ĐỘNG KINH DOANH)",
         _ => "BÁO CÁO TỔNG HỢP"
     };
 
@@ -3260,9 +2950,6 @@ else
                 case "CASHBOOK" when canFinanceView:
                     await ExportCashbookTwoSheetExcel();
                     break;
-                case "FINANCIAL" when canFinancialReportView:
-                    await ExportFinancialStatementExcel();
-                    break;
             }
         }
         catch (Exception ex)
@@ -3678,125 +3365,6 @@ else
             detRows);
 
         feedback = $"Đã xuất tệp Excel Báo cáo Sổ quỹ Thu/Chi ({payList.Count:N0} phiếu · 2 sheet \"Tổng\" & \"Chi tiết\").";
-    }
-
-    // ==================== 8. FINANCIAL INCOME STATEMENT (BÁO CÁO TÀI CHÍNH KQKD) ====================
-    private bool IsFinPrevMonthSelected
-    {
-        get
-        {
-            var prev = DateTime.Today.AddMonths(-1);
-            return finStmtYear == prev.Year && finStmtMonthSelection == prev.Month.ToString() && !finCompareYtd;
-        }
-    }
-
-    private List<FinancialDetailEntryVm> FilteredFinancialDetails => finStatement.DetailEntries.Where(d =>
-    {
-        if (finDetailSectionFilter != "ALL" && !string.Equals(d.SectionLabel, finDetailSectionFilter, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!string.IsNullOrWhiteSpace(finDetailSearch))
-        {
-            var q = finDetailSearch.Trim();
-            if (!$"{d.PeriodLabel} {d.OccurredAt} {d.SectionLabel} {d.LineLabel} {d.DocCode} {d.PartnerName} {d.Note}".Contains(q, StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-        return true;
-    }).ToList();
-
-    private void ReloadFinancialStatement()
-    {
-        int? pickedMonth = null;
-        string scope = "ACTIVE_MONTHS";
-        if (string.Equals(finStmtMonthSelection, "ALL12", StringComparison.OrdinalIgnoreCase))
-        {
-            scope = "ALL_12_MONTHS";
-        }
-        else if (int.TryParse(finStmtMonthSelection, out var m) && m is >= 1 and <= 12)
-        {
-            pickedMonth = m;
-            scope = finCompareYtd ? "YTD_TO_MONTH" : "SINGLE_MONTH";
-        }
-
-        finStatement = Db.FinancialIncomeStatement(finStmtYear, pickedMonth, scope, finStmtBranch);
-        finDetailPager.Reset();
-    }
-
-    private void OnFinStmtYearChanged(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), out var y) && y is >= 2000 and <= 2100)
-        {
-            finStmtYear = y;
-            ReloadFinancialStatement();
-        }
-    }
-
-    private void OnFinStmtMonthChanged(ChangeEventArgs e)
-    {
-        finStmtMonthSelection = (e.Value?.ToString() ?? "ACTIVE").Trim();
-        ReloadFinancialStatement();
-    }
-
-    private void OnFinCompareYtdChanged(ChangeEventArgs e)
-    {
-        finCompareYtd = e.Value is bool b ? b : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
-        ReloadFinancialStatement();
-    }
-
-    private void OnFinHideZeroChanged(ChangeEventArgs e)
-    {
-        finHideZeroSubRows = string.Equals(e.Value?.ToString(), "COMPACT", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void SelectFinThisMonth()
-    {
-        finStmtYear = DateTime.Today.Year;
-        finStmtMonthSelection = DateTime.Today.Month.ToString();
-        finCompareYtd = false;
-        ReloadFinancialStatement();
-    }
-
-    private void SelectFinPrevMonth()
-    {
-        var prev = DateTime.Today.AddMonths(-1);
-        finStmtYear = prev.Year;
-        finStmtMonthSelection = prev.Month.ToString();
-        finCompareYtd = false;
-        ReloadFinancialStatement();
-    }
-
-    private void SelectFinActiveYear()
-    {
-        finStmtYear = DateTime.Today.Year;
-        finStmtMonthSelection = "ACTIVE";
-        finCompareYtd = false;
-        ReloadFinancialStatement();
-    }
-
-    private void SelectFinAll12Months()
-    {
-        finStmtMonthSelection = "ALL12";
-        finCompareYtd = false;
-        ReloadFinancialStatement();
-    }
-
-    private async Task PrintFinancialReportPdf()
-    {
-        var title = $"Bao_cao_ket_qua_hoat_dong_kinh_doanh_{finStatement.SelectedYear}";
-        await JS.InvokeVoidAsync("tnmPrintFinancialPdf", "tnm-financial-pdf-sheet", title);
-    }
-
-    private async Task ExportFinancialStatementExcel()
-    {
-        ReloadFinancialStatement();
-        var periodSlug = finStatement.SelectedMonth.HasValue && finStatement.Columns.Count == 1
-            ? $"T{finStatement.SelectedMonth.Value:00}-{finStatement.SelectedYear}"
-            : $"nam-{finStatement.SelectedYear}";
-        await ExcelExporter.DownloadFinancialIncomeStatementAsync(
-            JS,
-            $"bao-cao-ket-qua-hoat-dong-kinh-doanh-{periodSlug}",
-            finStatement,
-            finHideZeroSubRows);
-        feedback = $"Đã xuất tệp Excel Báo cáo kết quả hoạt động kinh doanh ({string.Join(", ", finStatement.Columns.Select(c => c.Label))} + Tổng · 2 sheet \"Tổng\" & \"Chi tiết\").";
     }
 
     private static string Money(long v) => $"{v:N0} ₫";

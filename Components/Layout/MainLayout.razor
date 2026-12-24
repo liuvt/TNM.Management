@@ -29,7 +29,11 @@
                         }
                         @if (Accounts.HasPermission(nav.User, Permissions.ReportsView))
                         {
-                            <NavLink href="/reports"><AppIcon Name="chart" /> <span>Báo cáo tổng hợp</span></NavLink>
+                            <NavLink href="/reports" Match="NavLinkMatch.All"><AppIcon Name="chart" /> <span>Báo cáo tổng hợp</span></NavLink>
+                            @if (Accounts.HasPermission(nav.User, Permissions.FinanceView) || Accounts.HasPermission(nav.User, Permissions.DashboardProfit))
+                            {
+                                <NavLink href="/financial-reports"><AppIcon Name="finance-doc" /> <span>Báo cáo tài chính</span></NavLink>
+                            }
                         }
                     }
                     <div class="nav-heading">Kinh doanh</div>
