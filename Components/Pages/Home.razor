@@ -14,6 +14,12 @@
         <p>Theo dõi trực quan Doanh thu theo Tháng/Năm, Tỉ lệ gia hạn &amp; Lý do hủy, Giá vốn hàng bán — Lãi ròng và Tổng tiền Khách hàng / Nhà cung cấp.</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        @if (canReports && (canFinance || canProfit))
+        {
+            <a class="btn secondary" style="border-color:#0f766e;color:#0f766e;font-weight:750;text-decoration:none" href="/reports?module=FINANCIAL">
+                📄 Báo cáo Tài chính (PDF &amp; Excel)
+            </a>
+        }
         @if (canReports)
         {
             <a class="btn" style="background:#0f766e;border-color:#0f766e;text-decoration:none" href="/reports">

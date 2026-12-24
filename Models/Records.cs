@@ -89,6 +89,42 @@ public record ExecutiveDashboardVm(
     bool CustomerSharesUsingAllTimeFallback,
     List<DashboardCustomerRenewalShareVm> CustomerRenewalShares,
     List<DashboardReasonShareVm> CancelReasonShares);
+
+public record FinancialPeriodColVm(
+    string Key,
+    string Label,
+    int Year,
+    int Month);
+
+public record FinancialStatementLineVm(
+    string Code,
+    string Label,
+    int Level,
+    bool IsMajor,
+    bool IsHighlightNet,
+    long[] MonthValues,
+    long TotalValue);
+
+public record FinancialDetailEntryVm(
+    string PeriodLabel,
+    string OccurredAt,
+    string SectionLabel,
+    string LineLabel,
+    string DocCode,
+    string PartnerName,
+    long AmountVnd,
+    string Note);
+
+public record FinancialIncomeStatementVm(
+    List<int> AvailableYears,
+    int SelectedYear,
+    int? SelectedMonth,
+    string ScopeMode,
+    string BranchName,
+    string GeneratedAtDisplay,
+    List<FinancialPeriodColVm> Columns,
+    List<FinancialStatementLineVm> Lines,
+    List<FinancialDetailEntryVm> DetailEntries);
 public record ProductVm(long Id, string Sku, string Name, string Group, long Cost, long Renewal,
     long Installation, int WarrantyMonths, bool IsSerialized, long StockInHand = 0, string Kind = "GOODS");
 public record CustomerVm(long Id, string Code, string Name, string Group, string Source, string Phone, string Address = "", string RepresentativeName = "", long? SellerId = null)

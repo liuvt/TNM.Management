@@ -1657,3 +1657,61 @@ window.tnmOpenDateTimePicker = function (inputId) {
         startBlazorSilent();
     }
 })();
+
+// Print / Save as PDF for Financial Report PDF Sheet
+window.tnmPrintFinancialPdf = function (elementId, docTitle) {
+    const el = document.getElementById(elementId);
+    if (!el) {
+        window.print();
+        return;
+    }
+    const win = window.open('', '_blank', 'width=1180,height=860');
+    if (!win) {
+        window.print();
+        return;
+    }
+    const title = docTitle || 'Báo cáo kết quả hoạt động kinh doanh';
+    win.document.open();
+    win.document.write(`<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>${title}</title>
+<style>
+  @page { size: A4 landscape; margin: 12mm 14mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { margin: 0; padding: 0; font-family: "Times New Roman", "Segoe UI", serif; color: #0f172a; background: #fff; font-size: 12.5px; }
+  .fin-pdf-sheet { width: 100%; max-width: none; margin: 0; padding: 4px 6px; border: 0; box-shadow: none; background: #fff; }
+  .fin-pdf-topbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 10px; border-bottom: 2px solid #0f172a; margin-bottom: 12px; }
+  .fin-pdf-company { display: flex; align-items: center; gap: 10px; }
+  .fin-pdf-company img { width: 42px; height: 42px; object-fit: contain; }
+  .fin-pdf-company strong { display: block; font-size: 13.5px; text-transform: uppercase; letter-spacing: .02em; }
+  .fin-pdf-company span { display: block; font-size: 11.5px; color: #334155; margin-top: 2px; }
+  .fin-pdf-formcode { text-align: right; font-size: 11px; color: #334155; line-height: 1.45; }
+  .fin-pdf-title-box { text-align: center; margin: 10px 0 14px; }
+  .fin-pdf-title-box h2 { margin: 0; font-size: 19px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; color: #0f172a; }
+  .fin-pdf-title-box .fin-pdf-meta { margin-top: 4px; font-size: 12px; color: #334155; font-style: italic; }
+  .fin-pdf-title-box .fin-pdf-branch { margin-top: 3px; font-size: 13px; font-weight: 700; color: #0f766e; }
+  table.fin-pdf-table { width: 100%; border-collapse: collapse; font-family: "Segoe UI", Arial, sans-serif; font-size: 12px; }
+  table.fin-pdf-table th { background: #0f766e; color: #fff; font-weight: 700; padding: 8px 10px; border: 1px solid #0f766e; text-align: right; white-space: nowrap; }
+  table.fin-pdf-table th:first-child { text-align: left; width: 36%; }
+  table.fin-pdf-table td { padding: 6px 10px; border: 1px solid #cbd5e1; text-align: right; font-variant-numeric: tabular-nums; }
+  table.fin-pdf-table td:first-child { text-align: left; }
+  table.fin-pdf-table tr.is-major td { font-weight: 700; background: #f8fafc; color: #0f172a; }
+  table.fin-pdf-table tr.is-net td { font-weight: 800; background: #ecfdf5; color: #064e3b; border-top: 1.5px solid #0f766e; border-bottom: 1.5px solid #0f766e; }
+  table.fin-pdf-table tr.is-sub td:first-child { padding-left: 26px; color: #334155; }
+  table.fin-pdf-table td.is-total-col { font-weight: 700; background: rgba(15, 118, 110, 0.04); }
+  table.fin-pdf-table td.is-neg { color: #b91c1c !important; }
+  .fin-pdf-Unit { text-align: right; font-size: 11.5px; font-style: italic; color: #475569; margin-bottom: 5px; }
+  .fin-pdf-signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 22px; text-align: center; page-break-inside: avoid; }
+  .fin-pdf-sig-box strong { display: block; font-size: 12.5px; text-transform: uppercase; }
+  .fin-pdf-sig-box small { display: block; font-size: 11px; font-style: italic; color: #475569; margin-top: 2px; }
+  .fin-pdf-sig-space { height: 56px; }
+</style>
+</head>
+<body>${el.outerHTML}</body>
+</html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => { win.print(); }, 280);
+};

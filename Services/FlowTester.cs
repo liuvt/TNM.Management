@@ -1990,6 +1990,26 @@ public static class FlowTester
                        && execMonth.SelectedYear == DateTime.Today.Year && execMonth.SelectedMonth == DateTime.Today.Month,
                     $"ExecutiveDashboard không khớp công thức: Rev={execAll.TotalRevenueVnd}, Cogs={execAll.TotalCogsVnd}, OpEx={execAll.OperatingExpenseVnd}, Net={execAll.NetProfitVnd}, CustOrd={execAll.CustomerOrderCount}, SupOrd={execAll.SupplierOrderCount}");
 
+                // 11) Kiểm thử Báo cáo Tài chính (Báo cáo kết quả hoạt động kinh doanh — Giao diện PDF & Xuất Excel chuẩn mẫu):
+                var finStmt = db.FinancialIncomeStatement(DateTime.Today.Year, null, "ACTIVE_MONTHS", "Chi nhánh Hồ Chí Minh");
+                var finStmtSingle = db.FinancialIncomeStatement(DateTime.Today.Year, DateTime.Today.Month, "SINGLE_MONTH", "Chi nhánh Hồ Chí Minh");
+                long LVal(Models.FinancialIncomeStatementVm s, string code) => s.Lines.First(l => l.Code == code).TotalValue;
+                Assert(finStmt.Columns.Count >= 1
+                       && finStmtSingle.Columns.Count == 1
+                       && finStmtSingle.Columns[0].Label == $"T{DateTime.Today.Month}.{DateTime.Today.Year}"
+                       && LVal(finStmt, "1") > 0
+                       && LVal(finStmt, "2") == LVal(finStmt, "2.1") + LVal(finStmt, "2.2")
+                       && LVal(finStmt, "3") == LVal(finStmt, "1") - LVal(finStmt, "2")
+                       && LVal(finStmt, "5") == LVal(finStmt, "3") - LVal(finStmt, "4")
+                       && LVal(finStmt, "7") == LVal(finStmt, "5") - LVal(finStmt, "6")
+                       && LVal(finStmt, "10") == (LVal(finStmt, "7") + LVal(finStmt, "8")) - LVal(finStmt, "9")
+                       && finStmt.DetailEntries.Count > 0,
+                    "Báo cáo kết quả hoạt động kinh doanh (1..10) phải khớp tuyệt đối toàn bộ đẳng thức kế toán.");
+
+                var finStmtXlsx = ExcelExporter.BuildFinancialIncomeStatementWorkbook(finStmt);
+                Assert(finStmtXlsx.Length > 1500 && finStmtXlsx[0] == 'P' && finStmtXlsx[1] == 'K',
+                    "Xuất file Excel Báo cáo kết quả hoạt động kinh doanh phải sinh gói .xlsx chuẩn 2 sheet Tổng & Chi tiết.");
+
                 db.ActorId = 0;
                 var (finPur, finSale, finRen, finSrv) = db.ReconcileAccountingData();
                 Assert(finPur == 0 && finSale == 0 && finRen == 0 && finSrv == 0,

@@ -1558,6 +1558,544 @@ public sealed class DemoDb
             CancelReasonShares: cancelReasonShares);
     }
 
+    public FinancialIncomeStatementVm FinancialIncomeStatement(
+        int year,
+        int? month = null,
+        string scopeMode = "ACTIVE_MONTHS",
+        string? branchName = null)
+    {
+        using var c = Open();
+        var today = DateTime.Today;
+        var effYear = year is >= 2000 and <= 2100 ? year : today.Year;
+        var effMonth = month is >= 1 and <= 12 ? month : null;
+        var normScope = string.IsNullOrWhiteSpace(scopeMode) ? "ACTIVE_MONTHS" : scopeMode.Trim().ToUpperInvariant();
+        var effBranch = string.IsNullOrWhiteSpace(branchName) ? "Chi nhánh Hồ Chí Minh" : branchName.Trim();
+
+        static bool TryParseYmAndDisplay(string? raw, out int y, out int m, out string displayDt)
+        {
+            y = 0;
+            m = 0;
+            displayDt = "";
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            var s = raw.Trim();
+            displayDt = VnDateTimeHelper.FormatDisplay(s, false);
+            if (s.Length >= 7 && s[4] == '-'
+                && int.TryParse(s[..4], out y)
+                && int.TryParse(s.Substring(5, 2), out m)
+                && y is >= 2000 and <= 2100
+                && m is >= 1 and <= 12)
+            {
+                return true;
+            }
+            if (DateTime.TryParse(s, out var dt))
+            {
+                y = dt.Year;
+                m = dt.Month;
+                if (string.IsNullOrWhiteSpace(displayDt))
+                    displayDt = dt.ToString("dd/MM/yyyy");
+                return true;
+            }
+            return false;
+        }
+
+        // 1. Nạp chứng từ hóa đơn (SALE, RENEWAL, SERVICE, COMMISSION) + Giá vốn hàng bán (COGS) + Chiết khấu cấn trừ trực tiếp
+        var invRows = Query(c, @"
+            SELECT i.id,
+                   i.invoice_no,
+                   i.invoice_type,
+                   COALESCE(NULLIF(i.issued_at,''), i.created_at) AS eff_date,
+                   i.amount_vnd,
+                   COALESCE(i.offset_vnd, 0) AS offset_vnd,
+                   COALESCE(i.notes, '') AS notes,
+                   COALESCE(NULLIF(cu.name,''), NULLIF(sp.name,''), 'Khách hàng / Đối tác') AS partner_name,
+                   CASE
+                     WHEN i.invoice_type = 'SALE' THEN
+                       CASE
+                         WHEN i.v7_order_id IS NOT NULL THEN
+                           COALESCE(
+                             NULLIF((SELECT SUM(l.unit_cost_snapshot_vnd * CASE WHEN l.quantity > 0 THEN l.quantity ELSE 1 END)
+                                     FROM v7_order_lines l WHERE l.order_id = i.v7_order_id AND l.deleted_at IS NULL), 0),
+                             (SELECT COALESCE(o.unit_cost_snapshot_vnd, 0) FROM v7_orders o WHERE o.id = i.v7_order_id AND o.deleted_at IS NULL),
+                             0
+                           )
+                         ELSE
+                           COALESCE(
+                             (SELECT SUM(il.quantity * COALESCE(
+                                       NULLIF(p.base_cost_vnd, 0),
+                                       (SELECT gp.unit_cost_vnd FROM v7_supplier_group_prices gp
+                                        WHERE gp.product_id = p.id AND gp.deleted_at IS NULL AND gp.unit_cost_vnd > 0
+                                        ORDER BY gp.effective_from DESC, gp.id DESC LIMIT 1),
+                                       0))
+                              FROM invoice_lines il
+                              LEFT JOIN products p ON p.id = il.product_id
+                              WHERE il.invoice_id = i.id AND il.deleted_at IS NULL),
+                             0
+                           )
+                       END
+                     WHEN i.invoice_type = 'RENEWAL' THEN
+                       CASE
+                         WHEN i.v7_order_id IS NOT NULL THEN
+                           COALESCE(
+                             NULLIF((SELECT SUM(pi.amount_vnd) FROM invoices pi
+                                     WHERE pi.v7_order_id = i.v7_order_id
+                                       AND pi.invoice_type IN ('PURCHASE','SUPPLIER')
+                                       AND pi.deleted_at IS NULL AND pi.status != 'VOID'), 0),
+                             NULLIF((SELECT SUM(COALESCE(r.renewal_cost_vnd, 0)) FROM renewals r
+                                     WHERE r.v7_order_id = i.v7_order_id AND r.deleted_at IS NULL), 0),
+                             (SELECT COALESCE(SUM(l.unit_cost_snapshot_vnd * CASE WHEN l.quantity > 0 THEN l.quantity ELSE 1 END), 0)
+                              FROM v7_order_lines l WHERE l.order_id = i.v7_order_id AND l.deleted_at IS NULL),
+                             0
+                           )
+                         WHEN i.renewal_id IS NOT NULL THEN
+                           COALESCE((SELECT r.renewal_cost_vnd FROM renewals r WHERE r.id = i.renewal_id AND r.deleted_at IS NULL), 0)
+                         ELSE 0
+                       END
+                     ELSE 0
+                   END AS cogs_vnd
+            FROM invoices i
+            LEFT JOIN customers cu ON cu.id = i.customer_id
+            LEFT JOIN suppliers sp ON sp.id = i.supplier_id
+            WHERE i.deleted_at IS NULL
+              AND i.status != 'VOID'
+              AND i.invoice_type IN ('SALE', 'RENEWAL', 'SERVICE', 'COMMISSION')",
+            r =>
+            {
+                var ok = TryParseYmAndDisplay(S(r, 3), out var y, out var m, out var disp);
+                return (
+                    Id: L(r, 0),
+                    No: S(r, 1),
+                    Type: S(r, 2),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    DisplayDate: string.IsNullOrWhiteSpace(disp) ? S(r, 3) : disp,
+                    Amount: Math.Max(0, L(r, 4)),
+                    OffsetVnd: Math.Max(0, L(r, 5)),
+                    Notes: S(r, 6),
+                    Partner: S(r, 7),
+                    Cogs: Math.Max(0, L(r, 8))
+                );
+            });
+
+        // 2. Nạp các phiếu Thu/Chi trực tiếp (không phân bổ thanh toán công nợ hóa đơn, loại trừ trả tiền hàng/gia hạn NCC đã tính vào Giá vốn hàng bán)
+        var directPayRows = Query(c, @"
+            SELECT p.id,
+                   p.payment_no,
+                   p.direction,
+                   COALESCE(ec.code, CASE WHEN p.direction='IN' THEN 'THU_KHAC' ELSE 'CHI_KHAC' END) AS cat_code,
+                   COALESCE(ec.name, CASE WHEN p.direction='IN' THEN 'Khoản thu khác' ELSE 'Khoản chi khác' END) AS cat_name,
+                   COALESCE(NULLIF(p.paid_at,''), p.created_at) AS eff_date,
+                   p.amount_vnd,
+                   COALESCE(NULLIF(p.payee_name,''), NULLIF(cu.name,''), NULLIF(sp.name,''), 'Nội bộ / Đối tác') AS target_name,
+                   COALESCE(p.notes, '') AS notes
+            FROM payments p
+            LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
+            LEFT JOIN customers cu ON cu.id = p.customer_id
+            LEFT JOIN suppliers sp ON sp.id = p.supplier_id
+            WHERE p.deleted_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.deleted_at IS NULL)
+              AND COALESCE(ec.code, '') NOT IN ('CHI_NCC', 'CHI_GIA_HAN_DINH_VI', 'THU_DON_LAP', 'THU_GIA_HAN', 'THU_BAN_LE_VT', 'THU_DAT_COC')",
+            r =>
+            {
+                var ok = TryParseYmAndDisplay(S(r, 5), out var y, out var m, out var disp);
+                return (
+                    Id: L(r, 0),
+                    PaymentNo: S(r, 1),
+                    Direction: S(r, 2),
+                    CatCode: S(r, 3),
+                    CatName: S(r, 4),
+                    Year: ok ? y : today.Year,
+                    Month: ok ? m : today.Month,
+                    DisplayDate: string.IsNullOrWhiteSpace(disp) ? S(r, 5) : disp,
+                    Amount: Math.Max(0, L(r, 6)),
+                    Target: S(r, 7),
+                    Notes: S(r, 8)
+                );
+            });
+
+        var yearSet = new HashSet<int> { today.Year, effYear };
+        foreach (var i in invRows) yearSet.Add(i.Year);
+        foreach (var p in directPayRows) yearSet.Add(p.Year);
+        var availableYears = yearSet.OrderByDescending(x => x).ToList();
+
+        // Xác định danh sách cột Tháng theo chế độ người dùng chọn (thứ tự Mới -> Cũ đúng chuẩn mẫu Excel: T12.2026, T11.2026, T10.2026, T9.2026, Tổng)
+        List<int> selectedMonths;
+        if (effMonth.HasValue)
+        {
+            if (normScope == "YTD_TO_MONTH")
+            {
+                var activeUpTo = invRows.Where(x => x.Year == effYear && x.Month <= effMonth.Value).Select(x => x.Month)
+                    .Concat(directPayRows.Where(x => x.Year == effYear && x.Month <= effMonth.Value).Select(x => x.Month))
+                    .Append(effMonth.Value)
+                    .Distinct()
+                    .OrderByDescending(m => m)
+                    .ToList();
+                selectedMonths = activeUpTo;
+            }
+            else
+            {
+                selectedMonths = [effMonth.Value];
+            }
+        }
+        else if (normScope == "ALL_12_MONTHS")
+        {
+            selectedMonths = Enumerable.Range(1, 12).OrderByDescending(m => m).ToList();
+        }
+        else
+        {
+            var activeInYear = invRows.Where(x => x.Year == effYear).Select(x => x.Month)
+                .Concat(directPayRows.Where(x => x.Year == effYear).Select(x => x.Month))
+                .Distinct()
+                .OrderByDescending(m => m)
+                .ToList();
+            selectedMonths = activeInYear.Count > 0
+                ? activeInYear
+                : [effYear == today.Year ? today.Month : 12];
+        }
+
+        var columns = selectedMonths
+            .Select(m => new FinancialPeriodColVm($"{effYear:0000}-{m:00}", $"T{m}.{effYear}", effYear, m))
+            .ToList();
+        var colCount = columns.Count;
+        var monthToColIdx = new Dictionary<int, int>();
+        for (var idx = 0; idx < colCount; idx++)
+            monthToColIdx[columns[idx].Month] = idx;
+
+        var details = new List<FinancialDetailEntryVm>();
+
+        // Mảng tích lũy cho các chỉ tiêu cốt lõi
+        var rev1 = new long[colCount];          // Doanh thu bán hàng (1)
+        var disc2_1 = new long[colCount];       // Chiết khấu hóa đơn (2.1)
+        var ret2_2 = new long[colCount];        // Giá trị hàng bán bị trả lại (2.2)
+        var cogs4 = new long[colCount];         // Giá vốn hàng bán (4)
+
+        // Các dòng chi phí chuẩn theo đúng mẫu Excel + các khoản chi thực tế phát sinh trong phần mềm
+        (string Key, string Label)[] baseExpenseDefs =
+        [
+            ("EXP_VOUCHER", "Chi phí voucher"),
+            ("EXP_DTGH", "Phí trả ĐTGH"),
+            ("EXP_CONG_LAP", "Chi công kỹ thuật / Đơn vị lắp đặt"),
+            ("EXP_XUAT_HUY", "Xuất hủy hàng hóa"),
+            ("EXP_DIEM", "Giá trị thanh toán bằng điểm"),
+            ("EXP_VPP", "Chi phí văn phòng phẩm, công cụ dụng cụ"),
+            ("EXP_GUI_HO_SO", "CP gửi hồ sơ và vận chuyển hàng hóa"),
+            ("EXP_HOA_HONG", "Chi phí hoa hồng"),
+            ("EXP_QUAN_LY", "Chi phí Quản lý"),
+            ("EXP_XANG_CTP", "Ký quỹ xăng & Công tác phí"),
+            ("EXP_LUONG", "Lương nhân viên"),
+            ("EXP_BHXH", "Chi Bảo hiểm xã hội (BHXH)"),
+            ("EXP_THUE_VP", "Thuê văn phòng & Điện nước, Viễn thông"),
+            ("EXP_THUE_XE", "Thuê xe"),
+            ("EXP_CK_TT_KH", "Chiết khấu thanh toán cho khách"),
+            ("EXP_CHI_LUONG_NV", "Chi trả lương NV"),
+            ("EXP_TRON_NHAP", "Chênh lệch làm tròn nhập hàng"),
+            ("EXP_TRON_BAN", "Chênh lệch làm tròn bán hàng")
+        ];
+
+        var expBuckets = new Dictionary<string, (string Label, long[] Values)>(StringComparer.OrdinalIgnoreCase);
+        var expOrder = new List<string>();
+        foreach (var def in baseExpenseDefs)
+        {
+            expBuckets[def.Key] = (def.Label, new long[colCount]);
+            expOrder.Add(def.Key);
+        }
+
+        void AddExpenseVal(string key, string fallbackLabel, int colIdx, long amt)
+        {
+            if (amt == 0) return;
+            if (!expBuckets.TryGetValue(key, out var entry))
+            {
+                entry = (fallbackLabel, new long[colCount]);
+                expBuckets[key] = entry;
+                // Chèn trước 4 dòng cuối của mẫu để giữ form đẹp
+                var insertAt = Math.Max(0, expOrder.Count - 4);
+                expOrder.Insert(insertAt, key);
+            }
+            entry.Values[colIdx] += amt;
+        }
+
+        // Thu nhập khác (8) & Chi phí khác (9)
+        var inc8_PhiTraHang = new long[colCount];
+        var inc8_TronNhap = new long[colCount];
+        var inc8_TronBan = new long[colCount];
+        var inc8_CkTuNcc = new long[colCount];
+        var inc8_ThuKhac = new long[colCount];
+        var otherExp9 = new long[colCount];
+
+        // A. Phân bổ Doanh thu bán hàng (1) & Giá vốn hàng bán (4) từ chứng từ SALE / RENEWAL
+        foreach (var inv in invRows.Where(x => x.Year == effYear && monthToColIdx.ContainsKey(x.Month)))
+        {
+            var cIdx = monthToColIdx[inv.Month];
+            var pLbl = columns[cIdx].Label;
+
+            if (inv.Type is "SALE" or "RENEWAL")
+            {
+                rev1[cIdx] += inv.Amount;
+                details.Add(new FinancialDetailEntryVm(
+                    pLbl,
+                    inv.DisplayDate,
+                    "Doanh thu bán hàng (1)",
+                    inv.Type == "RENEWAL" ? "Doanh thu gia hạn dịch vụ" : "Doanh thu bán & lắp đặt thiết bị",
+                    inv.No,
+                    inv.Partner,
+                    inv.Amount,
+                    inv.Notes));
+
+                if (inv.Cogs > 0)
+                {
+                    cogs4[cIdx] += inv.Cogs;
+                    details.Add(new FinancialDetailEntryVm(
+                        pLbl,
+                        inv.DisplayDate,
+                        "Giá vốn hàng bán (4)",
+                        inv.Type == "RENEWAL" ? "Giá vốn gia hạn trả NCC" : "Giá vốn thiết bị / hàng hóa xuất bán",
+                        inv.No,
+                        inv.Partner,
+                        inv.Cogs,
+                        $"Giá vốn tương ứng chứng từ {inv.No}"));
+                }
+
+                // Nếu hóa đơn có cấn trừ chiết khấu trực tiếp (ghi rõ chiết khấu trong ghi chú)
+                if (inv.OffsetVnd > 0 &&
+                    (inv.Notes.Contains("chiết khấu", StringComparison.OrdinalIgnoreCase) ||
+                     inv.Notes.Contains("giảm giá", StringComparison.OrdinalIgnoreCase)))
+                {
+                    disc2_1[cIdx] += inv.OffsetVnd;
+                    details.Add(new FinancialDetailEntryVm(
+                        pLbl, inv.DisplayDate, "Giảm trừ Doanh thu (2)", "Chiết khấu hóa đơn (2.1)",
+                        inv.No, inv.Partner, inv.OffsetVnd, inv.Notes));
+                }
+            }
+        }
+
+        // B. Đối chiếu Công lắp kỹ thuật (SERVICE vs CHI_CONG_LAP) & Hoa hồng NVBH (COMMISSION vs CHI_HOA_HONG) theo từng cột tháng để không cộng trùng
+        for (var cIdx = 0; cIdx < colCount; cIdx++)
+        {
+            var m = columns[cIdx].Month;
+            var pLbl = columns[cIdx].Label;
+
+            var srvInvs = invRows.Where(x => x.Year == effYear && x.Month == m && x.Type == "SERVICE").ToList();
+            var srvCash = directPayRows.Where(x => x.Year == effYear && x.Month == m && x.Direction == "OUT" && x.CatCode == "CHI_CONG_LAP").ToList();
+            var srvInvSum = srvInvs.Sum(x => x.Amount);
+            var srvCashSum = srvCash.Sum(x => x.Amount);
+            var effTechFee = Math.Max(srvInvSum, srvCashSum);
+            if (effTechFee > 0)
+            {
+                AddExpenseVal("EXP_CONG_LAP", "Chi công kỹ thuật / Đơn vị lắp đặt", cIdx, effTechFee);
+                if (srvInvSum >= srvCashSum)
+                {
+                    foreach (var si in srvInvs)
+                        details.Add(new FinancialDetailEntryVm(pLbl, si.DisplayDate, "Chi phí (6)", "Chi công kỹ thuật / Đơn vị lắp đặt", si.No, si.Partner, si.Amount, si.Notes));
+                }
+                else
+                {
+                    foreach (var sc in srvCash)
+                        details.Add(new FinancialDetailEntryVm(pLbl, sc.DisplayDate, "Chi phí (6)", "Chi công kỹ thuật / Đơn vị lắp đặt", sc.PaymentNo, sc.Target, sc.Amount, sc.Notes));
+                }
+            }
+
+            var comInvs = invRows.Where(x => x.Year == effYear && x.Month == m && x.Type == "COMMISSION").ToList();
+            var comCash = directPayRows.Where(x => x.Year == effYear && x.Month == m && x.Direction == "OUT" && x.CatCode == "CHI_HOA_HONG").ToList();
+            var comInvSum = comInvs.Sum(x => x.Amount);
+            var comCashSum = comCash.Sum(x => x.Amount);
+            var effCommFee = Math.Max(comInvSum, comCashSum);
+            if (effCommFee > 0)
+            {
+                AddExpenseVal("EXP_HOA_HONG", "Chi phí hoa hồng", cIdx, effCommFee);
+                if (comInvSum >= comCashSum)
+                {
+                    foreach (var ci in comInvs)
+                        details.Add(new FinancialDetailEntryVm(pLbl, ci.DisplayDate, "Chi phí (6)", "Chi phí hoa hồng", ci.No, ci.Partner, ci.Amount, ci.Notes));
+                }
+                else
+                {
+                    foreach (var cc in comCash)
+                        details.Add(new FinancialDetailEntryVm(pLbl, cc.DisplayDate, "Chi phí (6)", "Chi phí hoa hồng", cc.PaymentNo, cc.Target, cc.Amount, cc.Notes));
+                }
+            }
+        }
+
+        // C. Phân bổ toàn bộ các Phiếu Thu / Chi trực tiếp còn lại vào đúng chỉ tiêu (2), (6), (8), (9)
+        foreach (var p in directPayRows.Where(x => x.Year == effYear && monthToColIdx.ContainsKey(x.Month)))
+        {
+            if (p.Direction == "OUT" && p.CatCode is "CHI_CONG_LAP" or "CHI_HOA_HONG")
+                continue; // Đã đối chiếu chống trùng ở bước B
+
+            var cIdx = monthToColIdx[p.Month];
+            var pLbl = columns[cIdx].Label;
+            var code = p.CatCode.ToUpperInvariant();
+            var nmLower = p.CatName.ToLowerInvariant();
+            var noteLower = p.Notes.ToLowerInvariant();
+
+            if (p.Direction == "OUT")
+            {
+                if (code == "CHI_KH_HOAN_TIEN")
+                {
+                    if (noteLower.Contains("chiết khấu thanh toán"))
+                    {
+                        AddExpenseVal("EXP_CK_TT_KH", "Chiết khấu thanh toán cho khách", cIdx, p.Amount);
+                        details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chiết khấu thanh toán cho khách", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                    }
+                    else if (noteLower.Contains("chiết khấu") || noteLower.Contains("giảm giá"))
+                    {
+                        disc2_1[cIdx] += p.Amount;
+                        details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Giảm trừ Doanh thu (2)", "Chiết khấu hóa đơn (2.1)", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                    }
+                    else
+                    {
+                        ret2_2[cIdx] += p.Amount;
+                        details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Giảm trừ Doanh thu (2)", "Giá trị hàng bán bị trả lại (2.2)", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                    }
+                }
+                else if (code == "CHI_KHAC")
+                {
+                    otherExp9[cIdx] += p.Amount;
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí khác (9)", p.CatName, p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code is "CHI_CHI_PHI_GUI_HO_SO" or "CHI_VAN_CHUYEN" || nmLower.Contains("gửi hồ sơ") || nmLower.Contains("vận chuyển"))
+                {
+                    AddExpenseVal("EXP_GUI_HO_SO", "CP gửi hồ sơ và vận chuyển hàng hóa", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "CP gửi hồ sơ và vận chuyển hàng hóa", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_CHI_PHI_QUAN_LY" || nmLower.Contains("quản lý"))
+                {
+                    AddExpenseVal("EXP_QUAN_LY", "Chi phí Quản lý", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chi phí Quản lý", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code is "CHI_LUONG_NHAN_VIEN" or "CHI_LUONG_THUONG" || nmLower.Contains("lương"))
+                {
+                    AddExpenseVal("EXP_LUONG", "Lương nhân viên", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Lương nhân viên", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_CHI_BAO_HIEM_XA_HO" || nmLower.Contains("bảo hiểm") || nmLower.Contains("bhxh"))
+                {
+                    AddExpenseVal("EXP_BHXH", "Chi Bảo hiểm xã hội (BHXH)", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chi Bảo hiểm xã hội (BHXH)", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code is "CHI_THUE_VAN_PHONG" or "CHI_THANH_TOAN_TIEN_DI" or "CHI_SIM_SERVER" || nmLower.Contains("thuê văn phòng") || nmLower.Contains("điện thoại"))
+                {
+                    AddExpenseVal("EXP_THUE_VP", "Thuê văn phòng & Điện nước, Viễn thông", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Thuê văn phòng & Điện nước, Viễn thông", p.PaymentNo, p.Target, p.Amount, $"{p.CatName}: {p.Notes}".Trim(' ', ':')));
+                }
+                else if (code == "CHI_VAN_PHONG" || nmLower.Contains("văn phòng phẩm") || nmLower.Contains("dụng cụ"))
+                {
+                    AddExpenseVal("EXP_VPP", "Chi phí văn phòng phẩm, công cụ dụng cụ", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chi phí văn phòng phẩm, công cụ dụng cụ", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (code == "CHI_CONG_TAC_PHI" || nmLower.Contains("xăng") || nmLower.Contains("công tác"))
+                {
+                    AddExpenseVal("EXP_XANG_CTP", "Ký quỹ xăng & Công tác phí", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Ký quỹ xăng & Công tác phí", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (nmLower.Contains("thuê xe"))
+                {
+                    AddExpenseVal("EXP_THUE_XE", "Thuê xe", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Thuê xe", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (nmLower.Contains("voucher"))
+                {
+                    AddExpenseVal("EXP_VOUCHER", "Chi phí voucher", cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", "Chi phí voucher", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else
+                {
+                    AddExpenseVal($"EXP_DYN_{code}", p.CatName, cIdx, p.Amount);
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Chi phí (6)", p.CatName, p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+            }
+            else if (p.Direction == "IN")
+            {
+                if (code == "THU_HOAN_NCC" || nmLower.Contains("nhà cung cấp") || nmLower.Contains("ncc"))
+                {
+                    inc8_CkTuNcc[cIdx] += p.Amount;
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", "Chiết khấu thanh toán từ NCC", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else if (nmLower.Contains("trả hàng"))
+                {
+                    inc8_PhiTraHang[cIdx] += p.Amount;
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", "Phí trả hàng", p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+                else
+                {
+                    inc8_ThuKhac[cIdx] += p.Amount;
+                    details.Add(new FinancialDetailEntryVm(pLbl, p.DisplayDate, "Thu nhập khác (8)", p.CatName, p.PaymentNo, p.Target, p.Amount, p.Notes));
+                }
+            }
+        }
+
+        // D. Tính toán chính xác các dòng công thức tổng hợp (2), (3), (5), (6), (7), (8), (10)
+        var ded2 = new long[colCount];
+        var netRev3 = new long[colCount];
+        var grossProf5 = new long[colCount];
+        var totalExp6 = new long[colCount];
+        var opProf7 = new long[colCount];
+        var totalOtherInc8 = new long[colCount];
+        var netProf10 = new long[colCount];
+
+        for (var cIdx = 0; cIdx < colCount; cIdx++)
+        {
+            ded2[cIdx] = disc2_1[cIdx] + ret2_2[cIdx];
+            netRev3[cIdx] = rev1[cIdx] - ded2[cIdx];
+            grossProf5[cIdx] = netRev3[cIdx] - cogs4[cIdx];
+
+            long sumExpCol = 0;
+            foreach (var k in expOrder)
+                sumExpCol += expBuckets[k].Values[cIdx];
+            totalExp6[cIdx] = sumExpCol;
+
+            opProf7[cIdx] = grossProf5[cIdx] - totalExp6[cIdx];
+            totalOtherInc8[cIdx] = inc8_PhiTraHang[cIdx] + inc8_TronNhap[cIdx] + inc8_TronBan[cIdx] + inc8_CkTuNcc[cIdx] + inc8_ThuKhac[cIdx];
+            netProf10[cIdx] = (opProf7[cIdx] + totalOtherInc8[cIdx]) - otherExp9[cIdx];
+        }
+
+        static FinancialStatementLineVm MakeLine(string code, string label, int level, bool isMajor, bool isHighlightNet, long[] vals)
+            => new(code, label, level, isMajor, isHighlightNet, (long[])vals.Clone(), vals.Sum());
+
+        var lines = new List<FinancialStatementLineVm>
+        {
+            MakeLine("1", "Doanh thu bán hàng (1)", 0, true, false, rev1),
+            MakeLine("2", "Giảm trừ Doanh thu (2 = 2.1+2.2)", 0, true, false, ded2),
+            MakeLine("2.1", "Chiết khấu hóa đơn (2.1)", 1, false, false, disc2_1),
+            MakeLine("2.2", "Giá trị hàng bán bị trả lại (2.2)", 1, false, false, ret2_2),
+            MakeLine("3", "Doanh thu thuần (3=1-2)", 0, true, true, netRev3),
+            MakeLine("4", "Giá vốn hàng bán (4)", 0, true, false, cogs4),
+            MakeLine("5", "Lợi nhuận gộp về bán hàng (5=3-4)", 0, true, true, grossProf5),
+            MakeLine("6", "Chi phí (6)", 0, true, false, totalExp6)
+        };
+
+        foreach (var k in expOrder)
+        {
+            var b = expBuckets[k];
+            lines.Add(MakeLine(k, b.Label, 1, false, false, b.Values));
+        }
+
+        lines.Add(MakeLine("7", "Lợi nhuận từ hoạt động kinh doanh (7=5-6)", 0, true, true, opProf7));
+        lines.Add(MakeLine("8", "Thu nhập khác (8)", 0, true, false, totalOtherInc8));
+        lines.Add(MakeLine("8.1", "Phí trả hàng", 1, false, false, inc8_PhiTraHang));
+        lines.Add(MakeLine("8.2", "Chênh lệch làm tròn nhập hàng", 1, false, false, inc8_TronNhap));
+        lines.Add(MakeLine("8.3", "Chênh lệch làm tròn bán hàng", 1, false, false, inc8_TronBan));
+        lines.Add(MakeLine("8.4", "Chiết khấu thanh toán từ NCC", 1, false, false, inc8_CkTuNcc));
+        if (inc8_ThuKhac.Any(x => x != 0))
+            lines.Add(MakeLine("8.5", "Khoản thu nhập khác", 1, false, false, inc8_ThuKhac));
+
+        lines.Add(MakeLine("9", "Chi phí khác (9)", 0, true, false, otherExp9));
+        lines.Add(MakeLine("10", "Lợi nhuận thuần (10=(7+8)-9)", 0, true, true, netProf10));
+
+        return new FinancialIncomeStatementVm(
+            AvailableYears: availableYears,
+            SelectedYear: effYear,
+            SelectedMonth: effMonth,
+            ScopeMode: normScope,
+            BranchName: effBranch,
+            GeneratedAtDisplay: VnDateTimeHelper.NowVn.ToString("dd/MM/yyyy HH:mm"),
+            Columns: columns,
+            Lines: lines,
+            DetailEntries: details
+                .OrderByDescending(d => d.PeriodLabel)
+                .ThenBy(d => d.SectionLabel)
+                .ThenByDescending(d => d.AmountVnd)
+                .ToList());
+    }
+
     public List<ProductVm> Products()
     {
         using var c = Open();

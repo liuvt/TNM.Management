@@ -4,6 +4,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.JSInterop;
+using TNM.Management.Models;
 
 namespace TNM.Management.Services;
 
@@ -1576,5 +1577,181 @@ public static class ExcelExporter
         }
 
         return BuildTwoSheetWorkbook("BÁO CÁO SỔ QUỸ THU CHI & TỒN QUỸ", $"Tổng số: {payments.Count:N0} phiếu giao dịch", sumHeaders, sumRows, detailHeaders, detailRows);
+    }
+
+    public static async Task DownloadFinancialIncomeStatementAsync(
+        IJSRuntime js,
+        string fileNamePrefix,
+        FinancialIncomeStatementVm report,
+        bool hideZeroSubRows = false)
+    {
+        var bytes = BuildFinancialIncomeStatementWorkbook(report, hideZeroSubRows);
+        await DownloadBytesAsync(js, fileNamePrefix, bytes);
+    }
+
+    public static byte[] BuildFinancialIncomeStatementWorkbook(
+        FinancialIncomeStatementVm report,
+        bool hideZeroSubRows = false)
+    {
+        var detailHeaders = new[]
+        {
+            "STT", "Kỳ báo cáo", "Ngày chứng từ", "Nhóm chỉ tiêu KQKD", "Khoản mục chi tiết",
+            "Mã chứng từ / Số phiếu", "Đối tác / Đơn vị / Người nhận", "Số tiền (VND)", "Ghi chú"
+        };
+        var detailRows = new List<object?[]>(report.DetailEntries.Count);
+        for (var i = 0; i < report.DetailEntries.Count; i++)
+        {
+            var d = report.DetailEntries[i];
+            detailRows.Add([
+                i + 1,
+                d.PeriodLabel,
+                d.OccurredAt,
+                d.SectionLabel,
+                d.LineLabel,
+                d.DocCode,
+                d.PartnerName,
+                d.AmountVnd,
+                d.Note
+            ]);
+        }
+
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            WriteXmlEntry(archive, "[Content_Types].xml", BuildContentTypesXml(2));
+            WriteXmlEntry(archive, "_rels/.rels", BuildRootRelsXml());
+            WriteXmlEntry(archive, "xl/workbook.xml", BuildWorkbookXml(["Tổng", "Chi tiết"]));
+            WriteXmlEntry(archive, "xl/_rels/workbook.xml.rels", BuildWorkbookRelsXml(2));
+            WriteXmlEntry(archive, "xl/styles.xml", BuildStylesXml());
+            WriteXmlEntry(archive, "xl/worksheets/sheet1.xml", BuildFinancialStatementWorksheetXml(report, hideZeroSubRows));
+            WriteXmlEntry(
+                archive,
+                "xl/worksheets/sheet2.xml",
+                BuildWorksheetXml(
+                    detailHeaders,
+                    detailRows,
+                    isSelectedTab: false,
+                    "BÁO CÁO KẾT QUẢ HOẠT ĐỘNG KINH DOANH — SỔ CHI TIẾT CHỨNG TỪ",
+                    $"{report.BranchName} · Năm {report.SelectedYear} · Ngày lập: {report.GeneratedAtDisplay}"));
+        }
+        return ms.ToArray();
+    }
+
+    private static XDocument BuildFinancialStatementWorksheetXml(
+        FinancialIncomeStatementVm report,
+        bool hideZeroSubRows)
+    {
+        var colCount = 1 + report.Columns.Count + 1; // Chỉ tiêu + Các cột Tháng + Tổng
+        var lastColName = GetColumnName(colCount - 1);
+
+        var colsEl = new XElement(MainNs + "cols");
+        colsEl.Add(new XElement(MainNs + "col",
+            new XAttribute("min", "1"),
+            new XAttribute("max", "1"),
+            new XAttribute("width", "44"),
+            new XAttribute("customWidth", "1")));
+        for (var c = 1; c < colCount; c++)
+        {
+            colsEl.Add(new XElement(MainNs + "col",
+                new XAttribute("min", (c + 1).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("max", (c + 1).ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("width", "19"),
+                new XAttribute("customWidth", "1")));
+        }
+
+        var sheetData = new XElement(MainNs + "sheetData");
+        var merges = new List<string>();
+
+        // Dòng 1: Báo cáo kết quả hoạt động kinh doanh
+        var row1 = new XElement(MainNs + "row", new XAttribute("r", "1"), new XAttribute("ht", "28"), new XAttribute("customHeight", "1"));
+        row1.Add(CreateInlineStringCell("A1", "Báo cáo kết quả hoạt động kinh doanh", styleIndex: 5));
+        sheetData.Add(row1);
+        if (colCount > 1) merges.Add($"A1:{lastColName}1");
+
+        // Dòng 2: Ngày lập
+        var row2 = new XElement(MainNs + "row", new XAttribute("r", "2"), new XAttribute("ht", "19"), new XAttribute("customHeight", "1"));
+        row2.Add(CreateInlineStringCell("A2", $"Ngày lập: {report.GeneratedAtDisplay}", styleIndex: 6));
+        sheetData.Add(row2);
+        if (colCount > 1) merges.Add($"A2:{lastColName}2");
+
+        // Dòng 3: Chi nhánh / Đơn vị
+        var row3 = new XElement(MainNs + "row", new XAttribute("r", "3"), new XAttribute("ht", "19"), new XAttribute("customHeight", "1"));
+        row3.Add(CreateInlineStringCell("A3", report.BranchName, styleIndex: 6));
+        sheetData.Add(row3);
+        if (colCount > 1) merges.Add($"A3:{lastColName}3");
+
+        // Dòng 4: Dòng trống ngăn cách đúng chuẩn mẫu báo cáo tài chính
+        sheetData.Add(new XElement(MainNs + "row", new XAttribute("r", "4"), new XAttribute("ht", "10"), new XAttribute("customHeight", "1")));
+
+        // Dòng 5: Tiêu đề cột (Chỉ tiêu | T12.2026 | T11.2026 | ... | Tổng)
+        const int headerRowNum = 5;
+        var headerRow = new XElement(MainNs + "row",
+            new XAttribute("r", "5"),
+            new XAttribute("ht", "26"),
+            new XAttribute("customHeight", "1"));
+        headerRow.Add(CreateInlineStringCell("A5", "Chỉ tiêu", styleIndex: 1));
+        for (var i = 0; i < report.Columns.Count; i++)
+        {
+            var colRef = GetColumnName(i + 1) + "5";
+            headerRow.Add(CreateInlineStringCell(colRef, report.Columns[i].Label, styleIndex: 1));
+        }
+        headerRow.Add(CreateInlineStringCell(GetColumnName(colCount - 1) + "5", "Tổng", styleIndex: 1));
+        sheetData.Add(headerRow);
+
+        var visibleLines = hideZeroSubRows
+            ? report.Lines.Where(l => l.IsMajor || l.TotalValue != 0 || l.MonthValues.Any(v => v != 0)).ToList()
+            : report.Lines;
+
+        for (var rIdx = 0; rIdx < visibleLines.Count; rIdx++)
+        {
+            var ln = visibleLines[rIdx];
+            var excelRowNum = headerRowNum + 1 + rIdx;
+            var rowStr = excelRowNum.ToString(CultureInfo.InvariantCulture);
+            var rowEl = new XElement(MainNs + "row",
+                new XAttribute("r", rowStr),
+                new XAttribute("ht", ln.IsMajor ? "23" : "20"),
+                new XAttribute("customHeight", "1"));
+
+            var displayLabel = ln.IsMajor ? ln.Label : $"    {ln.Label}";
+            rowEl.Add(CreateInlineStringCell("A" + rowStr, displayLabel, styleIndex: ln.IsMajor ? 7 : 2));
+
+            for (var mIdx = 0; mIdx < report.Columns.Count; mIdx++)
+            {
+                var cRef = GetColumnName(mIdx + 1) + rowStr;
+                var val = mIdx < ln.MonthValues.Length ? ln.MonthValues[mIdx] : 0L;
+                rowEl.Add(CreateNumericCell(cRef, val.ToString(CultureInfo.InvariantCulture), styleIndex: ln.IsMajor ? 8 : 3));
+            }
+
+            var totalRef = GetColumnName(colCount - 1) + rowStr;
+            rowEl.Add(CreateNumericCell(totalRef, ln.TotalValue.ToString(CultureInfo.InvariantCulture), styleIndex: ln.IsMajor ? 8 : 3));
+            sheetData.Add(rowEl);
+        }
+
+        var sheetViewEl = new XElement(MainNs + "sheetView",
+            new XAttribute("tabSelected", "1"),
+            new XAttribute("workbookViewId", "0"),
+            new XElement(MainNs + "pane",
+                new XAttribute("ySplit", headerRowNum.ToString(CultureInfo.InvariantCulture)),
+                new XAttribute("topLeftCell", "A6"),
+                new XAttribute("activePane", "bottomLeft"),
+                new XAttribute("state", "frozen")));
+
+        var worksheetEl = new XElement(MainNs + "worksheet",
+            new XAttribute(XNamespace.Xmlns + "r", RelNs.NamespaceName),
+            new XElement(MainNs + "sheetViews", sheetViewEl),
+            new XElement(MainNs + "sheetFormatPr", new XAttribute("defaultRowHeight", "20")),
+            colsEl,
+            sheetData);
+
+        if (merges.Count > 0)
+        {
+            var mergeCellsEl = new XElement(MainNs + "mergeCells",
+                new XAttribute("count", merges.Count.ToString(CultureInfo.InvariantCulture)));
+            foreach (var mRef in merges)
+                mergeCellsEl.Add(new XElement(MainNs + "mergeCell", new XAttribute("ref", mRef)));
+            worksheetEl.Add(mergeCellsEl);
+        }
+
+        return new XDocument(new XDeclaration("1.0", "UTF-8", "yes"), worksheetEl);
     }
 }
