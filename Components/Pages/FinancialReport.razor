@@ -53,14 +53,14 @@ else
         <div class="fin-rpt-toolbar-left">
             <span class="fin-rpt-pill">BÁO CÁO KẾT QUẢ HOẠT ĐỘNG KINH DOANH · NĂM @finStatement.SelectedYear</span>
             <div class="fin-rpt-view-switch" role="tablist" aria-label="Chế độ xem báo cáo tài chính">
-                <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "BOTH" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "BOTH"'>
-                    📊 Hiển thị cả Tờ PDF &amp; Sổ Chi tiết
-                </button>
                 <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "SUMMARY" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "SUMMARY"'>
-                    📄 Chỉ xem Tờ Báo cáo (Sheet &ldquo;Tổng&rdquo;)
+                    📄 Báo cáo
                 </button>
                 <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "DETAIL" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "DETAIL"'>
-                    📋 Chỉ xem Sổ chứng từ (Sheet &ldquo;Chi tiết&rdquo;)
+                    📋 Sổ chứng từ
+                </button>
+                <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "BOTH" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "BOTH"'>
+                    📊 Hiển thị cả Báo cáo &amp; Sổ chứng từ
                 </button>
             </div>
         </div>
@@ -77,7 +77,7 @@ else
                     style="background:#0f766e;border-color:#0f766e;font-weight:700"
                     data-confirm="none"
                     @onclick="ExportFinancialStatementExcel">
-                📥 Xuất Excel Mẫu Báo cáo Tài chính (Sheet &ldquo;Tổng&rdquo; + &ldquo;Chi tiết&rdquo;)
+                📥 Xuất Báo cáo Tài Chính (.xls)
             </button>
         </div>
     </section>
@@ -139,26 +139,26 @@ else
         </div>
     </section>
 
-    <div class="cards" style="margin-bottom:14px">
-        <div class="card">
-            <span>Doanh thu thuần (3)</span>
-            <strong style="color:#0369a1">@Money(lineNetRev3)</strong>
-            <small>Doanh thu bán hàng (1): @Money(lineRev1)</small>
+    <div class="dash-kpi-grid" style="margin-bottom:14px">
+        <div class="dash-kpi-card kpi-blue">
+            <div class="dash-kpi-top"><span>Doanh thu thuần (3)</span></div>
+            <div class="dash-kpi-val" style="color:#0369a1">@Money(lineNetRev3)</div>
+            <div class="dash-kpi-sub">Doanh thu bán hàng (1): <strong>@Money(lineRev1)</strong></div>
         </div>
-        <div class="card">
-            <span>Giá vốn hàng bán (4)</span>
-            <strong style="color:#b45309">@Money(lineCogs4)</strong>
-            <small>Giá nhập hàng hóa &amp; vốn gia hạn NCC</small>
+        <div class="dash-kpi-card kpi-amber">
+            <div class="dash-kpi-top"><span>Giá vốn hàng bán (4)</span></div>
+            <div class="dash-kpi-val" style="color:#b45309">@Money(lineCogs4)</div>
+            <div class="dash-kpi-sub">Giá nhập hàng hóa &amp; vốn gia hạn NCC</div>
         </div>
-        <div class="card">
-            <span>Lợi nhuận gộp (5 = 3 − 4)</span>
-            <strong style="color:@(lineGross5 >= 0 ? "#15803d" : "#dc2626")">@Money(lineGross5)</strong>
-            <small>Lãi gộp trước chi phí vận hành</small>
+        <div class="dash-kpi-card @(lineGross5 >= 0 ? "kpi-green" : "kpi-red")">
+            <div class="dash-kpi-top"><span>Lợi nhuận gộp (5 = 3 − 4)</span></div>
+            <div class="dash-kpi-val" style="color:@(lineGross5 >= 0 ? "#15803d" : "#dc2626")">@Money(lineGross5)</div>
+            <div class="dash-kpi-sub">Lãi gộp trước chi phí vận hành</div>
         </div>
-        <div class="card">
-            <span>Lợi nhuận thuần (10)</span>
-            <strong style="color:@(lineNet10 >= 0 ? "#15803d" : "#dc2626")">@Money(lineNet10)</strong>
-            <small>Sau khi trừ Tổng chi phí (6): @Money(lineExp6)</small>
+        <div class="dash-kpi-card @(lineNet10 >= 0 ? "kpi-green" : "kpi-red")">
+            <div class="dash-kpi-top"><span>Lợi nhuận thuần (10)</span></div>
+            <div class="dash-kpi-val" style="color:@(lineNet10 >= 0 ? "#15803d" : "#dc2626")">@Money(lineNet10)</div>
+            <div class="dash-kpi-sub">Sau khi trừ Tổng chi phí (6): <strong>@Money(lineExp6)</strong></div>
         </div>
     </div>
 
@@ -176,7 +176,7 @@ else
                         🖨️ In / Lưu file PDF
                     </button>
                     <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportFinancialStatementExcel">
-                        📥 Xuất Excel chuẩn mẫu (.xlsx)
+                        📥 Xuất Báo cáo Tài Chính (.xls)
                     </button>
                 </div>
             </div>
@@ -400,11 +400,11 @@ else
     private bool canFinancialReportView;
     private bool canViewLog;
     private bool showLogModal;
-    private string sheetViewMode = "BOTH";
+    private string sheetViewMode = "SUMMARY";
     private string feedback = "";
 
     private int finStmtYear = DateTime.Today.Year;
-    private string finStmtMonthSelection = "ACTIVE";
+    private string finStmtMonthSelection = DateTime.Today.Month.ToString();
     private bool finCompareYtd;
     private string finStmtBranch = "Chi nhánh Hồ Chí Minh";
     private bool finHideZeroSubRows;
