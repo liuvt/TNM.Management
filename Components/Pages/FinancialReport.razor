@@ -6,24 +6,50 @@
 
 <PageTitle>Báo cáo tài chính · TNM.Management</PageTitle>
 
-<div class="page-head">
+<div class="page-head" style="margin-bottom:12px">
     <div>
         <div class="eyebrow">TÀI CHÍNH &amp; ĐIỀU HÀNH · BÁO CÁO KẾT QUẢ HOẠT ĐỘNG KINH DOANH</div>
-        <h1>Báo cáo tài chính</h1>
-        <p>Báo cáo kết quả hoạt động kinh doanh dạng tờ PDF tự động cập nhật theo Tháng/Năm và xuất tệp <strong>Excel (.xlsx)</strong> chuẩn mẫu gồm <strong>Sheet &ldquo;Tổng&rdquo;</strong> và <strong>Sheet &ldquo;Chi tiết&rdquo;</strong>.</p>
+        <div class="page-title-with-help">
+            <h1 style="margin:0">Báo cáo tài chính</h1>
+            <button type="button"
+                    class="help-icon-btn"
+                    data-confirm="none"
+                    title="Báo cáo kết quả hoạt động kinh doanh dạng tờ PDF tự động cập nhật theo Tháng/Năm và xuất tệp Excel (.xlsx) chuẩn mẫu gồm Sheet “Tổng” và Sheet “Chi tiết”."
+                    aria-label="Hướng dẫn Báo cáo tài chính"
+                    @onclick="() => showFinancialHelp = true">
+                <AppIcon Name="help" Size="17" />
+            </button>
+        </div>
     </div>
-    <div class="button-group">
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="ReloadFinancialStatement">↻ Làm mới dữ liệu</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="ReloadFinancialStatement">↻ Làm mới</button>
         @if (canViewLog)
         {
-            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log hệ thống</button>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button>
+        }
+        @if (canFinancialReportView)
+        {
+            <button type="button"
+                    class="btn secondary"
+                    style="border-color:#fca5a5;color:#b91c1c;background:#fff5f5;font-weight:750"
+                    data-confirm="none"
+                    @onclick="PrintFinancialReportPdf">
+                🖨️ Xuất / In PDF
+            </button>
+            <button type="button"
+                    class="btn"
+                    style="background:#0f766e;border-color:#0f766e;font-weight:750"
+                    data-confirm="none"
+                    @onclick="ExportFinancialStatementExcel">
+                📥 Xuất Báo cáo Tài Chính (.xls)
+            </button>
         }
     </div>
 </div>
 
 @if (!string.IsNullOrWhiteSpace(feedback))
 {
-    <div class="feedback" style="margin-bottom:14px;padding:10px 14px;border-radius:10px;background:@(feedback.StartsWith("Lỗi:") ? "#fef2f2" : "#ecfdf5");border:1px solid @(feedback.StartsWith("Lỗi:") ? "#fecaca" : "#86efac");color:@(feedback.StartsWith("Lỗi:") ? "#b91c1c" : "#065f46");font-weight:700">
+    <div class="feedback" style="margin-bottom:12px;padding:9px 14px;border-radius:10px;background:@(feedback.StartsWith("Lỗi:") ? "#fef2f2" : "#ecfdf5");border:1px solid @(feedback.StartsWith("Lỗi:") ? "#fecaca" : "#86efac");color:@(feedback.StartsWith("Lỗi:") ? "#b91c1c" : "#065f46");font-weight:700;font-size:13px">
         @feedback
     </div>
 }
@@ -49,94 +75,92 @@ else
     var lineExp6 = finStatement.Lines.FirstOrDefault(x => x.Code == "6")?.TotalValue ?? 0;
     var lineNet10 = finStatement.Lines.FirstOrDefault(x => x.Code == "10")?.TotalValue ?? 0;
 
-    <section class="fin-rpt-toolbar">
-        <div class="fin-rpt-toolbar-left">
-            <span class="fin-rpt-pill">BÁO CÁO KẾT QUẢ HOẠT ĐỘNG KINH DOANH · NĂM @finStatement.SelectedYear</span>
+    @* Khung điều khiển gộp gọn 1 khối chuyên nghiệp *@
+    <section class="fin-control-card">
+        <div class="fin-control-top">
             <div class="fin-rpt-view-switch" role="tablist" aria-label="Chế độ xem báo cáo tài chính">
                 <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "SUMMARY" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "SUMMARY"'>
                     📄 Báo cáo
                 </button>
                 <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "DETAIL" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "DETAIL"'>
-                    📋 Sổ chứng từ
+                    📋 Sổ chứng từ (@finStatement.DetailEntries.Count)
                 </button>
                 <button type="button" class="fin-rpt-view-btn @(sheetViewMode == "BOTH" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "BOTH"'>
-                    📊 Hiển thị cả Báo cáo &amp; Sổ chứng từ
+                    📊 Xem cả hai
                 </button>
             </div>
-        </div>
-        <div class="fin-rpt-toolbar-right">
-            <button type="button"
-                    class="btn secondary"
-                    style="border-color:#dc2626;color:#b91c1c;background:#fff5f5;font-weight:750"
-                    data-confirm="none"
-                    @onclick="PrintFinancialReportPdf">
-                🖨️ Xuất / In PDF Báo cáo
-            </button>
-            <button type="button"
-                    class="btn"
-                    style="background:#0f766e;border-color:#0f766e;font-weight:700"
-                    data-confirm="none"
-                    @onclick="ExportFinancialStatementExcel">
-                📥 Xuất Báo cáo Tài Chính (.xls)
-            </button>
-        </div>
-    </section>
 
-    <section class="panel" style="margin-bottom:14px">
-        <div class="fin-rpt-filter-grid">
-            <label>Chọn Năm báo cáo (Tự động cập nhật)
-                <select value="@finStmtYear" @onchange="OnFinStmtYearChanged" style="font-weight:800;border-color:#0f766e">
-                    @foreach (var y in finStatement.AvailableYears)
-                    {
-                        <option value="@y">📆 Năm @y</option>
-                    }
-                </select>
-            </label>
-            <label>Chọn Tháng báo cáo (Tự động cập nhật)
-                <select value="@finStmtMonthSelection" @onchange="OnFinStmtMonthChanged" style="font-weight:800;border-color:#0f766e">
-                    <option value="ACTIVE">📅 Các tháng có phát sinh trong Năm @finStmtYear (Mới → Cũ như mẫu)</option>
-                    <option value="ALL12">📆 Đủ 12 tháng Năm @finStmtYear (T12.@finStmtYear → T1.@finStmtYear)</option>
-                    @for (var m = 12; m >= 1; m--)
-                    {
-                        <option value="@m">🗓️ Tháng @m.ToString("00")/@finStmtYear (T@(m).@finStmtYear)</option>
-                    }
-                </select>
-            </label>
-            <label>Chi nhánh / Đơn vị hiển thị trên tờ Báo cáo
-                <input @bind="finStmtBranch" @bind:event="oninput" @bind:after="ReloadFinancialStatement" placeholder="VD: Chi nhánh Hồ Chí Minh" />
-            </label>
-            <label>Chế độ hiển thị dòng chỉ tiêu
-                <select value="@(finHideZeroSubRows ? "COMPACT" : "FULL")" @onchange="OnFinHideZeroChanged">
-                    <option value="FULL">📋 Hiển thị đầy đủ tất cả chỉ tiêu theo mẫu chuẩn</option>
-                    <option value="COMPACT">✨ Thu gọn các dòng chi tiết có giá trị = 0</option>
-                </select>
-            </label>
-        </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0">
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                <span style="font-size:12px;font-weight:800;color:#0f766e">⚡ CHỌN NHANH KỲ:</span>
-                <button type="button" class="btn btn-sm @(finStmtYear == DateTime.Today.Year && finStmtMonthSelection == DateTime.Today.Month.ToString() && !finCompareYtd ? "" : "secondary")" data-confirm="none" @onclick="SelectFinThisMonth">
+            <div class="fin-quick-pills">
+                <button type="button"
+                        class="dash-preset-chip @(finStmtYear == DateTime.Today.Year && finStmtMonthSelection == DateTime.Today.Month.ToString() && !finCompareYtd ? "active" : "")"
+                        data-confirm="none"
+                        @onclick="SelectFinThisMonth">
                     Tháng này (T@(DateTime.Today.Month).@DateTime.Today.Year)
                 </button>
-                <button type="button" class="btn btn-sm @(IsFinPrevMonthSelected ? "" : "secondary")" data-confirm="none" @onclick="SelectFinPrevMonth">
+                <button type="button"
+                        class="dash-preset-chip @(IsFinPrevMonthSelected ? "active" : "")"
+                        data-confirm="none"
+                        @onclick="SelectFinPrevMonth">
                     Tháng trước
                 </button>
-                <button type="button" class="btn btn-sm @(finStmtYear == DateTime.Today.Year && finStmtMonthSelection == "ACTIVE" ? "" : "secondary")" data-confirm="none" @onclick="SelectFinActiveYear">
-                    Các tháng phát sinh @DateTime.Today.Year (Chuẩn mẫu)
+                <button type="button"
+                        class="dash-preset-chip @(finStmtYear == DateTime.Today.Year && finStmtMonthSelection == "ACTIVE" ? "active" : "")"
+                        data-confirm="none"
+                        @onclick="SelectFinActiveYear">
+                    Các tháng phát sinh @DateTime.Today.Year
                 </button>
-                <button type="button" class="btn btn-sm @(finStmtMonthSelection == "ALL12" ? "" : "secondary")" data-confirm="none" @onclick="SelectFinAll12Months">
+                <button type="button"
+                        class="dash-preset-chip @(finStmtMonthSelection == "ALL12" ? "active" : "")"
+                        data-confirm="none"
+                        @onclick="SelectFinAll12Months">
                     Đủ 12 tháng @finStmtYear
                 </button>
             </div>
-            @if (int.TryParse(finStmtMonthSelection, out var pickedM))
-            {
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#0f172a;cursor:pointer;margin:0">
-                    <input type="checkbox" checked="@finCompareYtd" @onchange="OnFinCompareYtdChanged" />
-                    <span>Hiển thị kèm các tháng trước trong năm (Từ T@(pickedM).@finStmtYear lùi về đầu năm)</span>
-                </label>
-            }
         </div>
+
+        <div class="fin-field-grid">
+            <div class="fin-field">
+                <span>Năm báo cáo</span>
+                <select value="@finStmtYear" @onchange="OnFinStmtYearChanged">
+                    @foreach (var y in finStatement.AvailableYears)
+                    {
+                        <option value="@y">Năm @y</option>
+                    }
+                </select>
+            </div>
+            <div class="fin-field">
+                <span>Tháng / Kỳ báo cáo</span>
+                <select value="@finStmtMonthSelection" @onchange="OnFinStmtMonthChanged">
+                    @for (var m = 12; m >= 1; m--)
+                    {
+                        <option value="@m">Tháng @m.ToString("00")/@finStmtYear (T@(m).@finStmtYear)</option>
+                    }
+                    <option value="ACTIVE">Các tháng có phát sinh Năm @finStmtYear (Mới → Cũ)</option>
+                    <option value="ALL12">Đủ 12 tháng Năm @finStmtYear (T12 → T1)</option>
+                </select>
+            </div>
+            <div class="fin-field">
+                <span>Chi nhánh / Đơn vị trên báo cáo</span>
+                <input @bind="finStmtBranch" @bind:event="oninput" @bind:after="ReloadFinancialStatement" placeholder="VD: Chi nhánh Hồ Chí Minh" />
+            </div>
+            <div class="fin-field">
+                <span>Hiển thị dòng chỉ tiêu</span>
+                <select value="@(finHideZeroSubRows ? "COMPACT" : "FULL")" @onchange="OnFinHideZeroChanged">
+                    <option value="FULL">Đầy đủ chỉ tiêu theo mẫu chuẩn</option>
+                    <option value="COMPACT">Thu gọn dòng chi tiết = 0</option>
+                </select>
+            </div>
+        </div>
+
+        @if (int.TryParse(finStmtMonthSelection, out var pickedM))
+        {
+            <div class="fin-compare-row">
+                <label class="fin-compare-chk">
+                    <input type="checkbox" checked="@finCompareYtd" @onchange="OnFinCompareYtdChanged" />
+                    <span>So sánh kèm các tháng trước trong năm (Từ <strong>T@(pickedM).@finStmtYear</strong> lùi về đầu năm)</span>
+                </label>
+            </div>
+        }
     </section>
 
     <div class="dash-kpi-grid" style="margin-bottom:14px">
@@ -169,16 +193,9 @@ else
                 <div class="fin-pdf-doc-badge">
                     <span class="fin-pdf-tag">PDF</span>
                     <span>Báo_cáo_kết_quả_hoạt_động_kinh_doanh_@(finStatement.SelectedYear).pdf</span>
-                    <span style="opacity:.75">· Trang 1 / 1 · Khổ A4 Ngang (@finStatement.Columns.Count cột kỳ + Cột Tổng)</span>
+                    <span style="opacity:.75">· Trang 1 / 1 · Khổ A4 Ngang (@string.Join(", ", finStatement.Columns.Select(c => c.Label)) + Tổng)</span>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                    <button type="button" class="btn btn-sm" style="background:#dc2626;border-color:#dc2626" data-confirm="none" @onclick="PrintFinancialReportPdf">
-                        🖨️ In / Lưu file PDF
-                    </button>
-                    <button type="button" class="btn btn-sm" style="background:#0f766e;border-color:#0f766e" data-confirm="none" @onclick="ExportFinancialStatementExcel">
-                        📥 Xuất Báo cáo Tài Chính (.xls)
-                    </button>
-                </div>
+                <span style="opacity:.82;font-size:11.5px">Ngày lập: @finStatement.GeneratedAtDisplay</span>
             </div>
 
             <article id="tnm-financial-pdf-sheet" class="fin-pdf-sheet" aria-label="Tờ PDF Báo cáo kết quả hoạt động kinh doanh">
@@ -268,8 +285,8 @@ else
         <section class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
                 <div>
-                    <span style="display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.05em;padding:2px 8px;border-radius:6px;background:#dbeafe;color:#1e40af">SHEET 02 · CHI TIẾT</span>
-                    <h2 style="margin:4px 0 0">Sổ chi tiết Chứng từ Doanh thu, Giá vốn &amp; Khoản chi kết chuyển KQKD (@filteredFinDetails.Count dòng)</h2>
+                    <span style="display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.05em;padding:2px 8px;border-radius:6px;background:#dbeafe;color:#1e40af">SỔ CHỨNG TỪ · SHEET CHI TIẾT</span>
+                    <h2 style="margin:4px 0 0">Sổ chứng từ Doanh thu, Giá vốn &amp; Khoản chi kết chuyển KQKD (@filteredFinDetails.Count dòng)</h2>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                     <select class="search-input" style="min-width:215px;width:auto" @bind="finDetailSectionFilter" @bind:after="() => finDetailPager.Reset()">
@@ -332,6 +349,40 @@ else
     }
 }
 
+@if (showFinancialHelp)
+{
+    <div class="so-modal-overlay" @onclick="() => showFinancialHelp = false">
+        <div class="so-modal-dialog" style="max-width:720px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow" style="color:#1d4ed8">HƯỚNG DẪN &amp; GHI CHÚ NGHIỆP VỤ</div>
+                    <h2 style="margin:2px 0 0">Báo cáo tài chính — Kết quả hoạt động kinh doanh</h2>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showFinancialHelp = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                <div style="padding:12px 14px;background:linear-gradient(135deg,#eff6ff 0%,#f0fdf4 100%);border:1px solid #bfdbfe;border-radius:10px;font-size:13px;color:#1e293b;line-height:1.6">
+                    Báo cáo kết quả hoạt động kinh doanh dạng tờ PDF tự động cập nhật theo Tháng/Năm và xuất tệp <strong>Excel (.xlsx)</strong> chuẩn mẫu gồm <strong>Sheet &ldquo;Tổng&rdquo;</strong> và <strong>Sheet &ldquo;Chi tiết&rdquo;</strong>.
+                </div>
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:#334155;line-height:1.55">
+                    <div style="padding:9px 12px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc">
+                        <strong style="color:#0f172a">1. Công thức chuẩn kế toán (1..10):</strong>
+                        <div>• <strong>Doanh thu thuần (3)</strong> = Doanh thu bán hàng &amp; gia hạn (1) − Giảm trừ doanh thu (2 = 2.1 + 2.2)</div>
+                        <div>• <strong>Lợi nhuận gộp (5)</strong> = Doanh thu thuần (3) − Giá vốn hàng bán &amp; gia hạn NCC (4)</div>
+                        <div>• <strong>Lợi nhuận HĐKD (7)</strong> = Lợi nhuận gộp (5) − Tổng Chi phí vận hành (6)</div>
+                        <div>• <strong>Lợi nhuận thuần (10)</strong> = (Lợi nhuận HĐKD (7) + Thu nhập khác (8)) − Chi phí khác (9)</div>
+                    </div>
+                    <div style="padding:9px 12px;border:1px solid #e2e8f0;border-radius:9px;background:#f8fafc">
+                        <strong style="color:#0f172a">2. Đối chiếu chứng từ &amp; Xuất báo cáo:</strong>
+                        <div>• Chuyển sang tab <strong>📋 Sổ chứng từ</strong> để tra cứu từng hóa đơn và phiếu thu/chi cấu thành nên số liệu báo cáo.</div>
+                        <div>• Bấm <strong>🖨️ Xuất / In PDF</strong> để lưu bản in A4 ngang hoặc <strong>📥 Xuất Báo cáo Tài Chính (.xls)</strong> để tải tệp Excel theo đúng mẫu chuẩn.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 <SystemLogModal IsOpen="showLogModal"
                 Title="Nhật ký hệ thống (Báo cáo tài chính)"
                 ShowImeiLedgerTab="true"
@@ -339,47 +390,52 @@ else
                 OnClose="() => showLogModal = false" />
 
 <style>
-    .fin-rpt-toolbar {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 10px;
-        padding: 10px 14px;
+    .fin-control-card {
+        background: #ffffff;
+        border: 1px solid #dce5df;
+        border-radius: 14px;
+        padding: 12px 15px;
         margin-bottom: 14px;
-        border-radius: 12px;
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+        display: flex;
+        flex-direction: column;
+        gap: 11px;
     }
-    .fin-rpt-toolbar-left, .fin-rpt-toolbar-right {
+    .fin-control-top {
         display: flex;
         align-items: center;
+        justify-content: space-between;
+        gap: 10px;
         flex-wrap: wrap;
-        gap: 8px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid #eef2f6;
     }
-    .fin-rpt-pill {
-        font-size: 12.5px;
-        font-weight: 800;
-        color: #0f766e;
-        padding: 4px 10px;
-        border-radius: 8px;
-        background: #ccfbf1;
+    .fin-quick-pills {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
     }
     .fin-rpt-view-switch {
         display: inline-flex;
         border: 1px solid #cbd5e1;
         border-radius: 9px;
         overflow: hidden;
-        background: #ffffff;
+        background: #f8fafc;
     }
     .fin-rpt-view-btn {
         border: none;
         background: transparent;
-        padding: 6px 11px;
-        font-size: 12px;
-        font-weight: 700;
+        padding: 6px 13px;
+        font-size: 12.2px;
+        font-weight: 750;
         color: #475569;
         cursor: pointer;
+        transition: all 0.14s ease;
+    }
+    .fin-rpt-view-btn:hover:not(.active) {
+        background: #eef2f6;
+        color: #0f172a;
     }
     .fin-rpt-view-btn + .fin-rpt-view-btn {
         border-left: 1px solid #e2e8f0;
@@ -388,11 +444,65 @@ else
         background: #0f172a;
         color: #ffffff;
     }
-    .fin-rpt-filter-grid {
+    .fin-field-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        grid-template-columns: 150px minmax(220px, 1.3fr) minmax(200px, 1fr) minmax(210px, 1fr);
         gap: 10px;
         align-items: end;
+    }
+    .fin-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+    }
+    .fin-field > span {
+        font-size: 11.2px;
+        font-weight: 750;
+        color: #475569;
+        text-transform: uppercase;
+        letter-spacing: 0.025em;
+    }
+    .fin-field > select,
+    .fin-field > input {
+        width: 100%;
+        height: 36px;
+        padding: 6px 11px;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        font-size: 12.8px;
+        font-weight: 700;
+        color: #0f172a;
+        outline: none;
+        transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .fin-field > select:focus,
+    .fin-field > input:focus {
+        border-color: #0f766e;
+        background: #ffffff;
+    }
+    .fin-compare-row {
+        padding-top: 2px;
+    }
+    .fin-compare-chk {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12.2px;
+        color: #334155;
+        cursor: pointer;
+        margin: 0;
+    }
+    @@media (max-width: 960px) {
+        .fin-field-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    @@media (max-width: 580px) {
+        .fin-field-grid {
+            grid-template-columns: 1fr;
+        }
     }
 </style>
 
@@ -400,6 +510,7 @@ else
     private bool canFinancialReportView;
     private bool canViewLog;
     private bool showLogModal;
+    private bool showFinancialHelp;
     private string sheetViewMode = "SUMMARY";
     private string feedback = "";
 
@@ -412,7 +523,7 @@ else
     private string finDetailSearch = "";
     private readonly PagerState finDetailPager = new() { PageSize = 20 };
     private FinancialIncomeStatementVm finStatement = new(
-        [DateTime.Today.Year], DateTime.Today.Year, null, "ACTIVE_MONTHS",
+        [DateTime.Today.Year], DateTime.Today.Year, DateTime.Today.Month, "SINGLE_MONTH",
         "Chi nhánh Hồ Chí Minh", "", [], [], []);
 
     private bool IsFinPrevMonthSelected
