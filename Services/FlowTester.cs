@@ -2495,7 +2495,18 @@ public static class FlowTester
                 Assert(GetLineVal(finalStmt, "EXP_TRON_NHAP") >= 500 && GetLineVal(finalStmt, "EXP_TRON_BAN") >= 300, "Chênh lệch làm tròn nhập/bán (Chi) phải nhảy đúng dòng.");
                 Assert(GetLineVal(finalStmt, "8.2") >= 200 && GetLineVal(finalStmt, "8.3") >= 400, "Chênh lệch làm tròn nhập/bán (Thu) phải nhảy đúng dòng 8.2 & 8.3.");
 
-                return "Đủ 100% luồng BCTC: Trả hàng bán TH7 (2.2, -4, 8.1 chống double) · Xuất hủy XH7 & Kiểm kê hao hụt · Thuê xe · Voucher/ĐTGH/Điểm/Làm tròn · Đã bỏ dòng trùng Chi trả lương NV.";
+                // 5. Kiểm tra Sổ Đối soát Nhà cung cấp theo Tháng (GetSupplierReportLedger cho Dialog toàn màn hình trên /reports)
+                var supLed = db.GetSupplierReportLedger(supplierId);
+                Assert(supLed is not null && supLed.Months.Count >= 1 && supLed.AllPayables.Count >= 1,
+                    "GetSupplierReportLedger phải trả về đầy đủ danh sách kỳ tháng và chứng từ phải trả của Nhà cung cấp.");
+                Assert(supLed!.TotalPayableVnd == supLed.Months.Sum(m => m.IncurredTotalVnd)
+                    && supLed.TotalPaidDebtVnd == supLed.Months.Sum(m => m.PaidForDebtInMonthVnd)
+                    && supLed.TotalRemainingDebtVnd == supLed.TotalPayableVnd - supLed.TotalPaidDebtVnd
+                    && supLed.Months[0].ClosingCumulativeDebtVnd == supLed.TotalRemainingDebtVnd
+                    && supLed.AllPayables.All(p => p.Settlements.Sum(s => s.AmountVnd) == p.PaidVnd),
+                    $"Đối soát NCC theo tháng phải cân đối 100%: Phải trả={supLed.TotalPayableVnd:N0}, Đã chi={supLed.TotalPaidDebtVnd:N0}, Dư nợ={supLed.TotalRemainingDebtVnd:N0}.");
+
+                return "Đủ 100% luồng BCTC & Đối soát NCC theo tháng: Trả hàng TH7 · Xuất hủy XH7 · Thuê xe · Voucher/ĐTGH/Điểm/Làm tròn · Dialog NCC cân đối chuẩn xác.";
             });
         }
         finally

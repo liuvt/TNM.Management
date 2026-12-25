@@ -179,6 +179,97 @@ public record StockWriteOffVm(
     public string OccurredAtDisplay => VnDateTimeHelper.FormatDisplay(OccurredAt, false);
     public string SourceDisplay => SourceType == "STOCK_COUNT" ? "Kiểm kê hao hụt kho" : "Phiếu xuất hủy hàng hỏng";
 }
+
+public record SupplierPayableAllocationVm(
+    long PaymentId,
+    string PaymentNo,
+    string PaidAt,
+    string PaidAtDisplay,
+    string PaidPeriodKey,
+    string PaidPeriodLabel,
+    string Method,
+    string MethodLabel,
+    long AmountVnd,
+    string CategoryName,
+    string Notes,
+    string ItemKind);
+
+public record SupplierPayableDocVm(
+    long InvoiceId,
+    string InvoiceNo,
+    string PayableKindCode,
+    string PayableKindLabel,
+    string IssuedAt,
+    string IssuedAtDisplay,
+    string PeriodKey,
+    string PeriodLabel,
+    string DueAtDisplay,
+    string RefOrderCode,
+    long TotalVnd,
+    long PaidVnd,
+    long BalanceVnd,
+    string Status,
+    bool IsLocked,
+    string ItemSummary,
+    string Notes,
+    List<InvoiceLineVm> Lines,
+    List<SupplierPayableAllocationVm> Settlements);
+
+public record SupplierPaymentEntryVm(
+    long PaymentId,
+    string PaymentNo,
+    string PaidAt,
+    string PaidAtDisplay,
+    string PeriodKey,
+    string PeriodLabel,
+    string Method,
+    string MethodLabel,
+    long AmountVnd,
+    string PaymentSourceKind,
+    long? ForInvoiceId,
+    string ForInvoiceNo,
+    string ForInvoicePeriodLabel,
+    string ForPayableKindLabel,
+    string CategoryName,
+    string Notes);
+
+public record SupplierMonthlyLedgerVm(
+    string PeriodKey,
+    string PeriodLabel,
+    long OpeningDebtVnd,
+    long IncurredPurchaseVnd,
+    long IncurredServiceCostVnd,
+    long IncurredTotalVnd,
+    long PaidForDebtInMonthVnd,
+    long DirectExpenseInMonthVnd,
+    long ClosingCumulativeDebtVnd,
+    long UnpaidOfThisMonthDocsVnd,
+    List<SupplierPayableDocVm> PayablesInMonth,
+    List<SupplierPaymentEntryVm> PaymentsInMonth);
+
+public record SupplierLedgerDetailVm(
+    long SupplierId,
+    string SupplierCode,
+    string SupplierName,
+    string GroupName,
+    string Phone,
+    string TaxCode,
+    string Address,
+    string BankName,
+    string BankAccountHolder,
+    string BankAccountNumber,
+    long TotalPayableVnd,
+    long TotalPurchaseVnd,
+    long TotalRenewalAndPartnerVnd,
+    long TotalPaidDebtVnd,
+    long TotalDirectOutVnd,
+    long TotalRemainingDebtVnd,
+    long PaidCashVnd,
+    long PaidBankVnd,
+    long PaidOffsetOrSettleVnd,
+    List<SupplierMonthlyLedgerVm> Months,
+    List<SupplierPayableDocVm> AllPayables,
+    List<SupplierPaymentEntryVm> AllPayments);
 public record ProductVm(long Id, string Sku, string Name, string Group, long Cost, long Renewal,
     long Installation, int WarrantyMonths, bool IsSerialized, long StockInHand = 0, string Kind = "GOODS");
 public record CustomerVm(long Id, string Code, string Name, string Group, string Source, string Phone, string Address = "", string RepresentativeName = "", long? SellerId = null)

@@ -10682,4 +10682,450 @@ public sealed class DemoDb
             ActorId = prevActor;
         }
     }
+
+    public SupplierLedgerDetailVm? GetSupplierReportLedger(long supplierId)
+    {
+        if (supplierId <= 0) return null;
+        using var c = Open();
+
+        var sup = Query(c, @"
+            SELECT s.id,
+                   COALESCE(s.code, ''),
+                   COALESCE(s.name, ''),
+                   COALESCE(sg.name, 'Nhóm NCC Mặc định'),
+                   COALESCE(s.phone, ''),
+                   COALESCE(s.tax_code, ''),
+                   COALESCE(s.address, ''),
+                   COALESCE(s.bank_name, ''),
+                   COALESCE(s.bank_account_holder, ''),
+                   COALESCE(s.bank_account_number, '')
+            FROM suppliers s
+            LEFT JOIN supplier_groups sg ON sg.id = s.group_id
+            WHERE s.id = $sid AND s.deleted_at IS NULL",
+            r => (
+                Id: L(r, 0),
+                Code: S(r, 1),
+                Name: S(r, 2),
+                GroupName: S(r, 3),
+                Phone: S(r, 4),
+                TaxCode: S(r, 5),
+                Address: S(r, 6),
+                BankName: S(r, 7),
+                BankHolder: S(r, 8),
+                BankNumber: S(r, 9)
+            ),
+            ("$sid", supplierId)).FirstOrDefault();
+
+        if (sup.Id == 0) return null;
+
+        static (string PeriodKey, string PeriodLabel, string DisplayDt) ResolvePeriodAndDisplay(string? rawDt)
+        {
+            var dt = VnDateTimeHelper.ParseDbTimestamp(rawDt, false);
+            if (dt.HasValue)
+            {
+                return (
+                    $"{dt.Value.Year:0000}-{dt.Value.Month:00}",
+                    $"Tháng {dt.Value.Month:00}/{dt.Value.Year}",
+                    VnDateTimeHelper.FormatDisplay(rawDt, false)
+                );
+            }
+            var s = (rawDt ?? "").Trim();
+            if (s.Length >= 7 && s[4] == '-'
+                && int.TryParse(s[..4], out var y)
+                && int.TryParse(s.Substring(5, 2), out var m)
+                && y is >= 2000 and <= 2100
+                && m is >= 1 and <= 12)
+            {
+                return ($"{y:0000}-{m:00}", $"Tháng {m:00}/{y}", VnDateTimeHelper.FormatDisplay(s, false));
+            }
+            var today = VnDateTimeHelper.TodayVn;
+            return ($"{today.Year:0000}-{today.Month:00}", $"Tháng {today.Month:00}/{today.Year}", string.IsNullOrWhiteSpace(s) ? "—" : s);
+        }
+
+        static (string KindCode, string KindLabel) ClassifySupplierPayableKind(string invoiceNo)
+        {
+            var no = (invoiceNo ?? "").Trim().ToUpperInvariant();
+            if (no.StartsWith("NK-NCC", StringComparison.Ordinal) && no.Contains("-T", StringComparison.Ordinal))
+                return ("OPENING", "Công nợ đầu kỳ / Chốt kỳ trước");
+            if (no.StartsWith("GNCC-", StringComparison.Ordinal))
+                return ("RENEWAL_NCC", "Phí gia hạn dịch vụ trả NCC");
+            if (no.StartsWith("LNCC-", StringComparison.Ordinal))
+                return ("PARTNER_INSTALL", "Thiết bị Hãng / NCC đi lắp");
+            return ("PURCHASE", "Nhập kho thiết bị & hàng hóa");
+        }
+
+        // 1. Nạp toàn bộ chứng từ Phải trả Nhà cung cấp (PURCHASE / SUPPLIER)
+        var rawInvs = Query(c, @"
+            SELECT i.id,
+                   i.invoice_no,
+                   CASE
+                     WHEN length(trim(COALESCE(i.issued_at,''))) > 10 THEN replace(substr(trim(i.issued_at),1,19),'T',' ')
+                     WHEN i.created_at IS NOT NULL AND substr(datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(i.issued_at)
+                       THEN datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours')
+                     ELSE trim(COALESCE(NULLIF(i.issued_at,''), substr(COALESCE(i.created_at,''),1,10))) || ' 00:00:00'
+                   END AS resolved_issued_at,
+                   COALESCE(i.due_at, ''),
+                   COALESCE(o.code, ''),
+                   i.amount_vnd,
+                   COALESCE(i.offset_vnd, 0),
+                   COALESCE((SELECT SUM(pa.allocated_vnd) FROM payment_allocations pa WHERE pa.invoice_id = i.id AND pa.deleted_at IS NULL), 0) AS alloc_paid,
+                   i.status,
+                   COALESCE(i.is_locked, 0),
+                   COALESCE(i.notes, '')
+            FROM invoices i
+            LEFT JOIN v7_orders o ON o.id = i.v7_order_id
+            WHERE i.deleted_at IS NULL
+              AND i.status <> 'VOID'
+              AND i.invoice_type IN ('PURCHASE', 'SUPPLIER')
+              AND (
+                  i.supplier_id = $sid
+                  OR (i.supplier_id IS NULL AND (
+                      LOWER(COALESCE(i.notes,'')) LIKE '%' || LOWER($sname) || '%'
+                      OR ($scode <> '' AND LOWER(COALESCE(i.notes,'')) LIKE '%' || LOWER($scode) || '%')
+                  ))
+              )
+            ORDER BY resolved_issued_at DESC, i.id DESC",
+            r => (
+                Id: L(r, 0),
+                No: S(r, 1),
+                IssuedAt: S(r, 2),
+                DueAt: S(r, 3),
+                OrderCode: S(r, 4),
+                Total: Math.Max(0, L(r, 5)),
+                Offset: Math.Max(0, L(r, 6)),
+                AllocPaid: Math.Max(0, L(r, 7)),
+                Status: S(r, 8),
+                IsLocked: L(r, 9) == 1,
+                Notes: S(r, 10)
+            ),
+            ("$sid", sup.Id), ("$sname", sup.Name), ("$scode", sup.Code));
+
+        var invIds = rawInvs.Select(x => x.Id).ToHashSet();
+
+        // 2. Nạp dòng chi tiết sản phẩm (invoice_lines) của các chứng từ NCC này
+        var linesByInv = new Dictionary<long, List<InvoiceLineVm>>();
+        if (invIds.Count > 0)
+        {
+            var idCsv = string.Join(",", invIds);
+            var rawLines = Query(c, $@"
+                SELECT il.id, il.invoice_id, COALESCE(il.description,''), COALESCE(p.sku,''), il.quantity, il.unit_price_vnd
+                FROM invoice_lines il
+                LEFT JOIN products p ON p.id = il.product_id
+                WHERE il.deleted_at IS NULL AND il.invoice_id IN ({idCsv})
+                ORDER BY il.invoice_id, il.id",
+                r => new InvoiceLineVm(L(r, 0), L(r, 1), S(r, 2), S(r, 3), L(r, 4), L(r, 5)));
+            foreach (var ln in rawLines)
+            {
+                if (!linesByInv.TryGetValue(ln.InvoiceId, out var list))
+                {
+                    list = [];
+                    linesByInv[ln.InvoiceId] = list;
+                }
+                list.Add(ln);
+            }
+        }
+
+        // 3. Nạp toàn bộ khoản thanh toán phân bổ (payment_allocations) gắn với các chứng từ NCC này
+        var allocsByInv = new Dictionary<long, List<SupplierPayableAllocationVm>>();
+        if (invIds.Count > 0)
+        {
+            var idCsv = string.Join(",", invIds);
+            var rawAllocs = Query(c, $@"
+                SELECT pa.invoice_id,
+                       p.id,
+                       p.payment_no,
+                       CASE
+                         WHEN length(trim(COALESCE(p.paid_at,''))) > 10 THEN replace(substr(trim(p.paid_at),1,19),'T',' ')
+                         WHEN p.created_at IS NOT NULL AND substr(datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(p.paid_at)
+                           THEN datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours')
+                         ELSE trim(COALESCE(NULLIF(p.paid_at,''), substr(COALESCE(p.created_at,''),1,10))) || ' 00:00:00'
+                       END AS resolved_paid_at,
+                       p.method,
+                       pa.allocated_vnd,
+                       COALESCE(ec.name, 'Chi trả tiền hàng Nhà cung cấp'),
+                       COALESCE(p.notes, '')
+                FROM payment_allocations pa
+                JOIN payments p ON p.id = pa.payment_id AND p.deleted_at IS NULL
+                LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
+                WHERE pa.deleted_at IS NULL AND pa.invoice_id IN ({idCsv})
+                ORDER BY resolved_paid_at ASC, pa.id ASC",
+                r => (
+                    InvId: L(r, 0),
+                    PayId: L(r, 1),
+                    PayNo: S(r, 2),
+                    PaidAt: S(r, 3),
+                    Method: S(r, 4),
+                    Amt: Math.Max(0, L(r, 5)),
+                    CatName: S(r, 6),
+                    Notes: S(r, 7)
+                ));
+
+            foreach (var al in rawAllocs)
+            {
+                if (!allocsByInv.TryGetValue(al.InvId, out var list))
+                {
+                    list = [];
+                    allocsByInv[al.InvId] = list;
+                }
+                var (pKey, pLbl, pDisp) = ResolvePeriodAndDisplay(al.PaidAt);
+                list.Add(new SupplierPayableAllocationVm(
+                    PaymentId: al.PayId,
+                    PaymentNo: al.PayNo,
+                    PaidAt: al.PaidAt,
+                    PaidAtDisplay: pDisp,
+                    PaidPeriodKey: pKey,
+                    PaidPeriodLabel: pLbl,
+                    Method: al.Method,
+                    MethodLabel: al.Method == "CASH" ? "Tiền mặt" : "Ngân hàng",
+                    AmountVnd: al.Amt,
+                    CategoryName: al.CatName,
+                    Notes: al.Notes,
+                    ItemKind: "ALLOCATION"));
+            }
+        }
+
+        // 4. Dựng danh sách Chứng từ Phải trả & danh sách Bút toán Đã chi trả công nợ
+        var allPayables = new List<SupplierPayableDocVm>(rawInvs.Count);
+        var allPayments = new List<SupplierPaymentEntryVm>();
+
+        long paidCash = 0, paidBank = 0, paidOffsetOrSettle = 0;
+
+        foreach (var inv in rawInvs)
+        {
+            var (invPKey, invPLbl, invDispDt) = ResolvePeriodAndDisplay(inv.IssuedAt);
+            var (kindCode, kindLabel) = ClassifySupplierPayableKind(inv.No);
+            var invLines = linesByInv.TryGetValue(inv.Id, out var lns) ? lns : [];
+            var settlements = allocsByInv.TryGetValue(inv.Id, out var als) ? new List<SupplierPayableAllocationVm>(als) : [];
+
+            var effectivePaid = string.Equals(inv.Status, "PAID", StringComparison.OrdinalIgnoreCase)
+                ? inv.Total
+                : Math.Min(inv.Total, inv.AllocPaid + inv.Offset);
+            var balance = Math.Max(0, inv.Total - effectivePaid);
+
+            foreach (var al in settlements)
+            {
+                if (al.Method == "CASH") paidCash += al.AmountVnd;
+                else paidBank += al.AmountVnd;
+
+                allPayments.Add(new SupplierPaymentEntryVm(
+                    PaymentId: al.PaymentId,
+                    PaymentNo: al.PaymentNo,
+                    PaidAt: al.PaidAt,
+                    PaidAtDisplay: al.PaidAtDisplay,
+                    PeriodKey: al.PaidPeriodKey,
+                    PeriodLabel: al.PaidPeriodLabel,
+                    Method: al.Method,
+                    MethodLabel: al.MethodLabel,
+                    AmountVnd: al.AmountVnd,
+                    PaymentSourceKind: "ALLOCATION",
+                    ForInvoiceId: inv.Id,
+                    ForInvoiceNo: inv.No,
+                    ForInvoicePeriodLabel: invPLbl,
+                    ForPayableKindLabel: kindLabel,
+                    CategoryName: al.CategoryName,
+                    Notes: al.Notes));
+            }
+
+            if (inv.Offset > 0)
+            {
+                paidOffsetOrSettle += inv.Offset;
+                settlements.Add(new SupplierPayableAllocationVm(
+                    0, "CẤN TRỪ", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "OFFSET", "Cấn trừ trực tiếp", inv.Offset, "Cấn trừ công nợ trực tiếp", inv.Notes, "OFFSET"));
+                allPayments.Add(new SupplierPaymentEntryVm(
+                    0, "CẤN TRỪ", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "OFFSET", "Cấn trừ trực tiếp", inv.Offset, "OFFSET",
+                    inv.Id, inv.No, invPLbl, kindLabel, "Cấn trừ trực tiếp trên chứng từ", inv.Notes));
+            }
+
+            var zeroSettled = string.Equals(inv.Status, "PAID", StringComparison.OrdinalIgnoreCase)
+                ? Math.Max(0, inv.Total - inv.AllocPaid - inv.Offset)
+                : 0L;
+            if (zeroSettled > 0)
+            {
+                paidOffsetOrSettle += zeroSettled;
+                settlements.Add(new SupplierPayableAllocationVm(
+                    0, "CHỐT = 0", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "SETTLE", "Chốt tất toán = 0", zeroSettled, "Tất toán nhanh đưa dư nợ về 0 ₫", inv.Notes, "ZERO_SETTLE"));
+                allPayments.Add(new SupplierPaymentEntryVm(
+                    0, "CHỐT = 0", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "SETTLE", "Chốt tất toán = 0", zeroSettled, "ZERO_SETTLE",
+                    inv.Id, inv.No, invPLbl, kindLabel, "Chốt tất toán công nợ = 0 ₫", inv.Notes));
+            }
+
+            var itemSummary = invLines.Count > 0
+                ? string.Join(" · ", invLines.Take(4).Select(l =>
+                    $"{(string.IsNullOrWhiteSpace(l.ProductSku) ? "" : $"[{l.ProductSku}] ")}{l.Description} (SL: {l.Quantity:N0} × {l.UnitPrice:N0} ₫)"))
+                  + (invLines.Count > 4 ? $" (+{invLines.Count - 4} dòng khác)" : "")
+                : inv.Notes;
+
+            allPayables.Add(new SupplierPayableDocVm(
+                InvoiceId: inv.Id,
+                InvoiceNo: inv.No,
+                PayableKindCode: kindCode,
+                PayableKindLabel: kindLabel,
+                IssuedAt: inv.IssuedAt,
+                IssuedAtDisplay: invDispDt,
+                PeriodKey: invPKey,
+                PeriodLabel: invPLbl,
+                DueAtDisplay: VnDateTimeHelper.FormatDateOnly(inv.DueAt),
+                RefOrderCode: inv.OrderCode,
+                TotalVnd: inv.Total,
+                PaidVnd: effectivePaid,
+                BalanceVnd: balance,
+                Status: inv.Status,
+                IsLocked: inv.IsLocked,
+                ItemSummary: itemSummary,
+                Notes: inv.Notes,
+                Lines: invLines,
+                Settlements: settlements));
+        }
+
+        // 5. Bổ sung các Phiếu Chi trực tiếp cho Nhà cung cấp (không gắn phân bổ công nợ hóa đơn, nếu có)
+        var directOutPays = Query(c, @"
+            SELECT p.id,
+                   p.payment_no,
+                   CASE
+                     WHEN length(trim(COALESCE(p.paid_at,''))) > 10 THEN replace(substr(trim(p.paid_at),1,19),'T',' ')
+                     WHEN p.created_at IS NOT NULL AND substr(datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(p.paid_at)
+                       THEN datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours')
+                     ELSE trim(COALESCE(NULLIF(p.paid_at,''), substr(COALESCE(p.created_at,''),1,10))) || ' 00:00:00'
+                   END AS resolved_paid_at,
+                   p.method,
+                   p.amount_vnd,
+                   COALESCE(ec.name, 'Chi trực tiếp Nhà cung cấp'),
+                   COALESCE(p.reference_doc, ''),
+                   COALESCE(p.notes, '')
+            FROM payments p
+            LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
+            WHERE p.deleted_at IS NULL
+              AND p.direction = 'OUT'
+              AND p.supplier_id = $sid
+              AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.deleted_at IS NULL)
+            ORDER BY resolved_paid_at DESC, p.id DESC",
+            r => (
+                PayId: L(r, 0),
+                PayNo: S(r, 1),
+                PaidAt: S(r, 2),
+                Method: S(r, 3),
+                Amt: Math.Max(0, L(r, 4)),
+                CatName: S(r, 5),
+                RefDoc: S(r, 6),
+                Notes: S(r, 7)
+            ),
+            ("$sid", sup.Id));
+
+        long totalDirectOut = 0;
+        foreach (var dp in directOutPays)
+        {
+            totalDirectOut += dp.Amt;
+            var (pKey, pLbl, pDisp) = ResolvePeriodAndDisplay(dp.PaidAt);
+            allPayments.Add(new SupplierPaymentEntryVm(
+                PaymentId: dp.PayId,
+                PaymentNo: dp.PayNo,
+                PaidAt: dp.PaidAt,
+                PaidAtDisplay: pDisp,
+                PeriodKey: pKey,
+                PeriodLabel: pLbl,
+                Method: dp.Method,
+                MethodLabel: dp.Method == "CASH" ? "Tiền mặt" : "Ngân hàng",
+                AmountVnd: dp.Amt,
+                PaymentSourceKind: "DIRECT_OUT",
+                ForInvoiceId: null,
+                ForInvoiceNo: string.IsNullOrWhiteSpace(dp.RefDoc) ? "Chi trực tiếp (Ngoài công nợ)" : dp.RefDoc,
+                ForInvoicePeriodLabel: pLbl,
+                ForPayableKindLabel: "Chi trực tiếp ngoài công nợ",
+                CategoryName: dp.CatName,
+                Notes: dp.Notes));
+        }
+
+        allPayments = allPayments
+            .OrderByDescending(x => x.PeriodKey)
+            .ThenByDescending(x => x.PaidAt)
+            .ThenByDescending(x => x.PaymentId)
+            .ToList();
+
+        // 6. Tổng hợp dòng chảy theo từng Tháng (Cũ -> Mới để tính Dư nợ đầu tháng & Dư nợ lũy kế cuối tháng chuẩn xác, sau đó đảo Mới -> Cũ để hiển thị)
+        var allMonthKeys = allPayables.Select(x => x.PeriodKey)
+            .Concat(allPayments.Select(x => x.PeriodKey))
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var monthlyChrono = new List<SupplierMonthlyLedgerVm>(allMonthKeys.Count);
+        long runningDebt = 0;
+        foreach (var mKey in allMonthKeys)
+        {
+            var mPayables = allPayables
+                .Where(x => string.Equals(x.PeriodKey, mKey, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => x.IssuedAt)
+                .ThenByDescending(x => x.InvoiceId)
+                .ToList();
+            var mPayments = allPayments
+                .Where(x => string.Equals(x.PeriodKey, mKey, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var mLabel = mPayables.FirstOrDefault()?.PeriodLabel
+                      ?? mPayments.FirstOrDefault()?.PeriodLabel
+                      ?? (mKey.Length >= 7 ? $"Tháng {mKey.Substring(5, 2)}/{mKey[..4]}" : mKey);
+
+            var opening = runningDebt;
+            var incService = mPayables.Where(x => x.PayableKindCode is "RENEWAL_NCC" or "PARTNER_INSTALL").Sum(x => x.TotalVnd);
+            var incTotal = mPayables.Sum(x => x.TotalVnd);
+            var incPurchase = Math.Max(0, incTotal - incService);
+            var paidDebtInMonth = mPayments.Where(x => x.PaymentSourceKind != "DIRECT_OUT").Sum(x => x.AmountVnd);
+            var directExpInMonth = mPayments.Where(x => x.PaymentSourceKind == "DIRECT_OUT").Sum(x => x.AmountVnd);
+            var closing = opening + incTotal - paidDebtInMonth;
+            var unpaidThisMonthDocs = mPayables.Sum(x => x.BalanceVnd);
+
+            monthlyChrono.Add(new SupplierMonthlyLedgerVm(
+                PeriodKey: mKey,
+                PeriodLabel: mLabel,
+                OpeningDebtVnd: opening,
+                IncurredPurchaseVnd: incPurchase,
+                IncurredServiceCostVnd: incService,
+                IncurredTotalVnd: incTotal,
+                PaidForDebtInMonthVnd: paidDebtInMonth,
+                DirectExpenseInMonthVnd: directExpInMonth,
+                ClosingCumulativeDebtVnd: closing,
+                UnpaidOfThisMonthDocsVnd: unpaidThisMonthDocs,
+                PayablesInMonth: mPayables,
+                PaymentsInMonth: mPayments));
+
+            runningDebt = closing;
+        }
+
+        monthlyChrono.Reverse();
+
+        var totPayable = allPayables.Sum(x => x.TotalVnd);
+        var totRenPartner = allPayables.Where(x => x.PayableKindCode is "RENEWAL_NCC" or "PARTNER_INSTALL").Sum(x => x.TotalVnd);
+        var totPurch = Math.Max(0, totPayable - totRenPartner);
+        var totPaidDebt = allPayables.Sum(x => x.PaidVnd);
+        var totRemain = allPayables.Sum(x => x.BalanceVnd);
+
+        return new SupplierLedgerDetailVm(
+            SupplierId: sup.Id,
+            SupplierCode: sup.Code,
+            SupplierName: sup.Name,
+            GroupName: sup.GroupName,
+            Phone: sup.Phone,
+            TaxCode: sup.TaxCode,
+            Address: sup.Address,
+            BankName: sup.BankName,
+            BankAccountHolder: sup.BankHolder,
+            BankAccountNumber: sup.BankNumber,
+            TotalPayableVnd: totPayable,
+            TotalPurchaseVnd: totPurch,
+            TotalRenewalAndPartnerVnd: totRenPartner,
+            TotalPaidDebtVnd: totPaidDebt,
+            TotalDirectOutVnd: totalDirectOut,
+            TotalRemainingDebtVnd: totRemain,
+            PaidCashVnd: paidCash,
+            PaidBankVnd: paidBank,
+            PaidOffsetOrSettleVnd: paidOffsetOrSettle,
+            Months: monthlyChrono,
+            AllPayables: allPayables,
+            AllPayments: allPayments);
+    }
 }
