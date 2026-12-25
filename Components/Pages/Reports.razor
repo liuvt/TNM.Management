@@ -9,31 +9,50 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-<PageTitle>Trung tâm Báo cáo Tổng hợp · TNM.Management</PageTitle>
+<PageTitle>Báo cáo Tổng hợp · TNM.Management</PageTitle>
 
-<div class="page-head">
+<div class="page-head" style="margin-bottom:12px">
     <div>
-        <div class="eyebrow">TÀI CHÍNH &amp; ĐIỀU HÀNH · TRUNG TÂM BÁO CÁO TỔNG HỢP ERP</div>
-        <h1>Trung tâm Báo cáo &amp; Xuất dữ liệu chuẩn Excel</h1>
-        <p>Hệ thống báo cáo tổng hợp phân tầng theo đúng luồng nghiệp vụ thực tế. Mọi tệp báo cáo tải xuống đều chuẩn hóa định dạng <strong>Excel (.xlsx)</strong> gồm 2 trang tính: <strong>Sheet &ldquo;Tổng&rdquo;</strong> và <strong>Sheet &ldquo;Chi tiết&rdquo;</strong>.</p>
+        <div class="eyebrow">TÀI CHÍNH &amp; ĐIỀU HÀNH · BÁO CÁO TỔNG HỢP</div>
+        <div class="page-title-with-help">
+            <h1 style="margin:0">Báo cáo Tổng hợp</h1>
+            <button type="button"
+                    class="help-icon-btn"
+                    data-confirm="none"
+                    title="Trung tâm Báo cáo & Xuất dữ liệu chuẩn Excel — Hệ thống báo cáo tổng hợp phân tầng theo đúng luồng nghiệp vụ thực tế. Mọi tệp báo cáo tải xuống đều chuẩn hóa định dạng Excel (.xlsx) gồm 2 trang tính: Sheet “Tổng” và Sheet “Chi tiết”."
+                    aria-label="Thông tin Báo cáo Tổng hợp"
+                    @onclick="() => showReportsHelp = true">
+                <AppIcon Name="help" Size="17" />
+            </button>
+        </div>
     </div>
-    <div class="button-group">
-        <button type="button" class="btn secondary" data-confirm="none" @onclick="ReloadAllData">↻ Làm mới dữ liệu</button>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn secondary" data-confirm="none" @onclick="ReloadAllData">↻ Làm mới</button>
         @if (canViewLog)
         {
-            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log hệ thống</button>
+            <button type="button" class="btn secondary" data-confirm="none" @onclick="() => showLogModal = true">📋 Xem log</button>
+        }
+        @if (!string.IsNullOrWhiteSpace(activeModule))
+        {
+            <button type="button"
+                    class="btn"
+                    style="background:#0f766e;border-color:#0f766e;font-weight:750"
+                    data-confirm="none"
+                    @onclick="ExportActiveModuleTwoSheetExcel">
+                📥 Xuất Báo cáo
+            </button>
         }
     </div>
 </div>
 
 @if (!string.IsNullOrWhiteSpace(feedback))
 {
-    <div class="feedback" style="margin-bottom:14px;padding:10px 14px;border-radius:10px;background:@(feedback.StartsWith("Lỗi:") ? "#fef2f2" : "#ecfdf5");border:1px solid @(feedback.StartsWith("Lỗi:") ? "#fecaca" : "#86efac");color:@(feedback.StartsWith("Lỗi:") ? "#b91c1c" : "#065f46");font-weight:700">
+    <div class="feedback" style="margin-bottom:12px;padding:9px 14px;border-radius:10px;background:@(feedback.StartsWith("Lỗi:") ? "#fef2f2" : "#ecfdf5");border:1px solid @(feedback.StartsWith("Lỗi:") ? "#fecaca" : "#86efac");color:@(feedback.StartsWith("Lỗi:") ? "#b91c1c" : "#065f46");font-weight:700;font-size:13px">
         @feedback
     </div>
 }
 
-@* ==================== THANH ĐIỀU HƯỚNG 7 PHÂN HỆ BÁO CÁO CHUẨN ERP ==================== *@
+@* ==================== THANH ĐIỀU HƯỚNG 7 PHÂN HỆ BÁO CÁO GỌN CHUYÊN NGHIỆP ==================== *@
 <section class="rpt-hub-nav" aria-label="Điều hướng phân hệ báo cáo">
     @if (canCustomersView)
     {
@@ -42,11 +61,10 @@
                 data-confirm="none"
                 @onclick='() => SelectModule("CUSTOMERS")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">01 · DANH MỤC ĐẦU RA</span>
-                <span class="rpt-mod-badge">@FilteredCustomers.Count / @allCustomers.Count KH</span>
+                <span class="rpt-mod-step">01</span>
+                <span class="rpt-mod-badge">@FilteredCustomers.Count KH</span>
             </div>
             <div class="rpt-mod-title">👥 Khách hàng &amp; Đại lý</div>
-            <div class="rpt-mod-desc">Nhóm cha/con, người đại diện, NVBH phụ trách, số xe &amp; dư nợ phải thu</div>
         </button>
     }
     @if (canSuppliersView)
@@ -56,11 +74,10 @@
                 data-confirm="none"
                 @onclick='() => SelectModule("SUPPLIERS")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">02 · DANH MỤC ĐẦU VÀO</span>
-                <span class="rpt-mod-badge">@FilteredSuppliers.Count / @allSuppliers.Count NCC</span>
+                <span class="rpt-mod-step">02</span>
+                <span class="rpt-mod-badge">@FilteredSuppliers.Count NCC</span>
             </div>
             <div class="rpt-mod-title">🏭 Nhà cung cấp</div>
-            <div class="rpt-mod-desc">Nhóm NCC, MST, tài khoản ngân hàng, phát sinh nhập kho &amp; dư nợ phải trả</div>
         </button>
     }
     @if (canInventoryView)
@@ -70,11 +87,10 @@
                 data-confirm="none"
                 @onclick='() => SelectModule("INVENTORY")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">03 · KHO VẬN &amp; HÀNG HÓA</span>
+                <span class="rpt-mod-step">03</span>
                 <span class="rpt-mod-badge">@FilteredInventorySummaryRows.Sum(x => x.InStockQty).ToString("N0") tồn</span>
             </div>
             <div class="rpt-mod-title">📦 Tồn kho &amp; Sản phẩm</div>
-            <div class="rpt-mod-desc">Tồn khả dụng, đang ký gửi / KT giữ, đã lắp đặt &amp; chi tiết IMEI / vị trí</div>
         </button>
     }
     @if (canOrdersView)
@@ -84,11 +100,10 @@
                 data-confirm="none"
                 @onclick='() => SelectModule("ORDERS")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">04 · KINH DOANH &amp; ĐIỀU PHỐI</span>
+                <span class="rpt-mod-step">04</span>
                 <span class="rpt-mod-badge">@FilteredOrders.Count đơn</span>
             </div>
             <div class="rpt-mod-title">🧾 Đơn hàng &amp; Doanh thu</div>
-            <div class="rpt-mod-desc">Lắp đặt (SO7) · Thương mại (TM7) · Gia hạn (GH7) · Ký gửi (KG7)</div>
         </button>
     }
     @if (canDevicesView)
@@ -98,11 +113,10 @@
                 data-confirm="none"
                 @onclick='() => SelectModule("DEVICES")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">05 · VẬN HÀNH &amp; CSKH</span>
-                <span class="rpt-mod-badge">@FilteredDevices.Count / @allDevices.Count xe</span>
+                <span class="rpt-mod-step">05</span>
+                <span class="rpt-mod-badge">@FilteredDevices.Count xe</span>
             </div>
             <div class="rpt-mod-title">🚗 Thiết bị &amp; Gia hạn</div>
-            <div class="rpt-mod-desc">Hồ sơ xe, cảnh báo hết hạn &amp; Mẫu thông báo gia hạn gửi Đối tác (có Logo)</div>
         </button>
     }
     @if (canFinanceView)
@@ -112,22 +126,20 @@
                 data-confirm="none"
                 @onclick='() => SelectModule("DEBT")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">06 · KẾ TOÁN CÔNG NỢ</span>
-                <span class="rpt-mod-badge">@FilteredInvoices.Count chứng từ</span>
+                <span class="rpt-mod-step">06</span>
+                <span class="rpt-mod-badge">@FilteredInvoices.Count CT</span>
             </div>
             <div class="rpt-mod-title">💰 Công nợ Phải thu / Trả</div>
-            <div class="rpt-mod-desc">Nợ đầu kỳ chuyển sang · Phát sinh · Đã thu/chi · Dư nợ cuối kỳ theo đối tác</div>
         </button>
         <button type="button"
                 class="rpt-mod-card @(activeModule == "CASHBOOK" ? "active" : "")"
                 data-confirm="none"
                 @onclick='() => SelectModule("CASHBOOK")'>
             <div class="rpt-mod-top">
-                <span class="rpt-mod-step">07 · NGÂN QUỸ &amp; HOA HỒNG</span>
-                <span class="rpt-mod-badge">@FilteredPayments.Count phiếu GD</span>
+                <span class="rpt-mod-step">07</span>
+                <span class="rpt-mod-badge">@FilteredPayments.Count phiếu</span>
             </div>
-            <div class="rpt-mod-title">🏦 Sổ quỹ Thu/Chi &amp; Hoa hồng</div>
-            <div class="rpt-mod-desc">Cân đối Quỹ Tiền mặt &amp; Ngân hàng, hạng mục Thu/Chi &amp; Hoa hồng NVBH</div>
+            <div class="rpt-mod-title">🏦 Sổ quỹ &amp; Hoa hồng</div>
         </button>
     }
 </section>
@@ -135,24 +147,24 @@
 @if (string.IsNullOrWhiteSpace(activeModule))
 {
     <section class="panel" style="text-align:center;padding:32px">
-        <p class="muted">Tài khoản hiện tại chưa được cấp quyền xem phân hệ dữ liệu chi tiết nào trong Trung tâm Báo cáo.</p>
+        <p class="muted">Tài khoản hiện tại chưa được cấp quyền xem phân hệ dữ liệu nào trong Báo cáo Tổng hợp.</p>
     </section>
 }
 else
 {
-    @* ==================== THANH CHẾ ĐỘ XEM (SHEET TỔNG + SHEET CHI TIẾT) & NÚT XUẤT EXCEL ==================== *@
+    @* ==================== THANH CHẾ ĐỘ XEM (CHI TIẾT · TỔNG · TỔNG & CHI TIẾT) & NÚT XUẤT BÁO CÁO ==================== *@
     <section class="rpt-toolbar">
         <div class="rpt-toolbar-left">
             <span class="rpt-active-pill">@ActiveModuleBadgeTitle</span>
             <div class="rpt-view-switch" role="tablist" aria-label="Chế độ xem bảng báo cáo">
-                <button type="button" class="rpt-view-btn @(sheetViewMode == "BOTH" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "BOTH"'>
-                    📊 Hiển thị cả Tổng &amp; Chi tiết
+                <button type="button" class="rpt-view-btn @(sheetViewMode == "DETAIL" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "DETAIL"'>
+                    📋 Chi tiết
                 </button>
                 <button type="button" class="rpt-view-btn @(sheetViewMode == "SUMMARY" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "SUMMARY"'>
-                    📑 Chỉ xem Sheet &ldquo;Tổng&rdquo;
+                    📑 Tổng
                 </button>
-                <button type="button" class="rpt-view-btn @(sheetViewMode == "DETAIL" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "DETAIL"'>
-                    📋 Chỉ xem Sheet &ldquo;Chi tiết&rdquo;
+                <button type="button" class="rpt-view-btn @(sheetViewMode == "BOTH" ? "active" : "")" data-confirm="none" @onclick='() => sheetViewMode = "BOTH"'>
+                    📊 Tổng &amp; Chi tiết
                 </button>
             </div>
         </div>
@@ -164,15 +176,15 @@ else
                         style="border-color:#0f766e;color:#0f766e;font-weight:700"
                         data-confirm="none"
                         @onclick="ExportPartnerExpiryNoticeExcel">
-                    📨 Xuất Mẫu Thông báo Đối tác (Có Logo · @FilteredDevices.Count xe)
+                    📨 Xuất Mẫu Đối tác (@FilteredDevices.Count xe)
                 </button>
             }
             <button type="button"
                     class="btn"
-                    style="background:#0f766e;border-color:#0f766e;font-weight:700"
+                    style="background:#0f766e;border-color:#0f766e;font-weight:750"
                     data-confirm="none"
                     @onclick="ExportActiveModuleTwoSheetExcel">
-                📥 Xuất Excel Báo cáo (Sheet &ldquo;Tổng&rdquo; + &ldquo;Chi tiết&rdquo;)
+                📥 Xuất Báo cáo
             </button>
         </div>
     </section>
@@ -193,7 +205,7 @@ else
 
         <section class="panel rpt-filter-panel">
             <div class="rpt-filter-grid">
-                <label>Nhóm Khách hàng / Đại lý
+                <label><span>Nhóm Khách hàng / Đại lý</span>
                     <select @bind="custGroupFilter" @bind:after="() => customerPager.Reset()">
                         <option value="0">— Tất cả nhóm khách hàng —</option>
                         @foreach (var g in customerGroupChoices)
@@ -202,7 +214,7 @@ else
                         }
                     </select>
                 </label>
-                <label>NV bán hàng phụ trách
+                <label><span>NV bán hàng phụ trách</span>
                     <select @bind="custSellerFilter" @bind:after="() => customerPager.Reset()">
                         <option value="0">— Tất cả NV bán hàng —</option>
                         @foreach (var s in sellerChoices)
@@ -211,7 +223,7 @@ else
                         }
                     </select>
                 </label>
-                <label>Tình trạng hoạt động &amp; công nợ
+                <label><span>Tình trạng hoạt động &amp; công nợ</span>
                     <select @bind="custDebtFilter" @bind:after="() => customerPager.Reset()">
                         <option value="ALL">Tất cả khách hàng (@allCustomers.Count)</option>
                         <option value="HAS_DEBT">Đang còn dư nợ phải thu (&gt; 0 ₫)</option>
@@ -219,24 +231,40 @@ else
                         <option value="HAS_DEVICES">Đang quản lý thiết bị / xe (&gt; 0 xe)</option>
                     </select>
                 </label>
-                <label>Tìm kiếm nhanh (Mã KH / Tên / Đại diện / SĐT / Địa chỉ)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="custSearch" @bind:event="oninput" @bind:after="() => customerPager.Reset()" placeholder="Nhập tên HTX, mã KH, SĐT..." />
+                <label><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="custSearch" @bind:event="oninput" @bind:after="() => customerPager.Reset()" placeholder="Mã KH, tên HTX, đại diện, SĐT..." />
                         @if (custGroupFilter > 0 || custSellerFilter > 0 || custDebtFilter != "ALL" || !string.IsNullOrWhiteSpace(custSearch))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetCustomerFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetCustomerFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card"><span>Khách hàng / Đại lý lọc</span><strong>@custRows.Count.ToString("N0")</strong><small>Trên tổng @allCustomers.Count hồ sơ KH</small></div>
-                <div class="card"><span>Tổng xe / Thiết bị quản lý</span><strong>@totDevices.ToString("N0")</strong><small>@totOrders.ToString("N0") đơn hàng đã hoàn thành</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">KHÁCH HÀNG / ĐẠI LÝ</span>
+                    <strong class="rpt-kpi-val">@custRows.Count.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Trên tổng @allCustomers.Count hồ sơ</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">THIẾT BỊ / XE QUẢN LÝ</span>
+                    <strong class="rpt-kpi-val" style="color:#0369a1">@totDevices.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">@totOrders.ToString("N0") đơn đã hoàn thành</small>
+                </div>
                 @if (canCustomerDebtNumbers)
                 {
-                    <div class="card"><span>Tổng phát sinh phải thu</span><strong>@Money(totIncurred)</strong><small>Đã thu: @Money(totPaid)</small></div>
-                    <div class="card accent"><span>Dư nợ phải thu còn lại</span><strong style="color:@(totDebt > 0 ? "#b91c1c" : "#15803d")">@Money(totDebt)</strong><small>@custRows.Count(x => x.RemainingVnd > 0) KH đang còn nợ</small></div>
+                    <div class="rpt-kpi-card">
+                        <span class="rpt-kpi-lbl">TỔNG PHÁT SINH PHẢI THU</span>
+                        <strong class="rpt-kpi-val">@Money(totIncurred)</strong>
+                        <small class="rpt-kpi-sub">Đã thu: @Money(totPaid)</small>
+                    </div>
+                    <div class="rpt-kpi-card accent">
+                        <span class="rpt-kpi-lbl">DƯ NỢ PHẢI THU CÒN LẠI</span>
+                        <strong class="rpt-kpi-val" style="color:@(totDebt > 0 ? "#b91c1c" : "#15803d")">@Money(totDebt)</strong>
+                        <small class="rpt-kpi-sub">@custRows.Count(x => x.RemainingVnd > 0) KH đang còn nợ</small>
+                    </div>
                 }
             </div>
         </section>
@@ -245,11 +273,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp Khách hàng theo Nhóm giá (@custGroups.Count nhóm)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp Khách hàng theo Nhóm giá (@custGroups.Count nhóm)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -319,11 +346,11 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Danh sách Chi tiết Khách hàng &amp; Đại lý (@totalCustCount dòng)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Danh sách Khách hàng &amp; Đại lý (@totalCustCount dòng)</h3>
                     </div>
-                    <a class="btn secondary btn-sm" href="/catalog/customers">↗ Mở Danh mục Khách hàng</a>
+                    <a class="btn secondary btn-sm" href="/catalog/customers">↗ Danh mục Khách hàng</a>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -405,7 +432,7 @@ else
 
         <section class="panel rpt-filter-panel">
             <div class="rpt-filter-grid">
-                <label>Nhóm Nhà cung cấp
+                <label><span>Nhóm Nhà cung cấp</span>
                     <select @bind="supGroupFilter" @bind:after="() => supplierPager.Reset()">
                         <option value="0">— Tất cả nhóm NCC —</option>
                         @foreach (var sg in supplierGroups)
@@ -414,7 +441,7 @@ else
                         }
                     </select>
                 </label>
-                <label>Tình trạng công nợ &amp; thanh toán
+                <label><span>Tình trạng công nợ &amp; thanh toán</span>
                     <select @bind="supDebtFilter" @bind:after="() => supplierPager.Reset()">
                         <option value="ALL">Tất cả Nhà cung cấp (@allSuppliers.Count)</option>
                         <option value="HAS_DEBT">Đang còn nợ phải trả (&gt; 0 ₫)</option>
@@ -422,24 +449,40 @@ else
                         <option value="HAS_BANK">Đã khai báo Tài khoản Ngân hàng</option>
                     </select>
                 </label>
-                <label style="grid-column:span 2">Tìm kiếm nhanh (Mã NCC / Tên NCC / MST / SĐT / Số tài khoản NH)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="supSearch" @bind:event="oninput" @bind:after="() => supplierPager.Reset()" placeholder="Nhập tên NCC, mã số thuế, ngân hàng, số TK..." />
+                <label class="rpt-col-span-2"><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="supSearch" @bind:event="oninput" @bind:after="() => supplierPager.Reset()" placeholder="Mã/tên NCC, mã số thuế, ngân hàng, số TK..." />
                         @if (supGroupFilter > 0 || supDebtFilter != "ALL" || !string.IsNullOrWhiteSpace(supSearch))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetSupplierFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetSupplierFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card"><span>Đơn vị Nhà cung cấp</span><strong>@supRows.Count.ToString("N0")</strong><small>@supRows.Count(x => !string.IsNullOrWhiteSpace(x.Supplier.BankAccountNumber)) đơn vị có TK ngân hàng</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">ĐƠN VỊ NHÀ CUNG CẤP</span>
+                    <strong class="rpt-kpi-val">@supRows.Count.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">@supRows.Count(x => !string.IsNullOrWhiteSpace(x.Supplier.BankAccountNumber)) đơn vị có TK ngân hàng</small>
+                </div>
                 @if (canSupplierDebtNumbers)
                 {
-                    <div class="card"><span>Phát sinh Nhập hàng</span><strong>@Money(totPurchase)</strong><small>Chứng từ nhập kho thiết bị / vật tư</small></div>
-                    <div class="card"><span>Phát sinh Gia hạn NCC</span><strong>@Money(totRenCost)</strong><small>Cước gia hạn dịch vụ `GNCC-`</small></div>
-                    <div class="card accent"><span>Còn nợ phải trả NCC</span><strong style="color:@(totSupRem > 0 ? "#b91c1c" : "#15803d")">@Money(totSupRem)</strong><small>Đã chi trả: @Money(totSupPaid)</small></div>
+                    <div class="rpt-kpi-card">
+                        <span class="rpt-kpi-lbl">PHÁT SINH NHẬP HÀNG</span>
+                        <strong class="rpt-kpi-val">@Money(totPurchase)</strong>
+                        <small class="rpt-kpi-sub">Nhập kho thiết bị / vật tư</small>
+                    </div>
+                    <div class="rpt-kpi-card">
+                        <span class="rpt-kpi-lbl">PHÁT SINH GIA HẠN NCC</span>
+                        <strong class="rpt-kpi-val" style="color:#0369a1">@Money(totRenCost)</strong>
+                        <small class="rpt-kpi-sub">Cước gia hạn dịch vụ GNCC</small>
+                    </div>
+                    <div class="rpt-kpi-card accent">
+                        <span class="rpt-kpi-lbl">CÒN NỢ PHẢI TRẢ NCC</span>
+                        <strong class="rpt-kpi-val" style="color:@(totSupRem > 0 ? "#b91c1c" : "#15803d")">@Money(totSupRem)</strong>
+                        <small class="rpt-kpi-sub">Đã chi trả: @Money(totSupPaid)</small>
+                    </div>
                 }
             </div>
         </section>
@@ -448,11 +491,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp Nhà cung cấp theo Nhóm (@supGroups.Count nhóm)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp Nhà cung cấp theo Nhóm (@supGroups.Count nhóm)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -525,11 +567,11 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Danh sách Chi tiết Nhà cung cấp &amp; Tài khoản Thanh toán (@totalSupCount dòng)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Danh sách Nhà cung cấp &amp; Tài khoản Thanh toán (@totalSupCount dòng)</h3>
                     </div>
-                    <a class="btn secondary btn-sm" href="/catalog/suppliers">↗ Mở Danh mục Nhà cung cấp</a>
+                    <a class="btn secondary btn-sm" href="/catalog/suppliers">↗ Danh mục Nhà cung cấp</a>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -622,7 +664,7 @@ else
 
         <section class="panel rpt-filter-panel">
             <div class="rpt-filter-grid">
-                <label>Kho hàng
+                <label><span>Kho hàng</span>
                     <select @bind="invWarehouseFilter" @bind:after="() => inventoryPager.Reset()">
                         <option value="0">— Tất cả kho hàng (@warehouses.Count kho) —</option>
                         @foreach (var w in warehouses)
@@ -631,7 +673,7 @@ else
                         }
                     </select>
                 </label>
-                <label>Nhóm sản phẩm
+                <label><span>Nhóm sản phẩm</span>
                     <select @bind="invGroupFilter" @bind:after="() => inventoryPager.Reset()">
                         <option value="0">— Tất cả nhóm sản phẩm —</option>
                         @foreach (var pg in productGroups)
@@ -640,7 +682,7 @@ else
                         }
                     </select>
                 </label>
-                <label>Phân loại &amp; Trạng thái tồn
+                <label><span>Phân loại &amp; Trạng thái tồn</span>
                     <select @bind="invStatusFilter" @bind:after="() => inventoryPager.Reset()">
                         <option value="ALL">Tất cả sản phẩm &amp; trạng thái</option>
                         <option value="IN_STOCK_ONLY">Đang còn tồn khả dụng trong kho (&gt; 0)</option>
@@ -651,22 +693,38 @@ else
                         <option value="QTY_ONLY">Chỉ vật tư quản lý theo Số lượng</option>
                     </select>
                 </label>
-                <label>Tìm kiếm (Mã SP / Tên SP / Số IMEI / Nơi giữ)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="invSearch" @bind:event="oninput" @bind:after="() => inventoryPager.Reset()" placeholder="Nhập SKU, tên thiết bị hoặc IMEI..." />
+                <label><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="invSearch" @bind:event="oninput" @bind:after="() => inventoryPager.Reset()" placeholder="Mã SP, tên thiết bị, số IMEI..." />
                         @if (invWarehouseFilter > 0 || invGroupFilter > 0 || invStatusFilter != "ALL" || !string.IsNullOrWhiteSpace(invSearch))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetInventoryFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetInventoryFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card"><span>Mã sản phẩm / Hàng hóa</span><strong>@invSums.Count.ToString("N0")</strong><small>Theo bộ lọc hiện tại</small></div>
-                <div class="card accent"><span>Tồn trong kho khả dụng</span><strong style="color:#0f766e">@totInStock.ToString("N0")</strong><small>Sẵn sàng xuất bán / điều phối lắp</small></div>
-                <div class="card"><span>Đang ký gửi / Kỹ thuật giữ</span><strong style="color:#6d28d9">@totConsigned.ToString("N0")</strong><small>Chưa nghiệm thu tính công nợ</small></div>
-                <div class="card"><span>Đã lắp đặt / Đã xuất</span><strong>@totInstalled.ToString("N0")</strong><small>@totalInvDetailCount.ToString("N0") dòng chi tiết IMEI &amp; vị trí</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">MÃ SẢN PHẨM / HÀNG HÓA</span>
+                    <strong class="rpt-kpi-val">@invSums.Count.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Theo bộ lọc hiện tại</small>
+                </div>
+                <div class="rpt-kpi-card accent">
+                    <span class="rpt-kpi-lbl">TỒN KHO KHẢ DỤNG</span>
+                    <strong class="rpt-kpi-val" style="color:#0f766e">@totInStock.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Sẵn sàng xuất bán / lắp đặt</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">KÝ GỬI / KỸ THUẬT GIỮ</span>
+                    <strong class="rpt-kpi-val" style="color:#6d28d9">@totConsigned.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Chưa nghiệm thu công nợ</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">ĐÃ LẮP ĐẶT / ĐÃ XUẤT</span>
+                    <strong class="rpt-kpi-val">@totInstalled.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">@totalInvDetailCount.ToString("N0") dòng chi tiết IMEI &amp; vị trí</small>
+                </div>
             </div>
         </section>
 
@@ -674,11 +732,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp Tồn kho &amp; Danh mục Sản phẩm (@invSums.Count mã SP)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp Tồn kho &amp; Danh mục Sản phẩm (@invSums.Count mã SP)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -742,11 +799,11 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Danh sách Chi tiết Thiết bị IMEI &amp; Vị trí Kho Số lượng (@totalInvDetailCount dòng)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Danh sách Thiết bị IMEI &amp; Vị trí Kho Số lượng (@totalInvDetailCount dòng)</h3>
                     </div>
-                    <a class="btn secondary btn-sm" href="/inventory">↗ Mở Quản lý Kho</a>
+                    <a class="btn secondary btn-sm" href="/inventory">↗ Quản lý Kho</a>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -812,7 +869,7 @@ else
 
         <section class="panel rpt-filter-panel">
             <div class="rpt-filter-grid">
-                <label>Loại đơn hàng nghiệp vụ
+                <label><span>Loại đơn hàng</span>
                     <select @bind="ordKindFilter" @bind:after="() => orderPager.Reset()">
                         <option value="ALL">Tất cả 4 loại đơn (@allOrders.Count)</option>
                         <option value="INSTALL">1/ Đơn lắp đặt (SO7)</option>
@@ -821,7 +878,7 @@ else
                         <option value="CONSIGNMENT">4/ Đơn ký gửi (KG7)</option>
                     </select>
                 </label>
-                <label>Trạng thái đơn
+                <label><span>Trạng thái đơn</span>
                     <select @bind="ordStatusFilter" @bind:after="() => orderPager.Reset()">
                         <option value="ALL">Tất cả trạng thái</option>
                         <option value="COMPLETED">Đã hoàn thành</option>
@@ -829,13 +886,13 @@ else
                         <option value="CANCELLED">Đã hủy</option>
                     </select>
                 </label>
-                <label>Từ ngày (Kích hoạt / Lập đơn)
+                <label><span>Từ ngày</span>
                     <input type="date" @bind="ordFromDate" @bind:after="() => orderPager.Reset()" />
                 </label>
-                <label>Đến hết ngày
+                <label><span>Đến hết ngày</span>
                     <input type="date" @bind="ordToDate" @bind:after="() => orderPager.Reset()" />
                 </label>
-                <label>Khách hàng / Đại lý
+                <label><span>Khách hàng / Đại lý</span>
                     <select @bind="ordCustomerFilter" @bind:after="() => orderPager.Reset()">
                         <option value="">— Tất cả khách hàng —</option>
                         @foreach (var c in allCustomers)
@@ -844,7 +901,7 @@ else
                         }
                     </select>
                 </label>
-                <label>NV bán hàng
+                <label><span>NV bán hàng</span>
                     <select @bind="ordSellerFilter" @bind:after="() => orderPager.Reset()">
                         <option value="">— Tất cả NV bán hàng —</option>
                         @foreach (var s in sellerChoices)
@@ -853,24 +910,40 @@ else
                         }
                     </select>
                 </label>
-                <label style="grid-column:span 2">Tìm kiếm (Mã đơn / IMEI / Biển số / Sản phẩm / Ghi chú)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="ordSearch" @bind:event="oninput" @bind:after="() => orderPager.Reset()" placeholder="Nhập mã SO7/TM7/GH7/KG7, biển số xe, số IMEI..." />
+                <label class="rpt-col-span-2"><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="ordSearch" @bind:event="oninput" @bind:after="() => orderPager.Reset()" placeholder="Mã SO7/TM7/GH7/KG7, biển số xe, số IMEI..." />
                         @if (ordKindFilter != "ALL" || ordStatusFilter != "ALL" || ordFromDate.HasValue || ordToDate.HasValue || !string.IsNullOrWhiteSpace(ordCustomerFilter) || !string.IsNullOrWhiteSpace(ordSellerFilter) || !string.IsNullOrWhiteSpace(ordSearch))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetOrderFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetOrderFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card"><span>Tổng số đơn lọc</span><strong>@ordList.Count.ToString("N0")</strong><small>Hoàn thành: @ordList.Count(x => x.Status == "COMPLETED") đơn</small></div>
-                <div class="card"><span>Tổng SL Thiết bị / SP</span><strong>@totOrdQty.ToString("N0")</strong><small>Không tính đơn đã hủy</small></div>
-                <div class="card accent"><span>Doanh thu đơn hàng</span><strong>@Money(totOrdRev)</strong><small>Đơn lắp đặt, thương mại &amp; gia hạn</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">TỔNG SỐ ĐƠN LỌC</span>
+                    <strong class="rpt-kpi-val">@ordList.Count.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Hoàn thành: @ordList.Count(x => x.Status == "COMPLETED") đơn</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">TỔNG SL THIẾT BỊ / SP</span>
+                    <strong class="rpt-kpi-val" style="color:#0369a1">@totOrdQty.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Không tính đơn đã hủy</small>
+                </div>
+                <div class="rpt-kpi-card accent">
+                    <span class="rpt-kpi-lbl">DOANH THU ĐƠN HÀNG</span>
+                    <strong class="rpt-kpi-val">@Money(totOrdRev)</strong>
+                    <small class="rpt-kpi-sub">Lắp đặt, thương mại &amp; gia hạn</small>
+                </div>
                 @if (canProfitView)
                 {
-                    <div class="card"><span>Lãi gộp ước tính</span><strong style="color:#15803d">@Money(totOrdProfit)</strong><small>Giá vốn: @Money(totOrdCost) · Công lắp: @Money(totOrdFee)</small></div>
+                    <div class="rpt-kpi-card">
+                        <span class="rpt-kpi-lbl">LÃI GỘP ƯỚC TÍNH</span>
+                        <strong class="rpt-kpi-val" style="color:#15803d">@Money(totOrdProfit)</strong>
+                        <small class="rpt-kpi-sub">Vốn: @Money(totOrdCost) · Công lắp: @Money(totOrdFee)</small>
+                    </div>
                 }
             </div>
         </section>
@@ -879,11 +952,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp theo Loại Đơn hàng (@ordSums.Count phân loại)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp theo Loại Đơn hàng (@ordSums.Count phân loại)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -952,11 +1024,11 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Danh sách Chi tiết Đơn hàng (@totalOrdCount đơn)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Danh sách Đơn hàng (@totalOrdCount đơn)</h3>
                     </div>
-                    <a class="btn secondary btn-sm" href="/sales-orders">↗ Mở Trung tâm Đơn hàng</a>
+                    <a class="btn secondary btn-sm" href="/sales-orders">↗ Quản lý Đơn hàng</a>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -1073,7 +1145,7 @@ else
             }
 
             <div class="rpt-filter-grid">
-                <label>Đối tác / Khách hàng (Gắn vào dòng Kính gửi)
+                <label><span>Đối tác / Khách hàng</span>
                     <select @bind="selectedPartnerCustomerId" @bind:after="() => devicePager.Reset()">
                         <option value="0">— Tất cả Đối tác / Khách hàng —</option>
                         @foreach (var p in PartnerCustomerOptions)
@@ -1082,7 +1154,7 @@ else
                         }
                     </select>
                 </label>
-                <label>Dòng thiết bị
+                <label><span>Dòng thiết bị</span>
                     <select @bind="selectedDeviceTypeFilter" @bind:after="() => devicePager.Reset()">
                         <option value="">— Tất cả dòng thiết bị —</option>
                         @foreach (var dt in DeviceTypeOptions)
@@ -1091,28 +1163,44 @@ else
                         }
                     </select>
                 </label>
-                <label>Hết hạn từ ngày
+                <label><span>Hết hạn từ ngày</span>
                     <input type="date" @bind="expiryFromDate" @bind:after="OnManualDateChanged" />
                 </label>
-                <label>Đến hết ngày
+                <label><span>Đến hết ngày</span>
                     <input type="date" @bind="expiryToDate" @bind:after="OnManualDateChanged" />
                 </label>
-                <label style="grid-column:span 2">Tìm kiếm nhanh (Biển số / Số khung / IMEI / Chủ xe / SĐT / NVBH)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="deviceSearchKeyword" @bind:event="oninput" @bind:after="() => devicePager.Reset()" placeholder="Nhập biển số, IMEI, tên chủ xe, đơn vị..." />
+                <label class="rpt-col-span-2"><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="deviceSearchKeyword" @bind:event="oninput" @bind:after="() => devicePager.Reset()" placeholder="Biển số, số khung, IMEI, chủ xe, đơn vị..." />
                         @if (devScopeMode != "ALL" || selectedPartnerCustomerId > 0 || !string.IsNullOrWhiteSpace(selectedDeviceTypeFilter) || expiryFromDate.HasValue || expiryToDate.HasValue || !string.IsNullOrWhiteSpace(deviceSearchKeyword))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetDeviceFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetDeviceFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card accent"><span>Tổng thiết bị trong danh sách</span><strong>@devList.Count.ToString("N0")</strong><small>Kính gửi: @ResolvedRecipientTitle</small></div>
-                <div class="card"><span>Hoạt động còn hạn (&gt; 30N)</span><strong style="color:#15803d">@activeOkCnt.ToString("N0")</strong><small>Đang kết nối ổn định</small></div>
-                <div class="card"><span>Sắp hết hạn (≤ 30 ngày)</span><strong style="color:#b45309">@due30Cnt.ToString("N0")</strong><small>Cần nhắc gia hạn sớm</small></div>
-                <div class="card"><span>Đã quá hạn dịch vụ</span><strong style="color:#dc2626">@overdueCnt.ToString("N0")</strong><small>Dự kiến phí GH 12T: @Money(estRenewalRev)</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card accent">
+                    <span class="rpt-kpi-lbl">TỔNG THIẾT BỊ LỌC</span>
+                    <strong class="rpt-kpi-val">@devList.Count.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Phạm vi: @ResolvedRecipientTitle</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">HOẠT ĐỘNG CÒN HẠN (&gt; 30N)</span>
+                    <strong class="rpt-kpi-val" style="color:#15803d">@activeOkCnt.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Đang hoạt động ổn định</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">SẮP HẾT HẠN (≤ 30 NGÀY)</span>
+                    <strong class="rpt-kpi-val" style="color:#b45309">@due30Cnt.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Cần nhắc gia hạn sớm</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">HẾT HẠN DỊCH VỤ</span>
+                    <strong class="rpt-kpi-val" style="color:#dc2626">@overdueCnt.ToString("N0")</strong>
+                    <small class="rpt-kpi-sub">Dự kiến GH 12T: @Money(estRenewalRev)</small>
+                </div>
             </div>
         </section>
 
@@ -1120,11 +1208,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp Thiết bị theo Đối tác / Khách hàng (@devSums.Count đơn vị)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp Thiết bị theo Đối tác / Khách hàng (@devSums.Count đơn vị)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -1185,11 +1272,11 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Danh sách Chi tiết Thiết bị &amp; Thời hạn Dịch vụ (@totalDevCount xe)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Danh sách Thiết bị &amp; Thời hạn Dịch vụ (@totalDevCount xe)</h3>
                     </div>
-                    <a class="btn secondary btn-sm" href="/devices">↗ Mở Hồ sơ Thiết bị</a>
+                    <a class="btn secondary btn-sm" href="/devices">↗ Hồ sơ Thiết bị</a>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -1281,53 +1368,69 @@ else
 
         <section class="panel rpt-filter-panel">
             <div class="rpt-filter-grid">
-                <label>Phân nhóm Công nợ
+                <label><span>Phân nhóm Công nợ</span>
                     <select @bind="debtCategoryFilter" @bind:after="() => debtPager.Reset()">
-                        <option value="ALL">— Tất cả nhóm công nợ được cấp quyền —</option>
+                        <option value="ALL">— Tất cả nhóm công nợ —</option>
                         @if (canFinCustomer || canFinRenew)
                         {
-                            <option value="CUSTOMER">1. Công nợ Phải thu Khách hàng &amp; Gia hạn</option>
+                            <option value="CUSTOMER">1. Phải thu Khách hàng &amp; Gia hạn</option>
                         }
                         @if (canFinSupplier)
                         {
-                            <option value="SUPPLIER">2. Công nợ Phải trả Nhà cung cấp</option>
+                            <option value="SUPPLIER">2. Phải trả Nhà cung cấp</option>
                         }
                         @if (canFinOther)
                         {
-                            <option value="SELLER">3. Công nợ Hoa hồng NV bán hàng</option>
-                            <option value="TECH">4. Công nợ Phụ cấp &amp; Công lắp Kỹ thuật</option>
+                            <option value="SELLER">3. Hoa hồng NV bán hàng</option>
+                            <option value="TECH">4. Phụ cấp &amp; Công lắp Kỹ thuật</option>
                         }
                     </select>
                 </label>
-                <label>Trạng thái thanh toán
+                <label><span>Trạng thái thanh toán</span>
                     <select @bind="debtStatusFilter" @bind:after="() => debtPager.Reset()">
                         <option value="ALL">Tất cả chứng từ</option>
                         <option value="UNPAID">Đang còn nợ (&gt; 0 ₫)</option>
                         <option value="PAID">Đã tất toán (0 ₫)</option>
                     </select>
                 </label>
-                <label>Từ ngày lập chứng từ
+                <label><span>Từ ngày lập</span>
                     <input type="date" @bind="finFromDate" @bind:after="ReloadFinancePeriodData" />
                 </label>
-                <label>Đến hết ngày
+                <label><span>Đến hết ngày</span>
                     <input type="date" @bind="finToDate" @bind:after="ReloadFinancePeriodData" />
                 </label>
-                <label style="grid-column:span 2">Tìm kiếm (Tên đối tác / Số chứng từ / Mã đơn / IMEI / Biển số)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="debtSearch" @bind:event="oninput" @bind:after="() => debtPager.Reset()" placeholder="Nhập tên đối tác, mã chứng từ HD-/NK-/LNCC-/GH-/GNCC-..." />
+                <label class="rpt-col-span-2"><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="debtSearch" @bind:event="oninput" @bind:after="() => debtPager.Reset()" placeholder="Đối tác, số chứng từ HD-/NK-/LNCC-/GH-/GNCC-, IMEI, biển số..." />
                         @if (debtCategoryFilter != "ALL" || debtStatusFilter != "ALL" || finFromDate.HasValue || finToDate.HasValue || !string.IsNullOrWhiteSpace(debtSearch))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetDebtFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetDebtFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card"><span>Tổng phát sinh chứng từ</span><strong>@Money(invList.Sum(x => x.Total))</strong><small>@invList.Count chứng từ công nợ</small></div>
-                <div class="card"><span>Đã thu / Đã chi thanh toán</span><strong style="color:#15803d">@Money(invList.Sum(x => x.Paid))</strong><small>Đã đối trừ trên chứng từ</small></div>
-                <div class="card accent"><span>Còn phải thu Khách hàng</span><strong style="color:#0369a1">@Money(recvRemain)</strong><small>Đơn hàng &amp; Gia hạn dịch vụ</small></div>
-                <div class="card"><span>Còn phải trả NCC / Nội bộ</span><strong style="color:#b91c1c">@Money(payRemain)</strong><small>NCC, Kỹ thuật &amp; Hoa hồng</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">TỔNG PHÁT SINH CHỨNG TỪ</span>
+                    <strong class="rpt-kpi-val">@Money(invList.Sum(x => x.Total))</strong>
+                    <small class="rpt-kpi-sub">@invList.Count chứng từ công nợ</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">ĐÃ THU / ĐÃ CHI</span>
+                    <strong class="rpt-kpi-val" style="color:#15803d">@Money(invList.Sum(x => x.Paid))</strong>
+                    <small class="rpt-kpi-sub">Đã đối trừ thanh toán</small>
+                </div>
+                <div class="rpt-kpi-card accent">
+                    <span class="rpt-kpi-lbl">CÒN PHẢI THU KHÁCH HÀNG</span>
+                    <strong class="rpt-kpi-val" style="color:#0369a1">@Money(recvRemain)</strong>
+                    <small class="rpt-kpi-sub">Đơn hàng &amp; Gia hạn dịch vụ</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">CÒN PHẢI TRẢ NCC / NỘI BỘ</span>
+                    <strong class="rpt-kpi-val" style="color:#b91c1c">@Money(payRemain)</strong>
+                    <small class="rpt-kpi-sub">NCC, Kỹ thuật &amp; Hoa hồng</small>
+                </div>
             </div>
         </section>
 
@@ -1335,11 +1438,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp Công nợ theo Đối tác &amp; Kỳ (@debtSums.Count dòng đối tác)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp Công nợ theo Đối tác &amp; Kỳ (@debtSums.Count dòng đối tác)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -1404,11 +1506,11 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Sổ Chi tiết Chứng từ Công nợ (@totalInvCount chứng từ)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Sổ Chứng từ Công nợ (@totalInvCount chứng từ)</h3>
                     </div>
-                    <a class="btn secondary btn-sm" href="/finance">↗ Mở Kế toán Công nợ</a>
+                    <a class="btn secondary btn-sm" href="/finance">↗ Kế toán Công nợ</a>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -1477,42 +1579,58 @@ else
 
         <section class="panel rpt-filter-panel">
             <div class="rpt-filter-grid">
-                <label>Nguồn quỹ thanh toán
+                <label><span>Nguồn quỹ thanh toán</span>
                     <select @bind="cashMethodFilter" @bind:after="() => cashbookPager.Reset()">
-                        <option value="ALL">Tất cả nguồn quỹ (Tiền mặt + Ngân hàng)</option>
+                        <option value="ALL">Tất cả nguồn quỹ (TM + Ngân hàng)</option>
                         <option value="CASH">1. Quỹ Tiền mặt</option>
                         <option value="BANK">2. Quỹ Ngân hàng</option>
                     </select>
                 </label>
-                <label>Loại phiếu giao dịch
+                <label><span>Loại phiếu giao dịch</span>
                     <select @bind="cashDirFilter" @bind:after="() => cashbookPager.Reset()">
-                        <option value="ALL">Tất cả Phiếu Thu (+) &amp; Phiếu Chi (−)</option>
+                        <option value="ALL">Tất cả Phiếu Thu (+) &amp; Chi (−)</option>
                         <option value="IN">Phiếu Thu (+)</option>
                         <option value="OUT">Phiếu Chi (−)</option>
                     </select>
                 </label>
-                <label>Từ ngày giao dịch
+                <label><span>Từ ngày giao dịch</span>
                     <input type="date" @bind="finFromDate" @bind:after="ReloadFinancePeriodData" />
                 </label>
-                <label>Đến hết ngày
+                <label><span>Đến hết ngày</span>
                     <input type="date" @bind="finToDate" @bind:after="ReloadFinancePeriodData" />
                 </label>
-                <label style="grid-column:span 2">Tìm kiếm (Số phiếu PT-/PC- / Đối tác / Hạng mục / Chứng từ / Ghi chú)
-                    <div style="display:flex;gap:6px">
-                        <input @bind="cashSearch" @bind:event="oninput" @bind:after="() => cashbookPager.Reset()" placeholder="Nhập số phiếu PT-/PC-, tên đối tác, hạng mục thu chi..." />
+                <label class="rpt-col-span-2"><span>Tìm kiếm nhanh</span>
+                    <div class="rpt-search-row">
+                        <input @bind="cashSearch" @bind:event="oninput" @bind:after="() => cashbookPager.Reset()" placeholder="Số phiếu PT-/PC-, đối tác, hạng mục thu chi, chứng từ..." />
                         @if (cashMethodFilter != "ALL" || cashDirFilter != "ALL" || finFromDate.HasValue || finToDate.HasValue || !string.IsNullOrWhiteSpace(cashSearch))
                         {
-                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetCashbookFilters">✕ Xóa lọc</button>
+                            <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetCashbookFilters">✕ Xóa</button>
                         }
                     </div>
                 </label>
             </div>
 
-            <div class="cards" style="margin-top:12px">
-                <div class="card"><span>Tổng Thu (+) trong kỳ</span><strong style="color:#15803d">@Money(cbSum.TotalInVnd)</strong><small>TM: @Money(cbSum.CashInVnd) · NH: @Money(cbSum.BankInVnd)</small></div>
-                <div class="card"><span>Tổng Chi (−) trong kỳ</span><strong style="color:#c2410c">@Money(cbSum.TotalOutVnd)</strong><small>TM: @Money(cbSum.CashOutVnd) · NH: @Money(cbSum.BankOutVnd)</small></div>
-                <div class="card accent"><span>Chênh lệch / Tồn quỹ ròng</span><strong style="color:@(cbSum.TotalBalanceVnd >= 0 ? "#0f766e" : "#b91c1c")">@Money(cbSum.TotalBalanceVnd)</strong><small>TM: @Money(cbSum.CashBalanceVnd) · NH: @Money(cbSum.BankBalanceVnd)</small></div>
-                <div class="card"><span>Hoa hồng NVBH ước tính</span><strong>@Money(sellerStats.Sum(x => x.TotalEstimatedCommissionVnd))</strong><small>@sellerStats.Sum(x => x.CompletedDeviceQty) TB lắp · @sellerStats.Sum(x => x.RenewalCount) lượt GH</small></div>
+            <div class="rpt-kpi-strip">
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">TỔNG THU (+) TRONG KỲ</span>
+                    <strong class="rpt-kpi-val" style="color:#15803d">@Money(cbSum.TotalInVnd)</strong>
+                    <small class="rpt-kpi-sub">TM: @Money(cbSum.CashInVnd) · NH: @Money(cbSum.BankInVnd)</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">TỔNG CHI (−) TRONG KỲ</span>
+                    <strong class="rpt-kpi-val" style="color:#c2410c">@Money(cbSum.TotalOutVnd)</strong>
+                    <small class="rpt-kpi-sub">TM: @Money(cbSum.CashOutVnd) · NH: @Money(cbSum.BankOutVnd)</small>
+                </div>
+                <div class="rpt-kpi-card accent">
+                    <span class="rpt-kpi-lbl">TỒN QUỸ RÒNG</span>
+                    <strong class="rpt-kpi-val" style="color:@(cbSum.TotalBalanceVnd >= 0 ? "#0f766e" : "#b91c1c")">@Money(cbSum.TotalBalanceVnd)</strong>
+                    <small class="rpt-kpi-sub">TM: @Money(cbSum.CashBalanceVnd) · NH: @Money(cbSum.BankBalanceVnd)</small>
+                </div>
+                <div class="rpt-kpi-card">
+                    <span class="rpt-kpi-lbl">HOA HỒNG NVBH ƯỚC TÍNH</span>
+                    <strong class="rpt-kpi-val">@Money(sellerStats.Sum(x => x.TotalEstimatedCommissionVnd))</strong>
+                    <small class="rpt-kpi-sub">@sellerStats.Sum(x => x.CompletedDeviceQty) TB lắp · @sellerStats.Sum(x => x.RenewalCount) lượt GH</small>
+                </div>
             </div>
         </section>
 
@@ -1520,11 +1638,10 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag">SHEET 1 · TỔNG</span>
-                        <h3 style="margin:4px 0 0 0">Bảng Tổng hợp Cân đối Nguồn quỹ &amp; Khoản mục Thu/Chi (@cashCatRows.Count mục)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag">TỔNG</span>
+                        <h3>Tổng hợp Nguồn quỹ &amp; Khoản mục Thu/Chi (@cashCatRows.Count mục)</h3>
                     </div>
-                    <span class="muted" style="font-size:12px">Tự động xuất vào Sheet <strong>&ldquo;Tổng&rdquo;</strong></span>
                 </div>
                 <div class="table-wrap">
                     <table>
@@ -1575,13 +1692,13 @@ else
         {
             <section class="panel">
                 <div class="rpt-sheet-head">
-                    <div>
-                        <span class="rpt-sheet-tag detail">SHEET 2 · CHI TIẾT</span>
-                        <h3 style="margin:4px 0 0 0">Sổ Chi tiết Phiếu Thu &amp; Phiếu Chi (@totalPayCount phiếu)</h3>
+                    <div class="rpt-sheet-title-row">
+                        <span class="rpt-sheet-tag detail">CHI TIẾT</span>
+                        <h3>Sổ Phiếu Thu &amp; Phiếu Chi (@totalPayCount phiếu)</h3>
                     </div>
                     <div style="display:flex;gap:6px">
-                        <a class="btn secondary btn-sm" href="/expenses">↗ Danh mục Khoản Thu/Chi</a>
-                        <a class="btn secondary btn-sm" href="/finance?tab=PAYMENTS">↗ Mở Sổ quỹ</a>
+                        <a class="btn secondary btn-sm" href="/expenses">↗ Khoản Thu/Chi</a>
+                        <a class="btn secondary btn-sm" href="/finance?tab=PAYMENTS">↗ Sổ quỹ</a>
                     </div>
                 </div>
                 <div class="table-wrap">
@@ -1634,8 +1751,48 @@ else
     }
 }
 
+@if (showReportsHelp)
+{
+    <div class="so-modal-overlay" @onclick="() => showReportsHelp = false">
+        <div class="so-modal-dialog" style="max-width:740px" @onclick:stopPropagation="true">
+            <div class="so-modal-header">
+                <div>
+                    <div class="eyebrow" style="color:#0f766e">HƯỚNG DẪN &amp; GHI CHÚ NGHIỆP VỤ</div>
+                    <h2 style="margin:2px 0 0">Trung tâm Báo cáo &amp; Xuất dữ liệu chuẩn Excel</h2>
+                </div>
+                <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="() => showReportsHelp = false">✕ Đóng</button>
+            </div>
+            <div class="so-modal-body" style="display:flex;flex-direction:column;gap:12px">
+                <div style="padding:12px 14px;background:linear-gradient(135deg,#f0fdfa 0%,#eff6ff 100%);border:1px solid #99f6e4;border-radius:10px;font-size:13px;color:#0f172a;line-height:1.6">
+                    Hệ thống báo cáo tổng hợp phân tầng theo đúng luồng nghiệp vụ thực tế. Mọi tệp báo cáo tải xuống đều chuẩn hóa định dạng <strong>Excel (.xlsx)</strong> gồm 2 trang tính: <strong>Sheet &ldquo;Tổng&rdquo;</strong> và <strong>Sheet &ldquo;Chi tiết&rdquo;</strong>.
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px;font-size:12.4px;color:#334155;line-height:1.5">
+                    <div style="padding:9px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+                        <strong style="color:#0f172a">01 · Khách hàng &amp; Đại lý:</strong> Nhóm cha/con, người đại diện, NVBH phụ trách, số xe &amp; dư nợ phải thu.
+                    </div>
+                    <div style="padding:9px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+                        <strong style="color:#0f172a">02 · Nhà cung cấp:</strong> Nhóm NCC, MST, tài khoản ngân hàng, phát sinh nhập kho &amp; dư nợ phải trả.
+                    </div>
+                    <div style="padding:9px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+                        <strong style="color:#0f172a">03 · Tồn kho &amp; Sản phẩm:</strong> Tồn khả dụng, đang ký gửi / KT giữ, đã lắp đặt &amp; chi tiết IMEI / vị trí.
+                    </div>
+                    <div style="padding:9px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+                        <strong style="color:#0f172a">04 · Đơn hàng &amp; Doanh thu:</strong> Lắp đặt (SO7) · Thương mại (TM7) · Gia hạn (GH7) · Ký gửi (KG7).
+                    </div>
+                    <div style="padding:9px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+                        <strong style="color:#0f172a">05 · Thiết bị &amp; Gia hạn:</strong> Hồ sơ xe, cảnh báo hết hạn &amp; Mẫu thông báo gia hạn gửi Đối tác (có Logo).
+                    </div>
+                    <div style="padding:9px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">
+                        <strong style="color:#0f172a">06 &amp; 07 · Công nợ &amp; Sổ quỹ:</strong> Cân đối Nợ đầu kỳ / Phát sinh / Cuối kỳ, Quỹ Tiền mặt &amp; Ngân hàng, Hoa hồng NVBH.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 <SystemLogModal IsOpen="showLogModal"
-                Title="Toàn hệ thống (Trung tâm Báo cáo)"
+                Title="Toàn hệ thống (Báo cáo Tổng hợp)"
                 ShowImeiLedgerTab="true"
                 ShowAccessLogsTab="true"
                 OnClose="() => showLogModal = false" />
@@ -1643,26 +1800,26 @@ else
 <style>
     .rpt-hub-nav {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
-        gap: 10px;
-        margin-bottom: 14px;
+        grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+        gap: 8px;
+        margin-bottom: 12px;
     }
 
     .rpt-mod-card {
         text-align: left;
         background: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-radius: 12px;
-        padding: 12px 14px;
+        border: 1px solid #dce5df;
+        border-radius: 11px;
+        padding: 9px 12px;
         cursor: pointer;
-        transition: all 0.16s ease;
+        transition: all 0.14s ease;
         display: flex;
         flex-direction: column;
         gap: 5px;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
     }
 
-    .rpt-mod-card:hover {
+    .rpt-mod-card:hover:not(.active) {
         border-color: #0f766e;
         background: #f8fafc;
         transform: translateY(-1px);
@@ -1670,8 +1827,8 @@ else
 
     .rpt-mod-card.active {
         background: linear-gradient(180deg, #f0fdfa 0%, #ecfdf5 100%);
-        border: 2px solid #0f766e;
-        box-shadow: 0 4px 12px rgba(15, 118, 110, 0.14);
+        border: 1.5px solid #0f766e;
+        box-shadow: 0 3px 10px rgba(15, 118, 110, 0.12);
     }
 
     .rpt-mod-top {
@@ -1682,37 +1839,46 @@ else
     }
 
     .rpt-mod-step {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         font-size: 10.5px;
         font-weight: 800;
         letter-spacing: 0.04em;
         color: #0f766e;
+        background: #ccfbf1;
+        padding: 1px 6px;
+        border-radius: 5px;
     }
 
-    .rpt-mod-badge {
-        font-size: 11px;
-        font-weight: 700;
-        padding: 2px 8px;
-        border-radius: 999px;
-        background: #f1f5f9;
-        color: #0f172a;
-        white-space: nowrap;
-    }
-
-    .rpt-mod-card.active .rpt-mod-badge {
+    .rpt-mod-card.active .rpt-mod-step {
         background: #0f766e;
         color: #ffffff;
     }
 
-    .rpt-mod-title {
-        font-size: 14px;
-        font-weight: 800;
-        color: #0f172a;
+    .rpt-mod-badge {
+        font-size: 11px;
+        font-weight: 750;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #f1f5f9;
+        color: #334155;
+        white-space: nowrap;
     }
 
-    .rpt-mod-desc {
-        font-size: 11.8px;
-        line-height: 1.38;
-        color: #475569;
+    .rpt-mod-card.active .rpt-mod-badge {
+        background: #115e59;
+        color: #ffffff;
+    }
+
+    .rpt-mod-title {
+        font-size: 13.2px;
+        font-weight: 800;
+        color: #0f172a;
+        line-height: 1.28;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .rpt-toolbar {
@@ -1721,11 +1887,12 @@ else
         align-items: center;
         flex-wrap: wrap;
         gap: 10px;
-        padding: 10px 14px;
-        margin-bottom: 14px;
+        padding: 9px 14px;
+        margin-bottom: 12px;
         border-radius: 12px;
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        border: 1px solid #dce5df;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.025);
     }
 
     .rpt-toolbar-left, .rpt-toolbar-right {
@@ -1736,12 +1903,14 @@ else
     }
 
     .rpt-active-pill {
-        font-size: 12.5px;
+        font-size: 11.8px;
         font-weight: 800;
+        letter-spacing: 0.02em;
         color: #0f766e;
-        padding: 4px 10px;
+        padding: 5px 10px;
         border-radius: 8px;
-        background: #ccfbf1;
+        background: #ecfdf5;
+        border: 1px solid #a7f3d0;
     }
 
     .rpt-view-switch {
@@ -1749,17 +1918,23 @@ else
         border: 1px solid #cbd5e1;
         border-radius: 9px;
         overflow: hidden;
-        background: #ffffff;
+        background: #f8fafc;
     }
 
     .rpt-view-btn {
         border: none;
         background: transparent;
-        padding: 6px 11px;
-        font-size: 12px;
-        font-weight: 700;
+        padding: 6px 13px;
+        font-size: 12.2px;
+        font-weight: 750;
         color: #475569;
         cursor: pointer;
+        transition: all 0.14s ease;
+    }
+
+    .rpt-view-btn:hover:not(.active) {
+        background: #eef2f6;
+        color: #0f172a;
     }
 
     .rpt-view-btn + .rpt-view-btn {
@@ -1772,14 +1947,118 @@ else
     }
 
     .rpt-filter-panel {
-        margin-bottom: 14px;
+        margin-bottom: 12px;
+        padding: 13px 15px;
     }
 
     .rpt-filter-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: 10px;
+        grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+        gap: 10px 12px;
         align-items: end;
+    }
+
+    .rpt-filter-grid > label {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 0;
+    }
+
+    .rpt-filter-grid > label > span {
+        font-size: 11px;
+        font-weight: 750;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: #64748b;
+    }
+
+    .rpt-filter-grid select,
+    .rpt-filter-grid input[type="date"],
+    .rpt-filter-grid input:not([type="checkbox"]) {
+        width: 100%;
+        height: 35px;
+        padding: 5px 10px;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        font-size: 12.8px;
+        font-weight: 600;
+        color: #0f172a;
+        background: #f8fafc;
+        box-sizing: border-box;
+    }
+
+    .rpt-filter-grid select:focus,
+    .rpt-filter-grid input:focus {
+        outline: none;
+        border-color: #0f766e;
+        background: #ffffff;
+        box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.12);
+    }
+
+    .rpt-search-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+    }
+
+    .rpt-search-row input {
+        flex: 1;
+    }
+
+    .rpt-col-span-2 {
+        grid-column: span 2;
+    }
+
+    @@media (max-width: 720px) {
+        .rpt-col-span-2 {
+            grid-column: span 1;
+        }
+    }
+
+    .rpt-kpi-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid #eef2f6;
+    }
+
+    .rpt-kpi-card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 10px 13px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .rpt-kpi-card.accent {
+        background: linear-gradient(135deg, #f0fdfa 0%, #f8fafc 100%);
+        border-color: #99f6e4;
+        border-left: 3.5px solid #0f766e;
+    }
+
+    .rpt-kpi-lbl {
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: 0.04em;
+        color: #64748b;
+    }
+
+    .rpt-kpi-val {
+        font-size: 1.2rem;
+        font-weight: 850;
+        color: #0f172a;
+        line-height: 1.3;
+    }
+
+    .rpt-kpi-sub {
+        font-size: 11.5px;
+        color: #64748b;
+        font-weight: 500;
     }
 
     .rpt-sheet-head {
@@ -1791,12 +2070,26 @@ else
         margin-bottom: 10px;
     }
 
+    .rpt-sheet-title-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .rpt-sheet-title-row h3 {
+        margin: 0;
+        font-size: 0.98rem;
+        font-weight: 800;
+        color: #0f172a;
+    }
+
     .rpt-sheet-tag {
         display: inline-block;
         font-size: 10.5px;
         font-weight: 800;
         letter-spacing: 0.05em;
-        padding: 2px 8px;
+        padding: 3px 8px;
         border-radius: 6px;
         background: #dcfce7;
         color: #166534;
@@ -1939,13 +2232,14 @@ else
     private bool canFinOther;
     private bool canViewLog;
     private bool showLogModal;
+    private bool showReportsHelp;
 
     private bool canCustomerDebtNumbers => canFinanceView && (canFinCustomer || canFinRenew);
     private bool canSupplierDebtNumbers => canFinanceView && canFinSupplier;
 
-    // Navigation & View state
+    // Navigation & View state (Mặc định mở tab "Chi tiết" khi vào trang)
     private string activeModule = "";
-    private string sheetViewMode = "BOTH";
+    private string sheetViewMode = "DETAIL";
     private string feedback = "";
     private string lastQueryModule = "";
 
