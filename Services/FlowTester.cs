@@ -2576,7 +2576,20 @@ public static class FlowTester
                 Assert(extActId > 0 && stockAfterExt == stockBeforeExt && db.Devices().Any(d => d.ActivationId == extActId && d.Imei == "09B63EXT999X"),
                     $"Khai báo hồ sơ xe cũ ngoài kho phải thành công và không trừ tồn kho (Before={stockBeforeExt}, After={stockAfterExt}).");
 
-                return "Đủ 100% luồng BCTC, Đối soát NCC theo tháng & Khai báo xe có sẵn IMEI chuẩn ERP (0 trừ kho, chặn IN_STOCK/CONSIGNED).";
+                // 7. Kiểm tra Sổ Đối soát Khách hàng / Đại lý theo Tháng & Đơn hàng (GetCustomerReportLedger cho Dialog toàn màn hình trên /reports)
+                var custLed = db.GetCustomerReportLedger(customerId);
+                Assert(custLed is not null && custLed.Months.Count >= 1 && custLed.AllReceivables.Count >= 1 && custLed.AllOrders.Count >= 1,
+                    "GetCustomerReportLedger phải trả về đầy đủ kỳ tháng, chứng từ phát sinh phải thu và danh sách đơn hàng tương ứng của Khách hàng.");
+                Assert(custLed!.TotalIncurredVnd == custLed.Months.Sum(m => m.IncurredTotalVnd)
+                    && custLed.TotalCollectedDebtVnd == custLed.Months.Sum(m => m.CollectedForDebtInMonthVnd)
+                    && custLed.TotalRemainingDebtVnd == custLed.TotalIncurredVnd - custLed.TotalCollectedDebtVnd
+                    && custLed.Months[0].ClosingCumulativeDebtVnd == custLed.TotalRemainingDebtVnd
+                    && custLed.TotalOrderCount == custLed.Months.Sum(m => m.OrdersInMonth.Count)
+                    && custLed.AllReceivables.All(r => r.Settlements.Sum(s => s.AmountVnd) == r.PaidVnd)
+                    && custLed.TotalDirectOutRefundVnd >= 450_000,
+                    $"Đối soát Khách hàng theo tháng & đơn hàng phải cân đối 100%: Phát sinh={custLed.TotalIncurredVnd:N0}, Đã thu={custLed.TotalCollectedDebtVnd:N0}, Dư nợ={custLed.TotalRemainingDebtVnd:N0}, Đơn={custLed.TotalOrderCount}, Hoàn chi={custLed.TotalDirectOutRefundVnd:N0}.");
+
+                return "Đủ 100% luồng BCTC, Đối soát NCC & Khách hàng theo tháng + Đơn hàng & Khai báo xe có sẵn IMEI chuẩn ERP.";
             });
         }
         finally

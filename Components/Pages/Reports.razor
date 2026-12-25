@@ -383,7 +383,10 @@ else
                                 @foreach (var (stt, row) in pagedCusts)
                                 {
                                     var c = row.Customer;
-                                    <tr>
+                                    <tr class="rpt-sup-row"
+                                        data-custom-dblclick="1"
+                                        title="Nhấp đúp (2 lần) để mở Dialog toàn màn hình Chi tiết Phát sinh, Đã thu, Đã chi trả, Dư nợ theo tháng &amp; Các đơn hàng tương ứng"
+                                        @ondblclick="() => OpenCustomerLedgerModal(c.Id)">
                                         <td>@stt</td>
                                         <td><code>@c.Code</code></td>
                                         <td>
@@ -1754,6 +1757,640 @@ else
     }
 }
 
+@if (showCustomerLedgerModal && selectedCustomerLedger is not null)
+{
+    var cled = selectedCustomerLedger;
+    var custNavList = FilteredCustomerRows;
+    var curCustIdx = custNavList.FindIndex(x => x.Customer.Id == cled.CustomerId);
+    var visibleCustMonths = FilteredCustomerLedgerMonths(cled);
+
+    <div class="sup-fs-overlay" @onclick="CloseCustomerLedgerModal">
+        <div class="sup-fs-dialog" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
+            <div class="sup-fs-header">
+                <div style="min-width:0">
+                    <div class="eyebrow" style="color:#0f766e">ĐỐI SOÁT CHI TIẾT KHÁCH HÀNG / ĐẠI LÝ THEO THÁNG · TỔNG PHÁT SINH · ĐÃ THU · ĐÃ CHI TRẢ · DƯ NỢ &amp; ĐƠN HÀNG</div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px">
+                        <h2 style="margin:0;font-size:1.25rem;color:#0f172a">@cled.CustomerCode — @cled.CustomerName</h2>
+                        <span class="chip blue-chip">@cled.FullGroupName</span>
+                        @if (!string.IsNullOrWhiteSpace(cled.RepresentativeName))
+                        {
+                            <span class="chip">👤 ĐD: @cled.RepresentativeName</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(cled.Phone))
+                        {
+                            <span class="chip">📞 @cled.Phone</span>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(cled.SellerDisplay) && cled.SellerDisplay != "—")
+                        {
+                            <span class="chip green-chip">💼 NVBH: @cled.SellerDisplay</span>
+                        }
+                        <span class="chip">🚗 @cled.ActiveDeviceCount.ToString("N0") xe · 📦 @cled.TotalOrderCount.ToString("N0") đơn</span>
+                    </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                    @if (custNavList.Count > 1 && curCustIdx >= 0)
+                    {
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curCustIdx <= 0)" @onclick="() => StepCustomerLedger(-1)">◀ Trước</button>
+                        <span style="font-size:12px;font-weight:750;color:#475569;padding:0 4px">@(curCustIdx + 1) / @custNavList.Count</span>
+                        <button type="button" class="btn secondary btn-sm" data-confirm="none" disabled="@(curCustIdx >= custNavList.Count - 1)" @onclick="() => StepCustomerLedger(1)">Tiếp ▶</button>
+                    }
+                    @if (canCustomerDebtNumbers || canOrdersView)
+                    {
+                        <button type="button"
+                                class="btn btn-sm"
+                                style="background:#0f766e;border-color:#0f766e;font-weight:750"
+                                data-confirm="none"
+                                @onclick="ExportSingleCustomerLedgerExcel">
+                            📥 Xuất Đối soát KH (.xlsx)
+                        </button>
+                    }
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseCustomerLedgerModal">✕ Đóng</button>
+                </div>
+            </div>
+
+            @if (!canCustomerDebtNumbers && !canOrdersView)
+            {
+                <div class="sup-fs-body">
+                    <div class="panel" style="text-align:center;padding:36px">
+                        <p class="muted">Tài khoản hiện tại không có quyền xem chi tiết số liệu công nợ và đơn hàng của Khách hàng / Đại lý.</p>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="sup-fs-subbar">
+                    <div class="sup-fs-filters">
+                        <label>
+                            <span>Kỳ Tháng đối soát</span>
+                            <select @bind="custLedgerMonthFilter">
+                                <option value="ALL">Tất cả các tháng (@cled.Months.Count tháng)</option>
+                                @foreach (var m in cled.Months)
+                                {
+                                    <option value="@m.PeriodKey">
+                                        @m.PeriodLabel (@(canCustomerDebtNumbers ? $"Phát sinh: {Money(m.IncurredTotalVnd)} · Đã thu: {Money(m.CollectedForDebtInMonthVnd)} · " : "")@m.OrdersInMonth.Count đơn)
+                                    </option>
+                                }
+                            </select>
+                        </label>
+                        <label>
+                            <span>Chế độ hiển thị khoản mục</span>
+                            <select @bind="custLedgerSectionFilter">
+                                <option value="ALL">Đầy đủ: Phát sinh · Đã thu/Chi trả · Đơn hàng</option>
+                                @if (canCustomerDebtNumbers)
+                                {
+                                    <option value="RECEIVABLES_ONLY">Chỉ xem Chi tiết các khoản Phát sinh phải thu</option>
+                                    <option value="PAYMENTS_ONLY">Chỉ xem Chi tiết các khoản Đã thu &amp; Đã chi trả</option>
+                                    <option value="UNPAID_ONLY">Chỉ các chứng từ đang còn Dư nợ (&gt; 0 ₫)</option>
+                                }
+                                @if (canOrdersView)
+                                {
+                                    <option value="ORDERS_ONLY">Chỉ xem Danh sách các Đơn hàng của Khách hàng (@cled.TotalOrderCount đơn)</option>
+                                }
+                            </select>
+                        </label>
+                        <label style="flex:1.4;min-width:240px">
+                            <span>Tìm nhanh đơn hàng / chứng từ / phiếu thu / IMEI / biển số</span>
+                            <div style="display:flex;gap:6px">
+                                <input @bind="custLedgerSearch" @bind:event="oninput" placeholder="Mã SO7-/TM7-/GH7-/KG7-/HD-/GH-/PT-, IMEI, biển số, mặt hàng..." />
+                                @if (custLedgerMonthFilter != "ALL" || custLedgerSectionFilter != "ALL" || !string.IsNullOrWhiteSpace(custLedgerSearch))
+                                {
+                                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="ResetCustLedgerFilters">✕ Xóa</button>
+                                }
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="sup-fs-body">
+                    <div class="sup-fs-kpis">
+                        @if (canCustomerDebtNumbers)
+                        {
+                            <div class="rpt-kpi-card">
+                                <span class="rpt-kpi-lbl">TỔNG PHÁT SINH PHẢI THU (@cled.AllReceivables.Count CT)</span>
+                                <strong class="rpt-kpi-val">@Money(cled.TotalIncurredVnd)</strong>
+                                <small class="rpt-kpi-sub">Lắp đặt/TM/Đầu kỳ: @Money(cled.TotalSaleAndOpeningVnd) · Gia hạn: @Money(cled.TotalRenewalVnd)</small>
+                            </div>
+                            <div class="rpt-kpi-card">
+                                <span class="rpt-kpi-lbl">TỔNG ĐÃ THU CÔNG NỢ</span>
+                                <strong class="rpt-kpi-val" style="color:#15803d">@Money(cled.TotalCollectedDebtVnd)</strong>
+                                <small class="rpt-kpi-sub">
+                                    NH: @Money(cled.CollectedBankVnd) · TM: @Money(cled.CollectedCashVnd)@(cled.CollectedOffsetOrSettleVnd > 0 ? $" · Cấn trừ/Chốt: {Money(cled.CollectedOffsetOrSettleVnd)}" : "")@(cled.TotalDirectOutRefundVnd > 0 ? $" · Chi hoàn/CK: {Money(cled.TotalDirectOutRefundVnd)}" : "")
+                                </small>
+                            </div>
+                            <div class="rpt-kpi-card accent">
+                                <span class="rpt-kpi-lbl">DƯ NỢ CÒN PHẢI THU HIỆN TẠI</span>
+                                <strong class="rpt-kpi-val" style="color:@(cled.TotalRemainingDebtVnd > 0 ? "#b91c1c" : "#15803d")">@Money(cled.TotalRemainingDebtVnd)</strong>
+                                <small class="rpt-kpi-sub">@cled.AllReceivables.Count(x => x.BalanceVnd > 0) chứng từ đang còn dư nợ · @cled.Months.Count kỳ tháng</small>
+                            </div>
+                        }
+                        <div class="rpt-kpi-card">
+                            <span class="rpt-kpi-lbl">ĐƠN HÀNG &amp; PHƯƠNG TIỆN ĐANG CÓ</span>
+                            <strong class="rpt-kpi-val" style="color:#0369a1">@cled.TotalOrderCount.ToString("N0") đơn hàng</strong>
+                            <small class="rpt-kpi-sub">
+                                Đã HT: @cled.CompletedOrderCount · Đang xử lý: @cled.ProcessingOrderCount · Ký gửi: @cled.ConsignmentOrderCount · Xe hoạt động: @cled.ActiveDeviceCount.ToString("N0")
+                            </small>
+                        </div>
+                    </div>
+
+                    @if (cled.Months.Count == 0)
+                    {
+                        <div class="panel" style="text-align:center;padding:40px">
+                            <p class="muted">Khách hàng <strong>@cled.CustomerName</strong> hiện chưa có đơn hàng, chứng từ phát sinh hoặc khoản thu/chi nào.</p>
+                        </div>
+                    }
+                    else
+                    {
+                        @if (canCustomerDebtNumbers)
+                        {
+                            @* BẢNG 1: TỔNG HỢP CÂN ĐỐI PHÁT SINH - ĐÃ THU - ĐÃ CHI HOÀN - DƯ NỢ & ĐƠN HÀNG THEO THÁNG *@
+                            <div class="sup-month-overview-card">
+                                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+                                    <div class="rpt-sheet-title-row">
+                                        <span class="rpt-sheet-tag">TỔNG HỢP THEO THÁNG</span>
+                                        <h3>Bảng Cân đối Tổng phát sinh · Đã thu · Đã chi trả · Dư nợ &amp; Đơn hàng theo Tháng (@cled.Months.Count kỳ)</h3>
+                                    </div>
+                                    @if (custLedgerMonthFilter != "ALL")
+                                    {
+                                        <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick='() => custLedgerMonthFilter = "ALL"'>Xem lại tất cả các tháng</button>
+                                    }
+                                </div>
+                                <div class="table-wrap">
+                                    <table>
+                                        <thead>
+                                            <tr>
+                                                <th>Kỳ Tháng/Năm</th>
+                                                <th style="text-align:right">Dư nợ đầu tháng</th>
+                                                <th style="text-align:right">Phát sinh Lắp đặt / TM</th>
+                                                <th style="text-align:right">Phát sinh Gia hạn</th>
+                                                <th style="text-align:right">Tổng phát sinh tháng</th>
+                                                <th style="text-align:right">Đã thu trong tháng</th>
+                                                <th style="text-align:right">Chi hoàn / CK KH</th>
+                                                <th style="text-align:right">Còn nợ CT tháng này</th>
+                                                <th style="text-align:right">Dư nợ lũy kế cuối tháng</th>
+                                                <th style="text-align:right">Đơn hàng</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var m in cled.Months)
+                                            {
+                                                var isPickedMonth = custLedgerMonthFilter == m.PeriodKey;
+                                                <tr style="cursor:pointer;@(isPickedMonth ? "background:#f0fdfa" : "")"
+                                                    data-custom-dblclick="1"
+                                                    @onclick='() => custLedgerMonthFilter = isPickedMonth ? "ALL" : m.PeriodKey'>
+                                                    <td>
+                                                        <strong>📅 @m.PeriodLabel</strong>
+                                                        <span class="muted" style="font-size:11.5px;margin-left:6px">(@m.ReceivablesInMonth.Count CT · @m.PaymentsInMonth.Count GD)</span>
+                                                    </td>
+                                                    <td style="text-align:right;color:#475569">@Money(m.OpeningDebtVnd)</td>
+                                                    <td style="text-align:right">@Money(m.IncurredSaleVnd)</td>
+                                                    <td style="text-align:right">@Money(m.IncurredRenewalVnd)</td>
+                                                    <td style="text-align:right;font-weight:750;color:#0f172a">@Money(m.IncurredTotalVnd)</td>
+                                                    <td style="text-align:right;font-weight:750;color:#15803d">@Money(m.CollectedForDebtInMonthVnd)</td>
+                                                    <td style="text-align:right;color:@(m.DirectOutRefundInMonthVnd > 0 ? "#c2410c" : "#94a3b8")">@Money(m.DirectOutRefundInMonthVnd)</td>
+                                                    <td style="text-align:right;font-weight:700;color:@(m.UnpaidOfThisMonthDocsVnd > 0 ? "#b45309" : "#64748b")">@Money(m.UnpaidOfThisMonthDocsVnd)</td>
+                                                    <td style="text-align:right;font-weight:850;color:@(m.ClosingCumulativeDebtVnd > 0 ? "#b91c1c" : "#15803d")">@Money(m.ClosingCumulativeDebtVnd)</td>
+                                                    <td style="text-align:right;font-weight:700;color:#0369a1">@m.OrdersInMonth.Count đơn</td>
+                                                </tr>
+                                            }
+                                            <tr class="rpt-total-row">
+                                                <td><strong>TỔNG LŨY KẾ TOÀN KỲ</strong></td>
+                                                <td style="text-align:right">—</td>
+                                                <td style="text-align:right">@Money(cled.TotalSaleAndOpeningVnd)</td>
+                                                <td style="text-align:right">@Money(cled.TotalRenewalVnd)</td>
+                                                <td style="text-align:right">@Money(cled.TotalIncurredVnd)</td>
+                                                <td style="text-align:right">@Money(cled.TotalCollectedDebtVnd)</td>
+                                                <td style="text-align:right">@Money(cled.TotalDirectOutRefundVnd)</td>
+                                                <td style="text-align:right">@Money(cled.TotalRemainingDebtVnd)</td>
+                                                <td style="text-align:right">@Money(cled.TotalRemainingDebtVnd)</td>
+                                                <td style="text-align:right">@cled.TotalOrderCount đơn</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        }
+
+                        @* BẢNG 2: CHI TIẾT TỪNG THÁNG (1. PHÁT SINH PHẢI THU · 2. ĐÃ THU / ĐÃ CHI TRẢ · 3. ĐƠN HÀNG TƯƠNG ỨNG) *@
+                        @if (visibleCustMonths.Count == 0)
+                        {
+                            <div class="panel" style="text-align:center;padding:24px">
+                                <p class="muted">Không có chứng từ phát sinh, khoản thu/chi hoặc đơn hàng nào khớp bộ lọc tìm kiếm hiện tại.</p>
+                            </div>
+                        }
+                        else
+                        {
+                            @foreach (var m in visibleCustMonths)
+                            {
+                                var mRecs = FilterCustomerMonthReceivables(m.ReceivablesInMonth);
+                                var mPays = FilterCustomerMonthPayments(m.PaymentsInMonth);
+                                var mOrds = FilterCustomerMonthOrders(m.OrdersInMonth);
+
+                                <section class="sup-month-block">
+                                    <div class="sup-month-banner">
+                                        <div class="sup-month-banner-title">
+                                            <span class="sup-month-pill">📅 @m.PeriodLabel.ToUpperInvariant()</span>
+                                            @if (canCustomerDebtNumbers)
+                                            {
+                                                <span>Dư nợ đầu tháng: <strong>@Money(m.OpeningDebtVnd)</strong></span>
+                                            }
+                                        </div>
+                                        <div class="sup-month-banner-metrics">
+                                            @if (canCustomerDebtNumbers)
+                                            {
+                                                <span class="sup-m-chip">Phát sinh: <strong>+@Money(m.IncurredTotalVnd)</strong></span>
+                                                <span class="sup-m-chip green">Đã thu trong tháng: <strong>−@Money(m.CollectedForDebtInMonthVnd)</strong></span>
+                                                @if (m.DirectOutRefundInMonthVnd > 0)
+                                                {
+                                                    <span class="sup-m-chip warn">Đã chi hoàn/CK: <strong>@Money(m.DirectOutRefundInMonthVnd)</strong></span>
+                                                }
+                                                <span class="sup-m-chip @(m.UnpaidOfThisMonthDocsVnd > 0 ? "warn" : "")">Còn nợ CT tháng này: <strong>@Money(m.UnpaidOfThisMonthDocsVnd)</strong></span>
+                                                <span class="sup-m-chip @(m.ClosingCumulativeDebtVnd > 0 ? "danger" : "green")">Dư nợ lũy kế cuối tháng: <strong>@Money(m.ClosingCumulativeDebtVnd)</strong></span>
+                                            }
+                                            <span class="sup-m-chip">Đơn hàng: <strong>@m.OrdersInMonth.Count đơn</strong></span>
+                                        </div>
+                                    </div>
+
+                                    <div class="sup-month-content">
+                                        @if (canCustomerDebtNumbers && custLedgerSectionFilter is "ALL" or "RECEIVABLES_ONLY" or "UNPAID_ONLY")
+                                        {
+                                            <div class="sup-subtable-box">
+                                                <div class="sup-subtable-head">
+                                                    <strong>1. Chi tiết các khoản Tổng phát sinh Phải thu trong @m.PeriodLabel (@mRecs.Count chứng từ · Tổng phát sinh: @Money(mRecs.Sum(x => x.TotalVnd)))</strong>
+                                                    <span style="font-size:12px;font-weight:700;color:@(mRecs.Sum(x => x.BalanceVnd) > 0 ? "#b91c1c" : "#15803d")">
+                                                        Đã thu cho các CT này: @Money(mRecs.Sum(x => x.PaidVnd)) · Còn dư nợ: @Money(mRecs.Sum(x => x.BalanceVnd))
+                                                    </span>
+                                                </div>
+                                                @if (mRecs.Count == 0)
+                                                {
+                                                    <div class="sup-empty-note">Không phát sinh chứng từ phải thu mới trong @m.PeriodLabel.</div>
+                                                }
+                                                else
+                                                {
+                                                    <div class="table-wrap">
+                                                        <table>
+                                                            <thead>
+                                                                <tr>
+                                                                    <th style="width:46px">STT</th>
+                                                                    <th style="width:138px">Thời gian</th>
+                                                                    <th style="width:195px">Chứng từ &amp; Đơn hàng</th>
+                                                                    <th>Chi tiết mặt hàng / Nội dung khoản phát sinh</th>
+                                                                    <th style="text-align:right;width:135px">Tổng phát sinh</th>
+                                                                    <th style="width:275px">Đã thu / Thanh toán (Khoản nào · Tháng nào)</th>
+                                                                    <th style="text-align:right;width:135px">Dư nợ còn lại</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @for (var ri = 0; ri < mRecs.Count; ri++)
+                                                                {
+                                                                    var doc = mRecs[ri];
+                                                                    var isExpanded = expandedCustInvoiceIds.Contains(doc.InvoiceId);
+                                                                    <tr data-custom-dblclick="1">
+                                                                        <td>@(ri + 1)</td>
+                                                                        <td style="white-space:nowrap">
+                                                                            <div>@doc.IssuedAtDisplay</div>
+                                                                            @if (!string.IsNullOrWhiteSpace(doc.DueAtDisplay) && doc.DueAtDisplay != "—")
+                                                                            {
+                                                                                <small class="muted">Hạn: @doc.DueAtDisplay</small>
+                                                                            }
+                                                                        </td>
+                                                                        <td>
+                                                                            <div><code>@doc.InvoiceNo</code> @(doc.IsLocked ? "🔒" : "")</div>
+                                                                            <span class="chip @(doc.ReceivableKindCode == "RENEWAL" ? "orange-chip" : doc.ReceivableKindCode == "COMMERCIAL" ? "purple-chip" : doc.ReceivableKindCode == "OPENING" ? "" : "blue-chip")" style="margin-top:3px">
+                                                                                @doc.ReceivableKindLabel
+                                                                            </span>
+                                                                            @if (!string.IsNullOrWhiteSpace(doc.RefOrderCode))
+                                                                            {
+                                                                                <div style="margin-top:2px"><small style="color:#0369a1;font-weight:750">Đơn: @doc.RefOrderCode</small></div>
+                                                                            }
+                                                                        </td>
+                                                                        <td class="wrap-cell" style="max-width:480px">
+                                                                            @if (doc.Lines.Count > 0)
+                                                                            {
+                                                                                var previewLines = isExpanded ? doc.Lines : doc.Lines.Take(3).ToList();
+                                                                                <div style="display:flex;flex-direction:column;gap:3px">
+                                                                                    @foreach (var ln in previewLines)
+                                                                                    {
+                                                                                        <div style="font-size:12.3px;line-height:1.4">
+                                                                                            @if (!string.IsNullOrWhiteSpace(ln.ProductSku))
+                                                                                            {
+                                                                                                <code style="font-size:11px;margin-right:5px">@ln.ProductSku</code>
+                                                                                            }
+                                                                                            <span>@ln.Description</span>
+                                                                                            <strong style="color:#0f172a"> · SL: @ln.Quantity.ToString("N0") × @Money(ln.UnitPrice) = @Money(ln.LineTotal)</strong>
+                                                                                        </div>
+                                                                                    }
+                                                                                    @if (doc.Lines.Count > 3)
+                                                                                    {
+                                                                                        <div>
+                                                                                            <button type="button" class="btn secondary btn-sm" style="padding:2px 8px;font-size:11px" data-confirm="none" @onclick="() => ToggleExpandCustInvoice(doc.InvoiceId)">
+                                                                                                @(isExpanded ? "▲ Thu gọn danh sách mặt hàng" : $"▼ Xem đầy đủ {doc.Lines.Count} dòng mặt hàng")
+                                                                                            </button>
+                                                                                        </div>
+                                                                                    }
+                                                                                </div>
+                                                                            }
+                                                                            else
+                                                                            {
+                                                                                <span>@(string.IsNullOrWhiteSpace(doc.Notes) ? "—" : doc.Notes)</span>
+                                                                            }
+                                                                            @if (!string.IsNullOrWhiteSpace(doc.Notes) && doc.Lines.Count > 0 && !doc.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Description) && string.Equals(l.Description.Trim(), doc.Notes.Trim(), StringComparison.OrdinalIgnoreCase)))
+                                                                            {
+                                                                                <div class="muted" style="font-size:11.5px;margin-top:3px">@doc.Notes</div>
+                                                                            }
+                                                                        </td>
+                                                                        <td style="text-align:right;font-weight:800;color:#0f172a">@Money(doc.TotalVnd)</td>
+                                                                        <td class="wrap-cell">
+                                                                            @if (doc.PaidVnd <= 0)
+                                                                            {
+                                                                                <span class="muted">0 ₫ (Chưa thu tiền)</span>
+                                                                            }
+                                                                            else
+                                                                            {
+                                                                                <div style="font-weight:750;color:#15803d;margin-bottom:3px">Đã thu: @Money(doc.PaidVnd)</div>
+                                                                                @foreach (var st in doc.Settlements)
+                                                                                {
+                                                                                    <div style="font-size:11.5px;padding:3px 6px;margin-top:2px;border-radius:6px;background:#f0fdf4;border:1px solid #bbf7d0;color:#14532d">
+                                                                                        <strong>@st.PaymentNo</strong> · @Money(st.AmountVnd)
+                                                                                        <span> (@st.MethodLabel · <strong>@st.PaidPeriodLabel</strong> — @st.PaidAtDisplay)</span>
+                                                                                    </div>
+                                                                                }
+                                                                            }
+                                                                        </td>
+                                                                        <td style="text-align:right;font-weight:850;color:@(doc.BalanceVnd > 0 ? "#b91c1c" : "#15803d")">
+                                                                            @Money(doc.BalanceVnd)
+                                                                            <div>
+                                                                                <span class="chip @(doc.BalanceVnd <= 0 ? "green-chip" : doc.PaidVnd > 0 ? "orange-chip" : "")" style="font-size:10.5px;margin-top:2px">
+                                                                                    @(doc.BalanceVnd <= 0 ? "Đã tất toán" : doc.PaidVnd > 0 ? "Thu 1 phần" : "Chưa thu")
+                                                                                </span>
+                                                                            </div>
+                                                                        </td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (canCustomerDebtNumbers && custLedgerSectionFilter is "ALL" or "PAYMENTS_ONLY")
+                                        {
+                                            <div class="sup-subtable-box" style="margin-top:10px">
+                                                <div class="sup-subtable-head payment">
+                                                    <strong>2. Chi tiết các khoản Đã thu &amp; Đã chi trả thực hiện trong @m.PeriodLabel (@mPays.Count bút toán)</strong>
+                                                    <span style="font-size:12px;font-weight:700;color:#15803d">
+                                                        Đã thu công nợ: @Money(mPays.Where(x => x.Direction == "IN" && x.EntrySourceKind is not ("DIRECT_IN" or "DIRECT_OUT")).Sum(x => x.AmountVnd))
+                                                        @(m.DirectInInMonthVnd > 0 ? $" · Thu ngoài nợ: {Money(m.DirectInInMonthVnd)}" : "")
+                                                        @(m.DirectOutRefundInMonthVnd > 0 ? $" · Đã chi hoàn/CK: {Money(m.DirectOutRefundInMonthVnd)}" : "")
+                                                    </span>
+                                                </div>
+                                                @if (mPays.Count == 0)
+                                                {
+                                                    <div class="sup-empty-note">Không có phiếu thu hoặc khoản chi hoàn nào thực hiện trong @m.PeriodLabel.</div>
+                                                }
+                                                else
+                                                {
+                                                    <div class="table-wrap">
+                                                        <table>
+                                                            <thead>
+                                                                <tr>
+                                                                    <th style="width:46px">STT</th>
+                                                                    <th style="width:145px">Thời gian GD</th>
+                                                                    <th style="width:155px">Số phiếu</th>
+                                                                    <th style="width:135px">Loại &amp; Nguồn quỹ</th>
+                                                                    <th>Khoản mục Thu / Chi</th>
+                                                                    <th>Thu / Chi cho Chứng từ · Đơn hàng · Kỳ nợ nào</th>
+                                                                    <th style="text-align:right;width:145px">Số tiền</th>
+                                                                    <th>Ghi chú</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @for (var qi = 0; qi < mPays.Count; qi++)
+                                                                {
+                                                                    var pay = mPays[qi];
+                                                                    var isOut = pay.Direction == "OUT";
+                                                                    <tr data-custom-dblclick="1">
+                                                                        <td>@(qi + 1)</td>
+                                                                        <td style="white-space:nowrap">@pay.PaidAtDisplay</td>
+                                                                        <td><code>@pay.PaymentNo</code></td>
+                                                                        <td>
+                                                                            <span class="chip @(isOut ? "orange-chip" : pay.Method == "BANK" ? "blue-chip" : pay.Method == "CASH" ? "green-chip" : "")">
+                                                                                @(isOut ? $"Chi hoàn · {pay.MethodLabel}" : $"Đã thu · {pay.MethodLabel}")
+                                                                            </span>
+                                                                        </td>
+                                                                        <td><strong>@pay.CategoryName</strong></td>
+                                                                        <td>
+                                                                            <code>@pay.ForInvoiceNo</code>
+                                                                            <span class="chip" style="margin-left:4px;font-size:11px">Kỳ @pay.ForInvoicePeriodLabel</span>
+                                                                            @if (!string.IsNullOrWhiteSpace(pay.RefOrderCode) && !string.Equals(pay.RefOrderCode, pay.ForInvoiceNo, StringComparison.OrdinalIgnoreCase))
+                                                                            {
+                                                                                <span style="margin-left:5px;font-size:11.5px;color:#0369a1;font-weight:750">· Đơn @pay.RefOrderCode</span>
+                                                                            }
+                                                                            <div class="muted" style="font-size:11px">@pay.ForReceivableKindLabel</div>
+                                                                        </td>
+                                                                        <td style="text-align:right;font-weight:850;color:@(isOut ? "#c2410c" : "#15803d")">
+                                                                            @(isOut ? $"−{Money(pay.AmountVnd)}" : Money(pay.AmountVnd))
+                                                                        </td>
+                                                                        <td class="wrap-cell muted">@(string.IsNullOrWhiteSpace(pay.Notes) ? "—" : pay.Notes)</td>
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+
+                                        @if (canOrdersView && custLedgerSectionFilter is "ALL" or "ORDERS_ONLY")
+                                        {
+                                            <div class="sup-subtable-box" style="margin-top:10px">
+                                                <div class="sup-subtable-head orders">
+                                                    <strong>3. Danh sách các Đơn hàng tương ứng đang có trong @m.PeriodLabel (@mOrds.Count đơn · SL: @mOrds.Sum(x => x.TotalQty).ToString("N0"))</strong>
+                                                    @if (canCustomerDebtNumbers)
+                                                    {
+                                                        <span style="font-size:12px;font-weight:700;color:#0f766e">
+                                                            Tổng giá trị đơn: @Money(mOrds.Where(x => x.Status != "CANCELLED").Sum(x => x.OrderAmountVnd)) · Còn nợ trên đơn: @Money(mOrds.Sum(x => x.InvoicedBalanceVnd))
+                                                        </span>
+                                                    }
+                                                </div>
+                                                @if (mOrds.Count == 0)
+                                                {
+                                                    <div class="sup-empty-note">Không có đơn hàng nào của khách hàng trong @m.PeriodLabel.</div>
+                                                }
+                                                else
+                                                {
+                                                    <div class="table-wrap">
+                                                        <table>
+                                                            <thead>
+                                                                <tr>
+                                                                    <th style="width:46px">STT</th>
+                                                                    <th style="width:140px">Thời gian đơn</th>
+                                                                    <th style="width:185px">Mã đơn &amp; Loại đơn</th>
+                                                                    <th style="width:155px">Trạng thái</th>
+                                                                    <th>Chi tiết sản phẩm · IMEI · Biển số xe</th>
+                                                                    <th style="width:185px">NVBH &amp; Thực hiện</th>
+                                                                    @if (canCustomerDebtNumbers)
+                                                                    {
+                                                                        <th style="text-align:right;width:130px">Giá trị đơn</th>
+                                                                        <th style="width:215px">Chứng từ Công nợ &amp; Dư nợ</th>
+                                                                    }
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                @for (var oi = 0; oi < mOrds.Count; oi++)
+                                                                {
+                                                                    var ord = mOrds[oi];
+                                                                    var isOrdExpanded = expandedCustOrderIds.Contains(ord.OrderId);
+                                                                    <tr data-custom-dblclick="1">
+                                                                        <td>@(oi + 1)</td>
+                                                                        <td style="white-space:nowrap">
+                                                                            <div>@ord.OccurredAtDisplay</div>
+                                                                            @if (!string.IsNullOrWhiteSpace(ord.ContactOrPlateSummary))
+                                                                            {
+                                                                                <small class="muted">@ord.ContactOrPlateSummary</small>
+                                                                            }
+                                                                        </td>
+                                                                        <td>
+                                                                            <div><a href="/sales-orders" style="font-weight:800;color:#0369a1"><code>@ord.OrderCode</code></a></div>
+                                                                            <span class="chip @(ord.OrderKind == "RENEWAL" ? "orange-chip" : ord.OrderKind == "CONSIGNMENT" ? "purple-chip" : ord.OrderKind == "COMMERCIAL" ? "green-chip" : "blue-chip")" style="margin-top:3px">
+                                                                                @ord.OrderKindLabel
+                                                                            </span>
+                                                                            @if (!string.IsNullOrWhiteSpace(ord.ParentConsignmentCode))
+                                                                            {
+                                                                                <div style="margin-top:2px"><small style="color:#6d28d9;font-weight:700">Từ ký gửi: @ord.ParentConsignmentCode</small></div>
+                                                                            }
+                                                                        </td>
+                                                                        <td>
+                                                                            <span class="chip @(ord.Status == "COMPLETED" ? "green-chip" : ord.Status == "CANCELLED" ? "" : "orange-chip")">
+                                                                                @ord.StatusLabel
+                                                                            </span>
+                                                                            @if (ord.OrderKind == "CONSIGNMENT" && ord.Status != "CANCELLED")
+                                                                            {
+                                                                                <div style="font-size:11px;color:#475569;margin-top:3px">
+                                                                                    Đã lắp: <strong>@ord.ConsignmentInstalledQty</strong> · Trả kho: <strong>@ord.ConsignmentReturnedQty</strong>
+                                                                                </div>
+                                                                            }
+                                                                        </td>
+                                                                        <td class="wrap-cell" style="max-width:470px">
+                                                                            @if (ord.Lines.Count > 0)
+                                                                            {
+                                                                                var previewOrdLines = isOrdExpanded ? ord.Lines : ord.Lines.Take(3).ToList();
+                                                                                <div style="display:flex;flex-direction:column;gap:3px">
+                                                                                    @foreach (var oln in previewOrdLines)
+                                                                                    {
+                                                                                        var cleanImei = (oln.Imei ?? "").Trim();
+                                                                                        var showImei = !string.IsNullOrWhiteSpace(cleanImei) && !cleanImei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) && !cleanImei.StartsWith("CHO-", StringComparison.OrdinalIgnoreCase);
+                                                                                        <div style="font-size:12.2px;line-height:1.4">
+                                                                                            <code style="font-size:11px;margin-right:5px">@oln.ProductSku</code>
+                                                                                            <span>@oln.ProductName</span>
+                                                                                            @if (canCustomerDebtNumbers && ord.OrderKind != "CONSIGNMENT")
+                                                                                            {
+                                                                                                <strong style="color:#0f172a"> · SL: @oln.Quantity.ToString("N0") × @Money(oln.UnitPriceVnd)</strong>
+                                                                                            }
+                                                                                            else
+                                                                                            {
+                                                                                                <strong style="color:#0f172a"> · SL: @oln.Quantity.ToString("N0")</strong>
+                                                                                            }
+                                                                                            @if (showImei)
+                                                                                            {
+                                                                                                <span style="color:#0369a1;font-weight:700"> · IMEI: @cleanImei</span>
+                                                                                            }
+                                                                                            @if (!string.IsNullOrWhiteSpace(oln.PlateNo))
+                                                                                            {
+                                                                                                <span style="color:#15803d;font-weight:700"> · BS: @oln.PlateNo</span>
+                                                                                            }
+                                                                                            @if (ord.OrderKind == "RENEWAL" && !string.IsNullOrWhiteSpace(oln.NewExpiry))
+                                                                                            {
+                                                                                                <span class="muted"> (@oln.PrevExpiry → @oln.NewExpiry)</span>
+                                                                                            }
+                                                                                            @if (ord.OrderKind == "CONSIGNMENT" && !string.IsNullOrWhiteSpace(oln.ConsumedByOrderCode))
+                                                                                            {
+                                                                                                <span style="color:#6d28d9;font-weight:700"> → @oln.ConsumedByOrderCode</span>
+                                                                                            }
+                                                                                        </div>
+                                                                                    }
+                                                                                    @if (ord.Lines.Count > 3)
+                                                                                    {
+                                                                                        <div>
+                                                                                            <button type="button" class="btn secondary btn-sm" style="padding:2px 8px;font-size:11px" data-confirm="none" @onclick="() => ToggleExpandCustOrder(ord.OrderId)">
+                                                                                                @(isOrdExpanded ? "▲ Thu gọn sản phẩm" : $"▼ Xem đủ {ord.Lines.Count} dòng sản phẩm")
+                                                                                            </button>
+                                                                                        </div>
+                                                                                    }
+                                                                                </div>
+                                                                            }
+                                                                            @if (!string.IsNullOrWhiteSpace(ord.SalesReturnSummary))
+                                                                            {
+                                                                                <div style="margin-top:3px;font-size:11.5px;font-weight:700;color:#c2410c">↩ Trả lại hàng bán: @ord.SalesReturnSummary</div>
+                                                                            }
+                                                                            @if (!string.IsNullOrWhiteSpace(ord.Notes))
+                                                                            {
+                                                                                <div class="muted" style="font-size:11.3px;margin-top:2px">@ord.Notes</div>
+                                                                            }
+                                                                        </td>
+                                                                        <td class="wrap-cell">
+                                                                            <div style="font-size:12px;font-weight:700;color:#0f172a">@ord.SellerDisplay</div>
+                                                                            <small class="muted">TH: @ord.InstallerDisplay</small>
+                                                                        </td>
+                                                                        @if (canCustomerDebtNumbers)
+                                                                        {
+                                                                            <td style="text-align:right;font-weight:800;color:#0f172a">
+                                                                                @(ord.OrderKind == "CONSIGNMENT" ? "0 ₫ (Ký gửi)" : Money(ord.OrderAmountVnd))
+                                                                            </td>
+                                                                            <td class="wrap-cell">
+                                                                                @if (ord.LinkedInvoiceCount > 0)
+                                                                                {
+                                                                                    <div><code>@ord.LinkedInvoiceNos</code></div>
+                                                                                    <div style="font-size:11.5px;margin-top:2px">
+                                                                                        <span style="color:#15803d;font-weight:700">Thu: @Money(ord.InvoicedPaidVnd)</span>
+                                                                                        <span> · </span>
+                                                                                        <span style="font-weight:800;color:@(ord.InvoicedBalanceVnd > 0 ? "#b91c1c" : "#64748b")">Nợ: @Money(ord.InvoicedBalanceVnd)</span>
+                                                                                    </div>
+                                                                                }
+                                                                                else if (ord.OrderKind == "CONSIGNMENT")
+                                                                                {
+                                                                                    <span class="muted">Chưa tính công nợ (Ký gửi)</span>
+                                                                                }
+                                                                                else if (ord.Status == "CANCELLED")
+                                                                                {
+                                                                                    <span class="muted">Đơn đã hủy</span>
+                                                                                }
+                                                                                else
+                                                                                {
+                                                                                    <span class="muted">Chưa sinh HĐ công nợ</span>
+                                                                                }
+                                                                            </td>
+                                                                        }
+                                                                    </tr>
+                                                                }
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                </section>
+                            }
+                        }
+                    }
+                </div>
+            }
+
+            <div class="sup-fs-footer">
+                <div style="font-size:12px;color:#475569">
+                    Đối soát Khách hàng / Đại lý <strong>@cled.CustomerCode — @cled.CustomerName</strong> · Nhấn vào dòng tháng bất kỳ ở bảng tổng hợp để lọc nhanh theo tháng đó.
+                </div>
+                <div style="display:flex;gap:8px;align-items:center">
+                    <a class="btn secondary btn-sm" href="/sales-orders">↗ Mở Đơn hàng</a>
+                    <a class="btn secondary btn-sm" href="/finance">↗ Mở Kế toán Công nợ</a>
+                    <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseCustomerLedgerModal">Đóng</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @if (showSupplierLedgerModal && selectedSupplierLedger is not null)
 {
     var led = selectedSupplierLedger;
@@ -2753,6 +3390,12 @@ else
         color: #065f46;
     }
 
+    .sup-subtable-head.orders {
+        background: #f0fdfa;
+        border-bottom-color: #99f6e4;
+        color: #115e59;
+    }
+
     .sup-empty-note {
         padding: 11px 14px;
         font-size: 12.4px;
@@ -2937,11 +3580,18 @@ else
     private readonly PagerState debtPager = new() { PageSize = 20 };
     private readonly PagerState cashbookPager = new() { PageSize = 20 };
 
-    // Module 1: Customers filters
+    // Module 1: Customers filters & Full-Screen Monthly Ledger + Orders Dialog state
     private long custGroupFilter;
     private long custSellerFilter;
     private string custDebtFilter = "ALL";
     private string custSearch = "";
+    private bool showCustomerLedgerModal;
+    private CustomerLedgerDetailVm? selectedCustomerLedger;
+    private string custLedgerMonthFilter = "ALL";
+    private string custLedgerSectionFilter = "ALL";
+    private string custLedgerSearch = "";
+    private readonly HashSet<long> expandedCustInvoiceIds = [];
+    private readonly HashSet<long> expandedCustOrderIds = [];
 
     // Module 2: Suppliers filters & Full-Screen Monthly Ledger Dialog state
     private long supGroupFilter;
@@ -4504,5 +5154,274 @@ else
             detRows);
 
         feedback = $"Đã xuất tệp Excel Đối soát theo tháng của Nhà cung cấp {led.SupplierName} (2 sheet \"Tổng\" & \"Chi tiết\").";
+    }
+
+    // ==================== DIALOG TOÀN MÀN HÌNH ĐỐI SOÁT KHÁCH HÀNG / ĐẠI LÝ THEO THÁNG & ĐƠN HÀNG ====================
+    private async Task OpenCustomerLedgerModal(long customerId)
+    {
+        if (customerId <= 0) return;
+        selectedCustomerLedger = Db.GetCustomerReportLedger(customerId);
+        if (selectedCustomerLedger is null) return;
+
+        custLedgerMonthFilter = "ALL";
+        custLedgerSectionFilter = !canCustomerDebtNumbers && canOrdersView ? "ORDERS_ONLY" : "ALL";
+        custLedgerSearch = "";
+        expandedCustInvoiceIds.Clear();
+        expandedCustOrderIds.Clear();
+        showCustomerLedgerModal = true;
+
+        try
+        {
+            await JS.InvokeVoidAsync("eval", "if(window.tnmCloseRowDetail){window.tnmCloseRowDetail();}var rd=document.getElementById('tnm-row-detail-overlay');if(rd){rd.hidden=true;}");
+        }
+        catch { }
+    }
+
+    private void CloseCustomerLedgerModal()
+    {
+        showCustomerLedgerModal = false;
+    }
+
+    private async Task StepCustomerLedger(int delta)
+    {
+        if (selectedCustomerLedger is null) return;
+        var list = FilteredCustomerRows;
+        var idx = list.FindIndex(x => x.Customer.Id == selectedCustomerLedger.CustomerId);
+        var nextIdx = idx + delta;
+        if (nextIdx >= 0 && nextIdx < list.Count)
+        {
+            await OpenCustomerLedgerModal(list[nextIdx].Customer.Id);
+        }
+    }
+
+    private void ResetCustLedgerFilters()
+    {
+        custLedgerMonthFilter = "ALL";
+        custLedgerSectionFilter = !canCustomerDebtNumbers && canOrdersView ? "ORDERS_ONLY" : "ALL";
+        custLedgerSearch = "";
+    }
+
+    private void ToggleExpandCustInvoice(long invoiceId)
+    {
+        if (!expandedCustInvoiceIds.Add(invoiceId))
+            expandedCustInvoiceIds.Remove(invoiceId);
+    }
+
+    private void ToggleExpandCustOrder(long orderId)
+    {
+        if (!expandedCustOrderIds.Add(orderId))
+            expandedCustOrderIds.Remove(orderId);
+    }
+
+    private List<CustomerReceivableDocVm> FilterCustomerMonthReceivables(List<CustomerReceivableDocVm> source)
+    {
+        if (!canCustomerDebtNumbers) return [];
+        IEnumerable<CustomerReceivableDocVm> q = source;
+        if (custLedgerSectionFilter == "UNPAID_ONLY")
+            q = q.Where(x => x.BalanceVnd > 0);
+
+        if (!string.IsNullOrWhiteSpace(custLedgerSearch))
+        {
+            var kw = custLedgerSearch.Trim();
+            q = q.Where(x =>
+            {
+                var settleTxt = string.Join(" ", x.Settlements.Select(s => $"{s.PaymentNo} {s.PaidPeriodLabel}"));
+                var linesTxt = string.Join(" ", x.Lines.Select(l => $"{l.ProductSku} {l.Description}"));
+                return ($"{x.InvoiceNo} {x.ReceivableKindLabel} {x.RefOrderCode} {x.ItemSummary} {x.Notes} {linesTxt} {settleTxt}")
+                    .Contains(kw, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+        return q.ToList();
+    }
+
+    private List<CustomerPaymentEntryVm> FilterCustomerMonthPayments(List<CustomerPaymentEntryVm> source)
+    {
+        if (!canCustomerDebtNumbers || custLedgerSectionFilter is "UNPAID_ONLY" or "ORDERS_ONLY" or "RECEIVABLES_ONLY")
+            return [];
+
+        IEnumerable<CustomerPaymentEntryVm> q = source;
+        if (!string.IsNullOrWhiteSpace(custLedgerSearch))
+        {
+            var kw = custLedgerSearch.Trim();
+            q = q.Where(x =>
+                ($"{x.PaymentNo} {x.MethodLabel} {x.CategoryName} {x.ForInvoiceNo} {x.ForInvoicePeriodLabel} {x.ForReceivableKindLabel} {x.RefOrderCode} {x.Notes}")
+                .Contains(kw, StringComparison.OrdinalIgnoreCase));
+        }
+        return q.ToList();
+    }
+
+    private List<CustomerOrderItemVm> FilterCustomerMonthOrders(List<CustomerOrderItemVm> source)
+    {
+        if (!canOrdersView || custLedgerSectionFilter is "UNPAID_ONLY" or "RECEIVABLES_ONLY" or "PAYMENTS_ONLY")
+            return [];
+
+        IEnumerable<CustomerOrderItemVm> q = source;
+        if (!string.IsNullOrWhiteSpace(custLedgerSearch))
+        {
+            var kw = custLedgerSearch.Trim();
+            q = q.Where(x =>
+            {
+                var linesTxt = string.Join(" ", x.Lines.Select(l => $"{l.ProductSku} {l.ProductName} {l.Imei} {l.PlateNo} {l.ConsumedByOrderCode}"));
+                return ($"{x.OrderCode} {x.OrderKindLabel} {x.StatusLabel} {x.SellerDisplay} {x.InstallerDisplay} {x.ContactOrPlateSummary} {x.ParentConsignmentCode} {x.LinkedInvoiceNos} {x.SalesReturnSummary} {x.Notes} {linesTxt}")
+                    .Contains(kw, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+        return q.ToList();
+    }
+
+    private List<CustomerMonthlyLedgerVm> FilteredCustomerLedgerMonths(CustomerLedgerDetailVm cled)
+    {
+        IEnumerable<CustomerMonthlyLedgerVm> q = cled.Months;
+        if (custLedgerMonthFilter != "ALL")
+            q = q.Where(m => string.Equals(m.PeriodKey, custLedgerMonthFilter, StringComparison.OrdinalIgnoreCase));
+
+        if (custLedgerSectionFilter != "ALL" || !string.IsNullOrWhiteSpace(custLedgerSearch))
+        {
+            q = q.Where(m =>
+            {
+                var hasRecs = canCustomerDebtNumbers
+                    && custLedgerSectionFilter is "ALL" or "RECEIVABLES_ONLY" or "UNPAID_ONLY"
+                    && FilterCustomerMonthReceivables(m.ReceivablesInMonth).Count > 0;
+                var hasPays = canCustomerDebtNumbers
+                    && custLedgerSectionFilter is "ALL" or "PAYMENTS_ONLY"
+                    && FilterCustomerMonthPayments(m.PaymentsInMonth).Count > 0;
+                var hasOrds = canOrdersView
+                    && custLedgerSectionFilter is "ALL" or "ORDERS_ONLY"
+                    && FilterCustomerMonthOrders(m.OrdersInMonth).Count > 0;
+                return hasRecs || hasPays || hasOrds;
+            });
+        }
+        return q.ToList();
+    }
+
+    private async Task ExportSingleCustomerLedgerExcel()
+    {
+        if (selectedCustomerLedger is null || (!canCustomerDebtNumbers && !canOrdersView)) return;
+        var cled = selectedCustomerLedger;
+
+        var sumHeaders = new[]
+        {
+            "STT", "Kỳ Tháng/Năm", "Dư nợ đầu tháng (VND)", "Phát sinh Lắp đặt / TM (VND)", "Phát sinh Gia hạn (VND)",
+            "Tổng phát sinh trong tháng (VND)", "Đã thu trong tháng (VND)", "Chi hoàn / CK KH (VND)",
+            "Còn nợ CT của tháng này (VND)", "Dư nợ lũy kế cuối tháng (VND)", "Số đơn hàng trong tháng"
+        };
+        var sumRows = new List<object?[]>(cled.Months.Count + 1);
+        for (var i = 0; i < cled.Months.Count; i++)
+        {
+            var m = cled.Months[i];
+            sumRows.Add([
+                i + 1,
+                m.PeriodLabel,
+                canCustomerDebtNumbers ? m.OpeningDebtVnd : 0L,
+                canCustomerDebtNumbers ? m.IncurredSaleVnd : 0L,
+                canCustomerDebtNumbers ? m.IncurredRenewalVnd : 0L,
+                canCustomerDebtNumbers ? m.IncurredTotalVnd : 0L,
+                canCustomerDebtNumbers ? m.CollectedForDebtInMonthVnd : 0L,
+                canCustomerDebtNumbers ? m.DirectOutRefundInMonthVnd : 0L,
+                canCustomerDebtNumbers ? m.UnpaidOfThisMonthDocsVnd : 0L,
+                canCustomerDebtNumbers ? m.ClosingCumulativeDebtVnd : 0L,
+                m.OrdersInMonth.Count
+            ]);
+        }
+        sumRows.Add([
+            "—",
+            "TỔNG LŨY KẾ TOÀN KỲ",
+            0L,
+            canCustomerDebtNumbers ? cled.TotalSaleAndOpeningVnd : 0L,
+            canCustomerDebtNumbers ? cled.TotalRenewalVnd : 0L,
+            canCustomerDebtNumbers ? cled.TotalIncurredVnd : 0L,
+            canCustomerDebtNumbers ? cled.TotalCollectedDebtVnd : 0L,
+            canCustomerDebtNumbers ? cled.TotalDirectOutRefundVnd : 0L,
+            canCustomerDebtNumbers ? cled.TotalRemainingDebtVnd : 0L,
+            canCustomerDebtNumbers ? cled.TotalRemainingDebtVnd : 0L,
+            cled.TotalOrderCount
+        ]);
+
+        var detHeaders = new[]
+        {
+            "STT", "Kỳ Tháng/Năm", "Loại dòng đối soát", "Ngày phát sinh / Giao dịch", "Mã chứng từ / Phiếu / Đơn hàng",
+            "Phân loại / Trạng thái", "Tham chiếu Đơn / Chứng từ", "Chi tiết sản phẩm / IMEI / Biển số / Nội dung",
+            "Số tiền Phát sinh / Giá trị đơn (VND)", "Số tiền Đã thu / Chi trả (VND)", "Dư nợ còn lại (VND)", "Chi tiết Thanh toán / Ghi chú"
+        };
+        var detRows = new List<object?[]>();
+        var seq = 1;
+        foreach (var m in cled.Months)
+        {
+            if (canCustomerDebtNumbers)
+            {
+                foreach (var doc in m.ReceivablesInMonth)
+                {
+                    var settleSummary = doc.Settlements.Count > 0
+                        ? string.Join(" | ", doc.Settlements.Select(s => $"{s.PaymentNo}: {s.AmountVnd:N0} ₫ ({s.MethodLabel} · {s.PaidPeriodLabel} · {s.PaidAtDisplay})"))
+                        : "Chưa thu tiền";
+                    detRows.Add([
+                        seq++, m.PeriodLabel, "1. Khoản Phát sinh Phải thu", doc.IssuedAtDisplay, doc.InvoiceNo,
+                        doc.ReceivableKindLabel, string.IsNullOrWhiteSpace(doc.RefOrderCode) ? "—" : doc.RefOrderCode,
+                        doc.ItemSummary, doc.TotalVnd, doc.PaidVnd, doc.BalanceVnd, settleSummary
+                    ]);
+                }
+
+                foreach (var pay in m.PaymentsInMonth)
+                {
+                    var isOut = pay.Direction == "OUT";
+                    var refText = !string.IsNullOrWhiteSpace(pay.RefOrderCode) && !string.Equals(pay.RefOrderCode, pay.ForInvoiceNo, StringComparison.OrdinalIgnoreCase)
+                        ? $"{pay.ForInvoiceNo} · Đơn {pay.RefOrderCode} (Kỳ {pay.ForInvoicePeriodLabel})"
+                        : $"{pay.ForInvoiceNo} (Kỳ {pay.ForInvoicePeriodLabel})";
+                    detRows.Add([
+                        seq++, m.PeriodLabel, isOut ? "2B. Khoản Đã chi hoàn / CK Khách hàng" : "2A. Khoản Đã thu trong tháng",
+                        pay.PaidAtDisplay, pay.PaymentNo, $"{pay.CategoryName} ({pay.MethodLabel})",
+                        refText, pay.ForReceivableKindLabel, 0L, isOut ? -pay.AmountVnd : pay.AmountVnd, 0L, pay.Notes
+                    ]);
+                }
+            }
+
+            if (canOrdersView)
+            {
+                foreach (var ord in m.OrdersInMonth)
+                {
+                    var lineText = string.Join(" · ", ord.Lines.Take(6).Select(l =>
+                    {
+                        var im = !string.IsNullOrWhiteSpace(l.Imei) && !l.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) && !l.Imei.StartsWith("CHO-", StringComparison.OrdinalIgnoreCase) ? $" IMEI:{l.Imei}" : "";
+                        var pl = !string.IsNullOrWhiteSpace(l.PlateNo) ? $" BS:{l.PlateNo}" : "";
+                        return $"[{l.ProductSku}] {l.ProductName} (SL:{l.Quantity:N0}{im}{pl})";
+                    })) + (ord.Lines.Count > 6 ? $" (+{ord.Lines.Count - 6} dòng)" : "");
+
+                    var ordNote = string.Join(" · ", new[]
+                    {
+                        $"NVBH: {ord.SellerDisplay}",
+                        string.IsNullOrWhiteSpace(ord.ParentConsignmentCode) ? "" : $"Từ ký gửi: {ord.ParentConsignmentCode}",
+                        string.IsNullOrWhiteSpace(ord.SalesReturnSummary) ? "" : $"Trả hàng: {ord.SalesReturnSummary}",
+                        ord.Notes
+                    }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+                    detRows.Add([
+                        seq++, m.PeriodLabel, "3. Đơn hàng tương ứng của Khách hàng", ord.OccurredAtDisplay, ord.OrderCode,
+                        $"{ord.OrderKindLabel} · {ord.StatusLabel}",
+                        string.IsNullOrWhiteSpace(ord.LinkedInvoiceNos) ? "Chưa có HĐ" : ord.LinkedInvoiceNos,
+                        lineText,
+                        canCustomerDebtNumbers ? ord.OrderAmountVnd : 0L,
+                        canCustomerDebtNumbers ? ord.InvoicedPaidVnd : 0L,
+                        canCustomerDebtNumbers ? ord.InvoicedBalanceVnd : 0L,
+                        ordNote
+                    ]);
+                }
+            }
+        }
+
+        var subTitle = canCustomerDebtNumbers
+            ? $"Tổng phát sinh: {cled.TotalIncurredVnd:N0} ₫ · Đã thu: {cled.TotalCollectedDebtVnd:N0} ₫ · Dư nợ còn lại: {cled.TotalRemainingDebtVnd:N0} ₫ · Đơn hàng: {cled.TotalOrderCount:N0} đơn"
+            : $"Tổng số đơn hàng: {cled.TotalOrderCount:N0} đơn · Số xe hoạt động: {cled.ActiveDeviceCount:N0} xe";
+
+        await ExcelExporter.DownloadTwoSheetAsync(
+            JS,
+            $"doi-soat-khach-hang-{cled.CustomerCode}",
+            $"BÁO CÁO ĐỐI SOÁT CÔNG NỢ, THU CHI & ĐƠN HÀNG KHÁCH HÀNG — {cled.CustomerCode} ({cled.CustomerName})",
+            subTitle,
+            sumHeaders,
+            sumRows,
+            detHeaders,
+            detRows);
+
+        feedback = $"Đã xuất tệp Excel Đối soát theo tháng & Đơn hàng của Khách hàng {cled.CustomerName} (2 sheet \"Tổng\" & \"Chi tiết\").";
     }
 }

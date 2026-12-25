@@ -11143,4 +11143,749 @@ public sealed class DemoDb
             AllPayables: allPayables,
             AllPayments: allPayments);
     }
+
+    public CustomerLedgerDetailVm? GetCustomerReportLedger(long customerId)
+    {
+        if (customerId <= 0) return null;
+        using var c = Open();
+
+        var cust = Query(c, @"
+            SELECT cu.id,
+                   COALESCE(cu.code, ''),
+                   COALESCE(cu.name, ''),
+                   COALESCE(cu.representative_name, ''),
+                   CASE
+                     WHEN sg.id IS NOT NULL THEN COALESCE(cg.name, '') || ' › ' || sg.name
+                     WHEN pg.id IS NOT NULL THEN pg.name || ' › ' || COALESCE(cg.name, '')
+                     ELSE COALESCE(NULLIF(cg.name, ''), 'Khách lẻ / Chưa phân nhóm')
+                   END AS full_group_name,
+                   COALESCE(cu.phone, ''),
+                   COALESCE(cu.address, ''),
+                   COALESCE(sl.code || ' — ' || sl.full_name, NULLIF(cu.source_name, ''), '—'),
+                   (SELECT COUNT(*) FROM activations a WHERE a.customer_id = cu.id AND a.deleted_at IS NULL AND COALESCE(a.is_pre_declared, 0) = 0)
+            FROM customers cu
+            LEFT JOIN customer_groups cg ON cg.id = cu.group_id
+            LEFT JOIN customer_groups pg ON pg.id = cg.parent_id
+            LEFT JOIN customer_groups sg ON sg.id = cu.sub_group_id AND sg.deleted_at IS NULL
+            LEFT JOIN v7_sellers sl ON sl.id = cu.seller_id
+            WHERE cu.id = $cid AND cu.deleted_at IS NULL",
+            r => (
+                Id: L(r, 0),
+                Code: S(r, 1),
+                Name: S(r, 2),
+                RepName: S(r, 3),
+                FullGroup: S(r, 4),
+                Phone: S(r, 5),
+                Address: S(r, 6),
+                SellerDisplay: S(r, 7),
+                DeviceCount: L(r, 8)
+            ),
+            ("$cid", customerId)).FirstOrDefault();
+
+        if (cust.Id == 0) return null;
+
+        static (string PeriodKey, string PeriodLabel, string DisplayDt) ResolvePeriodAndDisplay(string? rawDt)
+        {
+            var dt = VnDateTimeHelper.ParseDbTimestamp(rawDt, false);
+            if (dt.HasValue)
+            {
+                return (
+                    $"{dt.Value.Year:0000}-{dt.Value.Month:00}",
+                    $"Tháng {dt.Value.Month:00}/{dt.Value.Year}",
+                    VnDateTimeHelper.FormatDisplay(rawDt, false)
+                );
+            }
+            var s = (rawDt ?? "").Trim();
+            if (s.Length >= 7 && s[4] == '-'
+                && int.TryParse(s[..4], out var y)
+                && int.TryParse(s.Substring(5, 2), out var m)
+                && y is >= 2000 and <= 2100
+                && m is >= 1 and <= 12)
+            {
+                return ($"{y:0000}-{m:00}", $"Tháng {m:00}/{y}", VnDateTimeHelper.FormatDisplay(s, false));
+            }
+            var today = VnDateTimeHelper.TodayVn;
+            return ($"{today.Year:0000}-{today.Month:00}", $"Tháng {today.Month:00}/{today.Year}", string.IsNullOrWhiteSpace(s) ? "—" : s);
+        }
+
+        static (string KindCode, string KindLabel) ClassifyCustomerReceivableKind(string invoiceNo, string invoiceType, string orderKind)
+        {
+            var no = (invoiceNo ?? "").Trim().ToUpperInvariant();
+            var t = (invoiceType ?? "").Trim().ToUpperInvariant();
+            var ok = (orderKind ?? "").Trim().ToUpperInvariant();
+
+            if (no.StartsWith("HD-KH", StringComparison.Ordinal) && no.Contains("-T", StringComparison.Ordinal))
+                return ("OPENING", "Công nợ đầu kỳ / Chốt kỳ trước");
+            if (t == "RENEWAL" || no.StartsWith("GH-", StringComparison.Ordinal) || ok == "RENEWAL")
+                return ("RENEWAL", "Gia hạn dịch vụ thiết bị (GH7)");
+            if (ok == "COMMERCIAL")
+                return ("COMMERCIAL", "Bán hàng thương mại (TM7)");
+            return ("INSTALL", "Lắp đặt thiết bị & dịch vụ (SO7)");
+        }
+
+        // 1. Nạp toàn bộ chứng từ Phát sinh Phải thu của Khách hàng (SALE / RENEWAL)
+        var rawInvs = Query(c, @"
+            SELECT i.id,
+                   i.invoice_no,
+                   i.invoice_type,
+                   CASE
+                     WHEN length(trim(COALESCE(i.issued_at,''))) > 10 THEN replace(substr(trim(i.issued_at),1,19),'T',' ')
+                     WHEN i.created_at IS NOT NULL AND substr(datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(i.issued_at)
+                       THEN datetime(replace(substr(i.created_at,1,19),'T',' '),'+7 hours')
+                     ELSE trim(COALESCE(NULLIF(i.issued_at,''), substr(COALESCE(i.created_at,''),1,10))) || ' 00:00:00'
+                   END AS resolved_issued_at,
+                   COALESCE(i.due_at, ''),
+                   COALESCE(o.id, 0),
+                   COALESCE(o.code, ''),
+                   COALESCE(NULLIF(o.order_kind, ''), CASE WHEN COALESCE(o.no_install_fee, 0) = 1 THEN 'COMMERCIAL' ELSE '' END),
+                   i.amount_vnd,
+                   COALESCE(i.offset_vnd, 0),
+                   COALESCE((SELECT SUM(pa.allocated_vnd) FROM payment_allocations pa WHERE pa.invoice_id = i.id AND pa.deleted_at IS NULL), 0) AS alloc_paid,
+                   i.status,
+                   COALESCE(i.is_locked, 0),
+                   COALESCE(i.notes, '')
+            FROM invoices i
+            LEFT JOIN renewals rn ON rn.id = i.renewal_id AND rn.deleted_at IS NULL
+            LEFT JOIN v7_orders o ON o.id = COALESCE(i.v7_order_id, rn.v7_order_id) AND o.deleted_at IS NULL
+            WHERE i.deleted_at IS NULL
+              AND i.status <> 'VOID'
+              AND i.invoice_type IN ('SALE', 'RENEWAL')
+              AND i.customer_id = $cid
+            ORDER BY resolved_issued_at DESC, i.id DESC",
+            r => (
+                Id: L(r, 0),
+                No: S(r, 1),
+                InvType: S(r, 2),
+                IssuedAt: S(r, 3),
+                DueAt: S(r, 4),
+                OrderId: L(r, 5),
+                OrderCode: S(r, 6),
+                OrderKind: S(r, 7),
+                Total: Math.Max(0, L(r, 8)),
+                Offset: Math.Max(0, L(r, 9)),
+                AllocPaid: Math.Max(0, L(r, 10)),
+                Status: S(r, 11),
+                IsLocked: L(r, 12) == 1,
+                Notes: S(r, 13)
+            ),
+            ("$cid", cust.Id));
+
+        var invIds = rawInvs.Select(x => x.Id).ToHashSet();
+
+        // 2. Nạp dòng chi tiết (invoice_lines) của các chứng từ Khách hàng này
+        var linesByInv = new Dictionary<long, List<InvoiceLineVm>>();
+        if (invIds.Count > 0)
+        {
+            var idCsv = string.Join(",", invIds);
+            var rawLines = Query(c, $@"
+                SELECT il.id, il.invoice_id, COALESCE(il.description,''), COALESCE(p.sku,''), il.quantity, il.unit_price_vnd
+                FROM invoice_lines il
+                LEFT JOIN products p ON p.id = il.product_id
+                WHERE il.deleted_at IS NULL AND il.invoice_id IN ({idCsv})
+                ORDER BY il.invoice_id, il.id",
+                r => new InvoiceLineVm(L(r, 0), L(r, 1), S(r, 2), S(r, 3), L(r, 4), L(r, 5)));
+            foreach (var ln in rawLines)
+            {
+                if (!linesByInv.TryGetValue(ln.InvoiceId, out var list))
+                {
+                    list = [];
+                    linesByInv[ln.InvoiceId] = list;
+                }
+                list.Add(ln);
+            }
+        }
+
+        // 3. Nạp toàn bộ khoản Đã thu phân bổ (payment_allocations) gắn với các chứng từ Khách hàng này
+        var allocsByInv = new Dictionary<long, List<CustomerReceivableSettlementVm>>();
+        if (invIds.Count > 0)
+        {
+            var idCsv = string.Join(",", invIds);
+            var rawAllocs = Query(c, $@"
+                SELECT pa.invoice_id,
+                       p.id,
+                       p.payment_no,
+                       CASE
+                         WHEN length(trim(COALESCE(p.paid_at,''))) > 10 THEN replace(substr(trim(p.paid_at),1,19),'T',' ')
+                         WHEN p.created_at IS NOT NULL AND substr(datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(p.paid_at)
+                           THEN datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours')
+                         ELSE trim(COALESCE(NULLIF(p.paid_at,''), substr(COALESCE(p.created_at,''),1,10))) || ' 00:00:00'
+                       END AS resolved_paid_at,
+                       p.method,
+                       pa.allocated_vnd,
+                       COALESCE(ec.name, 'Thu tiền công nợ Khách hàng / Đại lý'),
+                       COALESCE(p.notes, '')
+                FROM payment_allocations pa
+                JOIN payments p ON p.id = pa.payment_id AND p.deleted_at IS NULL
+                LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
+                WHERE pa.deleted_at IS NULL AND pa.invoice_id IN ({idCsv})
+                ORDER BY resolved_paid_at ASC, pa.id ASC",
+                r => (
+                    InvId: L(r, 0),
+                    PayId: L(r, 1),
+                    PayNo: S(r, 2),
+                    PaidAt: S(r, 3),
+                    Method: S(r, 4),
+                    Amt: Math.Max(0, L(r, 5)),
+                    CatName: S(r, 6),
+                    Notes: S(r, 7)
+                ));
+
+            foreach (var al in rawAllocs)
+            {
+                if (!allocsByInv.TryGetValue(al.InvId, out var list))
+                {
+                    list = [];
+                    allocsByInv[al.InvId] = list;
+                }
+                var (pKey, pLbl, pDisp) = ResolvePeriodAndDisplay(al.PaidAt);
+                list.Add(new CustomerReceivableSettlementVm(
+                    PaymentId: al.PayId,
+                    PaymentNo: al.PayNo,
+                    PaidAt: al.PaidAt,
+                    PaidAtDisplay: pDisp,
+                    PaidPeriodKey: pKey,
+                    PaidPeriodLabel: pLbl,
+                    Method: al.Method,
+                    MethodLabel: al.Method == "CASH" ? "Tiền mặt" : "Ngân hàng",
+                    AmountVnd: al.Amt,
+                    CategoryName: al.CatName,
+                    Notes: al.Notes,
+                    ItemKind: "ALLOCATION"));
+            }
+        }
+
+        // 4. Dựng danh sách Chứng từ Phát sinh Phải thu & Bút toán Đã thu / Đã chi
+        var allReceivables = new List<CustomerReceivableDocVm>(rawInvs.Count);
+        var allPayments = new List<CustomerPaymentEntryVm>();
+        var invoicesByOrderId = new Dictionary<long, List<CustomerReceivableDocVm>>();
+
+        long collectedCash = 0, collectedBank = 0, collectedOffsetOrSettle = 0;
+
+        foreach (var inv in rawInvs)
+        {
+            var (invPKey, invPLbl, invDispDt) = ResolvePeriodAndDisplay(inv.IssuedAt);
+            var (kindCode, kindLabel) = ClassifyCustomerReceivableKind(inv.No, inv.InvType, inv.OrderKind);
+            var invLines = linesByInv.TryGetValue(inv.Id, out var lns) ? lns : [];
+            var settlements = allocsByInv.TryGetValue(inv.Id, out var als) ? new List<CustomerReceivableSettlementVm>(als) : [];
+
+            var effectivePaid = string.Equals(inv.Status, "PAID", StringComparison.OrdinalIgnoreCase)
+                ? inv.Total
+                : Math.Min(inv.Total, inv.AllocPaid + inv.Offset);
+            var balance = Math.Max(0, inv.Total - effectivePaid);
+
+            foreach (var al in settlements)
+            {
+                if (al.Method == "CASH") collectedCash += al.AmountVnd;
+                else collectedBank += al.AmountVnd;
+
+                allPayments.Add(new CustomerPaymentEntryVm(
+                    PaymentId: al.PaymentId,
+                    PaymentNo: al.PaymentNo,
+                    Direction: "IN",
+                    PaidAt: al.PaidAt,
+                    PaidAtDisplay: al.PaidAtDisplay,
+                    PeriodKey: al.PaidPeriodKey,
+                    PeriodLabel: al.PaidPeriodLabel,
+                    Method: al.Method,
+                    MethodLabel: al.MethodLabel,
+                    AmountVnd: al.AmountVnd,
+                    EntrySourceKind: "ALLOCATION",
+                    ForInvoiceId: inv.Id,
+                    ForInvoiceNo: inv.No,
+                    ForInvoicePeriodLabel: invPLbl,
+                    ForReceivableKindLabel: kindLabel,
+                    RefOrderCode: inv.OrderCode,
+                    CategoryName: al.CategoryName,
+                    Notes: al.Notes));
+            }
+
+            if (inv.Offset > 0)
+            {
+                collectedOffsetOrSettle += inv.Offset;
+                var isReturnOffset = inv.Notes.Contains("TH7-", StringComparison.OrdinalIgnoreCase)
+                                  || inv.Notes.Contains("trả hàng", StringComparison.OrdinalIgnoreCase);
+                var offCode = isReturnOffset ? "CẤN TRỪ TRẢ HÀNG" : "CẤN TRỪ";
+                var offLabel = isReturnOffset ? "Cấn trừ trả hàng bán (TH7)" : "Cấn trừ công nợ trực tiếp";
+                settlements.Add(new CustomerReceivableSettlementVm(
+                    0, offCode, inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "OFFSET", offLabel, inv.Offset, offLabel, inv.Notes, "OFFSET"));
+                allPayments.Add(new CustomerPaymentEntryVm(
+                    0, offCode, "IN", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "OFFSET", offLabel, inv.Offset, "OFFSET",
+                    inv.Id, inv.No, invPLbl, kindLabel, inv.OrderCode, offLabel, inv.Notes));
+            }
+
+            var zeroSettled = string.Equals(inv.Status, "PAID", StringComparison.OrdinalIgnoreCase)
+                ? Math.Max(0, inv.Total - inv.AllocPaid - inv.Offset)
+                : 0L;
+            if (zeroSettled > 0)
+            {
+                collectedOffsetOrSettle += zeroSettled;
+                settlements.Add(new CustomerReceivableSettlementVm(
+                    0, "CHỐT = 0", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "SETTLE", "Chốt tất toán = 0", zeroSettled, "Tất toán nhanh đưa dư nợ về 0 ₫", inv.Notes, "ZERO_SETTLE"));
+                allPayments.Add(new CustomerPaymentEntryVm(
+                    0, "CHỐT = 0", "IN", inv.IssuedAt, invDispDt, invPKey, invPLbl,
+                    "SETTLE", "Chốt tất toán = 0", zeroSettled, "ZERO_SETTLE",
+                    inv.Id, inv.No, invPLbl, kindLabel, inv.OrderCode, "Chốt tất toán công nợ = 0 ₫", inv.Notes));
+            }
+
+            var itemSummary = invLines.Count > 0
+                ? string.Join(" · ", invLines.Take(4).Select(l =>
+                    $"{(string.IsNullOrWhiteSpace(l.ProductSku) ? "" : $"[{l.ProductSku}] ")}{l.Description} (SL: {l.Quantity:N0} × {l.UnitPrice:N0} ₫)"))
+                  + (invLines.Count > 4 ? $" (+{invLines.Count - 4} dòng khác)" : "")
+                : inv.Notes;
+
+            var docVm = new CustomerReceivableDocVm(
+                InvoiceId: inv.Id,
+                InvoiceNo: inv.No,
+                ReceivableKindCode: kindCode,
+                ReceivableKindLabel: kindLabel,
+                IssuedAt: inv.IssuedAt,
+                IssuedAtDisplay: invDispDt,
+                PeriodKey: invPKey,
+                PeriodLabel: invPLbl,
+                DueAtDisplay: VnDateTimeHelper.FormatDateOnly(inv.DueAt),
+                RefOrderId: inv.OrderId > 0 ? inv.OrderId : null,
+                RefOrderCode: inv.OrderCode,
+                TotalVnd: inv.Total,
+                PaidVnd: effectivePaid,
+                BalanceVnd: balance,
+                Status: inv.Status,
+                IsLocked: inv.IsLocked,
+                ItemSummary: itemSummary,
+                Notes: inv.Notes,
+                Lines: invLines,
+                Settlements: settlements);
+
+            allReceivables.Add(docVm);
+
+            if (inv.OrderId > 0)
+            {
+                if (!invoicesByOrderId.TryGetValue(inv.OrderId, out var ordInvs))
+                {
+                    ordInvs = [];
+                    invoicesByOrderId[inv.OrderId] = ordInvs;
+                }
+                ordInvs.Add(docVm);
+            }
+        }
+
+        // 5. Bổ sung các Phiếu Thu trực tiếp (IN) & Phiếu Chi hoàn tiền / chiết khấu (OUT) của Khách hàng (không gắn payment_allocations)
+        var directCustomerPays = Query(c, @"
+            SELECT p.id,
+                   p.payment_no,
+                   COALESCE(p.direction, 'IN'),
+                   CASE
+                     WHEN length(trim(COALESCE(p.paid_at,''))) > 10 THEN replace(substr(trim(p.paid_at),1,19),'T',' ')
+                     WHEN p.created_at IS NOT NULL AND substr(datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours'),1,10)=trim(p.paid_at)
+                       THEN datetime(replace(substr(p.created_at,1,19),'T',' '),'+7 hours')
+                     ELSE trim(COALESCE(NULLIF(p.paid_at,''), substr(COALESCE(p.created_at,''),1,10))) || ' 00:00:00'
+                   END AS resolved_paid_at,
+                   p.method,
+                   p.amount_vnd,
+                   COALESCE(ec.name, CASE WHEN p.direction='OUT' THEN 'Chi hoàn tiền / Chiết khấu Khách hàng' ELSE 'Thu trực tiếp Khách hàng' END),
+                   COALESCE(o.code, ''),
+                   COALESCE(p.reference_doc, ''),
+                   COALESCE(p.notes, '')
+            FROM payments p
+            LEFT JOIN expense_categories ec ON ec.id = p.expense_category_id
+            LEFT JOIN v7_orders o ON o.id = p.v7_order_id AND o.deleted_at IS NULL
+            WHERE p.deleted_at IS NULL
+              AND p.customer_id = $cid
+              AND NOT EXISTS (SELECT 1 FROM payment_allocations pa WHERE pa.payment_id = p.id AND pa.deleted_at IS NULL)
+            ORDER BY resolved_paid_at DESC, p.id DESC",
+            r => (
+                PayId: L(r, 0),
+                PayNo: S(r, 1),
+                Dir: S(r, 2),
+                PaidAt: S(r, 3),
+                Method: S(r, 4),
+                Amt: Math.Max(0, L(r, 5)),
+                CatName: S(r, 6),
+                OrderCode: S(r, 7),
+                RefDoc: S(r, 8),
+                Notes: S(r, 9)
+            ),
+            ("$cid", cust.Id));
+
+        long totalDirectIn = 0, totalDirectOutRefund = 0;
+        foreach (var dp in directCustomerPays)
+        {
+            var isOut = string.Equals(dp.Dir, "OUT", StringComparison.OrdinalIgnoreCase);
+            if (isOut) totalDirectOutRefund += dp.Amt;
+            else totalDirectIn += dp.Amt;
+
+            var (pKey, pLbl, pDisp) = ResolvePeriodAndDisplay(dp.PaidAt);
+            var refTarget = !string.IsNullOrWhiteSpace(dp.RefDoc)
+                ? dp.RefDoc
+                : (!string.IsNullOrWhiteSpace(dp.OrderCode)
+                    ? dp.OrderCode
+                    : (isOut ? "Phiếu chi hoàn / CK Khách hàng" : "Thu trực tiếp ngoài công nợ"));
+
+            allPayments.Add(new CustomerPaymentEntryVm(
+                PaymentId: dp.PayId,
+                PaymentNo: dp.PayNo,
+                Direction: isOut ? "OUT" : "IN",
+                PaidAt: dp.PaidAt,
+                PaidAtDisplay: pDisp,
+                PeriodKey: pKey,
+                PeriodLabel: pLbl,
+                Method: dp.Method,
+                MethodLabel: dp.Method == "CASH" ? "Tiền mặt" : "Ngân hàng",
+                AmountVnd: dp.Amt,
+                EntrySourceKind: isOut ? "DIRECT_OUT" : "DIRECT_IN",
+                ForInvoiceId: null,
+                ForInvoiceNo: refTarget,
+                ForInvoicePeriodLabel: pLbl,
+                ForReceivableKindLabel: isOut ? "Đã chi hoàn tiền / Chiết khấu KH" : "Thu trực tiếp ngoài công nợ",
+                RefOrderCode: dp.OrderCode,
+                CategoryName: dp.CatName,
+                Notes: dp.Notes));
+        }
+
+        allPayments = allPayments
+            .OrderByDescending(x => x.PeriodKey)
+            .ThenByDescending(x => x.PaidAt)
+            .ThenByDescending(x => x.PaymentId)
+            .ToList();
+
+        // 6. Nạp toàn bộ Đơn hàng tương ứng của Khách hàng (SO7 · TM7 · GH7 · KG7 — không giới hạn 350 dòng)
+        var rawOrders = Query(c, @"
+            SELECT o.id,
+                   o.code,
+                   COALESCE(NULLIF(o.order_kind,''), CASE WHEN COALESCE(o.no_install_fee,0)=1 THEN 'COMMERCIAL' ELSE 'INSTALL' END) AS ord_kind,
+                   o.status,
+                   COALESCE(o.source, 'INTERNAL'),
+                   COALESCE(o.deduct_stock, 1),
+                   CASE
+                     WHEN length(trim(COALESCE(o.activated_at,''))) >= 10 AND substr(trim(COALESCE(o.activated_at,'')),5,1)='-'
+                       THEN trim(o.activated_at) || CASE WHEN length(trim(o.activated_at))=10 THEN ' 00:00:00' ELSE '' END
+                     WHEN o.completed_at IS NOT NULL AND trim(o.completed_at) <> ''
+                       THEN datetime(replace(substr(trim(o.completed_at),1,19),'T',' '), '+7 hours')
+                     ELSE datetime(replace(substr(trim(COALESCE(o.created_at,'')),1,19),'T',' '), '+7 hours')
+                   END AS resolved_ord_dt,
+                   COALESCE(sl.code || ' — ' || sl.full_name, NULLIF(o.sale_source,''), NULLIF(cu.source_name,''), u.display_name, '—') AS seller_disp,
+                   COALESCE(NULLIF(o.installer,''), ''),
+                   COALESCE(o.contact_name, ''),
+                   COALESCE(o.plate_no, ''),
+                   COALESCE(o.unit_price_vnd, 0),
+                   COALESCE((SELECT op.code FROM v7_orders op WHERE op.id = o.parent_consignment_order_id LIMIT 1), ''),
+                   COALESCE(o.notes, '')
+            FROM v7_orders o
+            JOIN customers cu ON cu.id = o.customer_id
+            LEFT JOIN app_users u ON u.id = o.seller_id
+            LEFT JOIN v7_sellers sl ON sl.id = COALESCE(o.seller_record_id, cu.seller_id)
+            WHERE o.deleted_at IS NULL
+              AND o.customer_id = $cid
+            ORDER BY o.id DESC",
+            r => (
+                Id: L(r, 0),
+                Code: S(r, 1),
+                Kind: S(r, 2),
+                Status: S(r, 3),
+                Source: S(r, 4),
+                DeductStock: L(r, 5) == 1,
+                OrdDt: S(r, 6),
+                SellerDisp: S(r, 7),
+                InstallerDisp: S(r, 8),
+                ContactName: S(r, 9),
+                PlateNo: S(r, 10),
+                HeaderPrice: L(r, 11),
+                ParentKgCode: S(r, 12),
+                Notes: S(r, 13)
+            ),
+            ("$cid", cust.Id));
+
+        var ordIds = rawOrders.Select(x => x.Id).ToHashSet();
+        var ordLinesByOrder = new Dictionary<long, List<CustomerOrderLineItemVm>>();
+        var returnsByOrder = new Dictionary<long, List<(string Code, long Qty, long NetCreditVnd)>>();
+
+        if (ordIds.Count > 0)
+        {
+            var ordIdCsv = string.Join(",", ordIds);
+            var rawOrdLines = Query(c, $@"
+                SELECT l.id,
+                       l.order_id,
+                       COALESCE(p.sku, ''),
+                       COALESCE(p.name, ''),
+                       COALESCE(p.is_serialized, 0),
+                       l.quantity,
+                       l.unit_price_vnd,
+                       COALESCE(l.imei, ''),
+                       COALESCE(l.plate_no, ''),
+                       COALESCE(l.consignment_line_status, ''),
+                       COALESCE((SELECT oc.code FROM v7_orders oc WHERE oc.id = l.consumed_by_order_id LIMIT 1), ''),
+                       COALESCE(l.prev_expiry, ''),
+                       COALESCE(l.new_expiry, '')
+                FROM v7_order_lines l
+                JOIN products p ON p.id = l.product_id
+                WHERE l.deleted_at IS NULL AND l.order_id IN ({ordIdCsv})
+                ORDER BY l.order_id DESC, l.id ASC",
+                r => (
+                    OrderId: L(r, 1),
+                    Item: new CustomerOrderLineItemVm(
+                        LineId: L(r, 0),
+                        ProductSku: S(r, 2),
+                        ProductName: S(r, 3),
+                        IsSerialized: L(r, 4) == 1,
+                        Quantity: Math.Max(0, L(r, 5)),
+                        UnitPriceVnd: Math.Max(0, L(r, 6)),
+                        LineTotalVnd: Math.Max(0, L(r, 5)) * Math.Max(0, L(r, 6)),
+                        Imei: S(r, 7),
+                        PlateNo: S(r, 8),
+                        ConsignmentStatus: S(r, 9),
+                        ConsumedByOrderCode: S(r, 10),
+                        PrevExpiry: S(r, 11),
+                        NewExpiry: S(r, 12))
+                ));
+
+            foreach (var ol in rawOrdLines)
+            {
+                if (!ordLinesByOrder.TryGetValue(ol.OrderId, out var list))
+                {
+                    list = [];
+                    ordLinesByOrder[ol.OrderId] = list;
+                }
+                list.Add(ol.Item);
+            }
+
+            if (Query(c, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='v7_sales_returns'", r => L(r, 0)).FirstOrDefault() > 0)
+            {
+                var rawRets = Query(c, $@"
+                    SELECT order_id, return_code, quantity, return_amount_vnd - COALESCE(return_fee_vnd, 0)
+                    FROM v7_sales_returns
+                    WHERE deleted_at IS NULL AND order_id IN ({ordIdCsv})
+                    ORDER BY id ASC",
+                    r => (OrderId: L(r, 0), Code: S(r, 1), Qty: L(r, 2), NetVnd: L(r, 3)));
+                foreach (var sr in rawRets)
+                {
+                    if (!returnsByOrder.TryGetValue(sr.OrderId, out var list))
+                    {
+                        list = [];
+                        returnsByOrder[sr.OrderId] = list;
+                    }
+                    list.Add((sr.Code, sr.Qty, sr.NetVnd));
+                }
+            }
+        }
+
+        var allOrders = new List<CustomerOrderItemVm>(rawOrders.Count);
+        foreach (var ord in rawOrders)
+        {
+            var oLines = ordLinesByOrder.TryGetValue(ord.Id, out var lns) ? lns : [];
+            var linkedInvs = invoicesByOrderId.TryGetValue(ord.Id, out var li) ? li : [];
+
+            // Nếu đơn hoàn thành có hóa đơn gắn kèm, ưu tiên lấy kỳ tháng theo chứng từ công nợ để khớp 100% kỳ tháng đối soát tài chính
+            string ordPKey, ordPLbl, ordDispDt;
+            if (linkedInvs.Count > 0)
+            {
+                var firstInv = linkedInvs[0];
+                ordPKey = firstInv.PeriodKey;
+                ordPLbl = firstInv.PeriodLabel;
+                var (_, _, dDisp) = ResolvePeriodAndDisplay(ord.OrdDt);
+                ordDispDt = dDisp;
+            }
+            else
+            {
+                (ordPKey, ordPLbl, ordDispDt) = ResolvePeriodAndDisplay(ord.OrdDt);
+            }
+
+            var kindLabel = ord.Kind switch
+            {
+                "CONSIGNMENT" => "Đơn ký gửi (KG7)",
+                "RENEWAL" => "Đơn gia hạn (GH7)",
+                "COMMERCIAL" => "Đơn thương mại (TM7)",
+                _ => "Đơn lắp đặt (SO7)"
+            };
+
+            var heldQty = ord.Kind == "CONSIGNMENT"
+                ? oLines.Where(x => string.IsNullOrWhiteSpace(x.ConsignmentStatus) || x.ConsignmentStatus == "HELD").Sum(x => x.Quantity)
+                : 0L;
+            var instQty = ord.Kind == "CONSIGNMENT"
+                ? oLines.Where(x => x.ConsignmentStatus == "INSTALLED").Sum(x => x.Quantity)
+                : 0L;
+            var retKgQty = ord.Kind == "CONSIGNMENT"
+                ? oLines.Where(x => x.ConsignmentStatus == "RETURNED").Sum(x => x.Quantity)
+                : 0L;
+
+            var hasMissingImei = ord.Kind is not ("RENEWAL" or "CONSIGNMENT")
+                              && ord.Status == "COMPLETED"
+                              && oLines.Any(x => x.IsSerialized && (string.IsNullOrWhiteSpace(x.Imei) || x.Imei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase) || x.Imei.StartsWith("CHO-", StringComparison.OrdinalIgnoreCase)));
+
+            var statusLabel = ord.Kind == "CONSIGNMENT"
+                ? (ord.Status == "CANCELLED"
+                    ? "Đã hủy ký gửi"
+                    : heldQty > 0 ? $"Đang ký gửi (Giữ {heldQty:N0}/{oLines.Sum(x => x.Quantity):N0})" : "Đã tất toán ký gửi")
+                : ord.Status switch
+                {
+                    "COMPLETED" => hasMissingImei ? "Đã HT (Chờ nhập IMEI)" : "Đã hoàn thành",
+                    "CANCELLED" => "Đã hủy",
+                    "ASSIGNED" => "Đã điều phối KT",
+                    "APPROVED" => "Đã duyệt chờ lắp",
+                    _ => "Chờ duyệt / Đang xử lý"
+                };
+
+            var totalQty = oLines.Count > 0 ? oLines.Sum(x => x.Quantity) : 1L;
+            var orderAmt = ord.Kind == "CONSIGNMENT"
+                ? 0L
+                : (oLines.Count > 0 ? oLines.Sum(x => x.LineTotalVnd) : Math.Max(0, ord.HeaderPrice));
+
+            var linkedInvNos = linkedInvs.Count == 0
+                ? ""
+                : (linkedInvs.Count <= 2
+                    ? string.Join(", ", linkedInvs.Select(x => x.InvoiceNo))
+                    : $"{linkedInvs[0].InvoiceNo}, {linkedInvs[1].InvoiceNo} (+{linkedInvs.Count - 2} CT)");
+
+            var srSummary = returnsByOrder.TryGetValue(ord.Id, out var srs) && srs.Count > 0
+                ? string.Join(" · ", srs.Select(s => $"{s.Code} (-{s.NetCreditVnd:N0} ₫)"))
+                : "";
+
+            var contactPlate = !string.IsNullOrWhiteSpace(ord.ContactName) && !string.IsNullOrWhiteSpace(ord.PlateNo)
+                ? $"{ord.ContactName} · BS: {ord.PlateNo}"
+                : (!string.IsNullOrWhiteSpace(ord.ContactName) ? ord.ContactName : ord.PlateNo);
+
+            allOrders.Add(new CustomerOrderItemVm(
+                OrderId: ord.Id,
+                OrderCode: ord.Code,
+                OrderKind: ord.Kind,
+                OrderKindLabel: kindLabel,
+                Status: ord.Status,
+                StatusLabel: statusLabel,
+                Source: ord.Source,
+                DeductStock: ord.DeductStock,
+                OccurredAt: ord.OrdDt,
+                OccurredAtDisplay: ordDispDt,
+                PeriodKey: ordPKey,
+                PeriodLabel: ordPLbl,
+                SellerDisplay: ord.SellerDisp,
+                InstallerDisplay: string.IsNullOrWhiteSpace(ord.InstallerDisp)
+                    ? (ord.Kind == "RENEWAL" ? "Gia hạn dịch vụ" : ord.Kind == "COMMERCIAL" ? "Bán thương mại" : "—")
+                    : ord.InstallerDisp,
+                ContactOrPlateSummary: contactPlate,
+                TotalQty: totalQty,
+                OrderAmountVnd: orderAmt,
+                ParentConsignmentCode: ord.ParentKgCode,
+                ConsignmentHeldQty: heldQty,
+                ConsignmentInstalledQty: instQty,
+                ConsignmentReturnedQty: retKgQty,
+                LinkedInvoiceCount: linkedInvs.Count,
+                LinkedInvoiceNos: linkedInvNos,
+                InvoicedTotalVnd: linkedInvs.Sum(x => x.TotalVnd),
+                InvoicedPaidVnd: linkedInvs.Sum(x => x.PaidVnd),
+                InvoicedBalanceVnd: linkedInvs.Sum(x => x.BalanceVnd),
+                SalesReturnSummary: srSummary,
+                Notes: ord.Notes,
+                Lines: oLines));
+        }
+
+        // 7. Tổng hợp dòng chảy theo từng Tháng (Cũ -> Mới để tính Dư nợ đầu tháng & Dư nợ lũy kế cuối tháng, sau đó đảo Mới -> Cũ để hiển thị)
+        var allMonthKeys = allReceivables.Select(x => x.PeriodKey)
+            .Concat(allPayments.Select(x => x.PeriodKey))
+            .Concat(allOrders.Select(x => x.PeriodKey))
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var monthlyChrono = new List<CustomerMonthlyLedgerVm>(allMonthKeys.Count);
+        long runningDebt = 0;
+        foreach (var mKey in allMonthKeys)
+        {
+            var mReceivables = allReceivables
+                .Where(x => string.Equals(x.PeriodKey, mKey, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => x.IssuedAt)
+                .ThenByDescending(x => x.InvoiceId)
+                .ToList();
+            var mPayments = allPayments
+                .Where(x => string.Equals(x.PeriodKey, mKey, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var mOrders = allOrders
+                .Where(x => string.Equals(x.PeriodKey, mKey, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => x.OrderId)
+                .ToList();
+
+            var mLabel = mReceivables.FirstOrDefault()?.PeriodLabel
+                      ?? mPayments.FirstOrDefault()?.PeriodLabel
+                      ?? mOrders.FirstOrDefault()?.PeriodLabel
+                      ?? (mKey.Length >= 7 ? $"Tháng {mKey.Substring(5, 2)}/{mKey[..4]}" : mKey);
+
+            var opening = runningDebt;
+            var incRenewal = mReceivables.Where(x => x.ReceivableKindCode == "RENEWAL").Sum(x => x.TotalVnd);
+            var incTotal = mReceivables.Sum(x => x.TotalVnd);
+            var incSale = Math.Max(0, incTotal - incRenewal);
+
+            var collectedDebtInMonth = mPayments
+                .Where(x => x.Direction == "IN" && x.EntrySourceKind is not ("DIRECT_IN" or "DIRECT_OUT"))
+                .Sum(x => x.AmountVnd);
+            var directInMonth = mPayments
+                .Where(x => x.EntrySourceKind == "DIRECT_IN")
+                .Sum(x => x.AmountVnd);
+            var directOutRefundMonth = mPayments
+                .Where(x => x.EntrySourceKind == "DIRECT_OUT")
+                .Sum(x => x.AmountVnd);
+
+            var closing = opening + incTotal - collectedDebtInMonth;
+            var unpaidThisMonthDocs = mReceivables.Sum(x => x.BalanceVnd);
+
+            monthlyChrono.Add(new CustomerMonthlyLedgerVm(
+                PeriodKey: mKey,
+                PeriodLabel: mLabel,
+                OpeningDebtVnd: opening,
+                IncurredSaleVnd: incSale,
+                IncurredRenewalVnd: incRenewal,
+                IncurredTotalVnd: incTotal,
+                CollectedForDebtInMonthVnd: collectedDebtInMonth,
+                DirectInInMonthVnd: directInMonth,
+                DirectOutRefundInMonthVnd: directOutRefundMonth,
+                ClosingCumulativeDebtVnd: closing,
+                UnpaidOfThisMonthDocsVnd: unpaidThisMonthDocs,
+                ReceivablesInMonth: mReceivables,
+                PaymentsInMonth: mPayments,
+                OrdersInMonth: mOrders));
+
+            runningDebt = closing;
+        }
+
+        monthlyChrono.Reverse();
+
+        var totIncurred = allReceivables.Sum(x => x.TotalVnd);
+        var totRenewal = allReceivables.Where(x => x.ReceivableKindCode == "RENEWAL").Sum(x => x.TotalVnd);
+        var totSaleOpening = Math.Max(0, totIncurred - totRenewal);
+        var totCollectedDebt = allReceivables.Sum(x => x.PaidVnd);
+        var totRemain = allReceivables.Sum(x => x.BalanceVnd);
+
+        var completedOrdCnt = allOrders.Count(x => x.OrderKind != "CONSIGNMENT" && string.Equals(x.Status, "COMPLETED", StringComparison.OrdinalIgnoreCase));
+        var processingOrdCnt = allOrders.Count(x => x.OrderKind != "CONSIGNMENT" && x.Status is not ("COMPLETED" or "CANCELLED"));
+        var consignOrdCnt = allOrders.Count(x => x.OrderKind == "CONSIGNMENT" && x.Status != "CANCELLED");
+
+        return new CustomerLedgerDetailVm(
+            CustomerId: cust.Id,
+            CustomerCode: cust.Code,
+            CustomerName: cust.Name,
+            RepresentativeName: cust.RepName,
+            FullGroupName: cust.FullGroup,
+            Phone: cust.Phone,
+            Address: cust.Address,
+            SellerDisplay: cust.SellerDisplay,
+            ActiveDeviceCount: cust.DeviceCount,
+            TotalIncurredVnd: totIncurred,
+            TotalSaleAndOpeningVnd: totSaleOpening,
+            TotalRenewalVnd: totRenewal,
+            TotalCollectedDebtVnd: totCollectedDebt,
+            TotalDirectInVnd: totalDirectIn,
+            TotalDirectOutRefundVnd: totalDirectOutRefund,
+            TotalRemainingDebtVnd: totRemain,
+            CollectedCashVnd: collectedCash,
+            CollectedBankVnd: collectedBank,
+            CollectedOffsetOrSettleVnd: collectedOffsetOrSettle,
+            TotalOrderCount: allOrders.Count,
+            CompletedOrderCount: completedOrdCnt,
+            ProcessingOrderCount: processingOrdCnt,
+            ConsignmentOrderCount: consignOrdCnt,
+            Months: monthlyChrono,
+            AllReceivables: allReceivables,
+            AllPayments: allPayments,
+            AllOrders: allOrders);
+    }
 }
