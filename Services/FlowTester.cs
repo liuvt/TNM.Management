@@ -2506,7 +2506,77 @@ public static class FlowTester
                     && supLed.AllPayables.All(p => p.Settlements.Sum(s => s.AmountVnd) == p.PaidVnd),
                     $"Đối soát NCC theo tháng phải cân đối 100%: Phải trả={supLed.TotalPayableVnd:N0}, Đã chi={supLed.TotalPaidDebtVnd:N0}, Dư nợ={supLed.TotalRemainingDebtVnd:N0}.");
 
-                return "Đủ 100% luồng BCTC & Đối soát NCC theo tháng: Trả hàng TH7 · Xuất hủy XH7 · Thuê xe · Voucher/ĐTGH/Điểm/Làm tròn · Dialog NCC cân đối chuẩn xác.";
+                // 6. Kiểm tra Phương án 1 (+ Khai báo xe đã có sẵn IMEI): 100% KHÔNG trừ tồn kho, chặn IMEI đang IN_STOCK / CONSIGNED / TECHNICIAN & chặn SP không quản lý IMEI
+                const string expectedStockBlockMsg = "Mã IMEI này đang thuộc Tồn kho / Đơn ký gửi của TNM. Vui lòng tạo Đơn lắp đặt (SO7) hoặc Nghiệm thu Đơn ký gửi (KG7) để trừ kho và ghi nhận doanh thu đúng quy trình.";
+                var inStockTestUnit = db.Stock().First(s => s.Status == "IN_STOCK");
+                var inStockProd = db.Products().First(p => p.Sku == inStockTestUnit.Sku);
+                var stockBeforeManual = inStockProd.StockInHand;
+
+                var blockedInStock = false;
+                try
+                {
+                    db.CreateManualDeviceActivation(customerId, inStockProd.Id, inStockTestUnit.Imei, "51H-888.99", "Khách Test Chặn Kho", "0909000111",
+                        DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddYears(1).ToString("yyyy-MM-dd"), null, "XANHGPS", "ACTIVE");
+                }
+                catch (InvalidOperationException ex) when (ex.Message == expectedStockBlockMsg)
+                {
+                    blockedInStock = true;
+                }
+                Assert(blockedInStock, "Phải chặn không cho khai báo thủ công mã IMEI đang nằm trong Tồn kho TNM (IN_STOCK).");
+                Assert(db.Products().First(p => p.Id == inStockProd.Id).StockInHand == stockBeforeManual, "Tồn kho phải giữ nguyên 100% sau khi chặn khai báo IMEI tồn kho.");
+
+                // Chặn IMEI đang ở trạng thái Ký gửi (CONSIGNED) & Kỹ thuật giữ (TECHNICIAN)
+                db.MoveStock(inStockTestUnit.Id, "CONSIGN_OUT", customerId);
+                var blockedConsigned = false;
+                try
+                {
+                    db.CreateManualDeviceActivation(customerId, inStockProd.Id, inStockTestUnit.Imei, "51H-888.99", "Khách Test Chặn Ký Gửi", "0909000111",
+                        DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddYears(1).ToString("yyyy-MM-dd"), null, "XANHGPS", "ACTIVE");
+                }
+                catch (InvalidOperationException ex) when (ex.Message == expectedStockBlockMsg)
+                {
+                    blockedConsigned = true;
+                }
+                Assert(blockedConsigned, "Phải chặn không cho khai báo thủ công mã IMEI đang thuộc Đơn ký gửi (CONSIGNED).");
+                db.MoveStock(inStockTestUnit.Id, "CONSIGN_RETURN", wh1Id);
+
+                var testTechId = db.Technicians().First().Id;
+                db.MoveStock(inStockTestUnit.Id, "TECH_OUT", testTechId);
+                var blockedTech = false;
+                try
+                {
+                    db.CreateManualDeviceActivation(customerId, inStockProd.Id, inStockTestUnit.Imei, "51H-888.99", "Khách Test Chặn KT Giữ", "0909000111",
+                        DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddYears(1).ToString("yyyy-MM-dd"), null, "XANHGPS", "ACTIVE");
+                }
+                catch (InvalidOperationException ex) when (ex.Message == expectedStockBlockMsg)
+                {
+                    blockedTech = true;
+                }
+                Assert(blockedTech, "Phải chặn không cho khai báo thủ công mã IMEI đang do Kỹ thuật giữ (TECHNICIAN).");
+                db.MoveStock(inStockTestUnit.Id, "TECH_RETURN", wh1Id);
+
+                // Chặn sản phẩm không quản lý theo IMEI (is_serialized = 0)
+                var blockedNonImeiProd = false;
+                try
+                {
+                    db.CreateManualDeviceActivation(customerId, retTestProd.Id, "EXT-IMEI-NONSER", "51H-777.66", "Khách Test SP Số lượng", "0909000222",
+                        DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddYears(1).ToString("yyyy-MM-dd"), null, "SP_FIN_TEST", "ACTIVE");
+                }
+                catch (InvalidOperationException)
+                {
+                    blockedNonImeiProd = true;
+                }
+                Assert(blockedNonImeiProd, "Phải chặn khai báo thiết bị đối với sản phẩm không quản lý theo IMEI (is_serialized = 0).");
+
+                // Khai báo hồ sơ xe cũ / thiết bị ngoài kho có sẵn IMEI -> Thành công & 100% KHÔNG trừ tồn kho
+                var stockBeforeExt = db.Products().First(p => p.Id == inStockProd.Id).StockInHand;
+                var extActId = db.CreateManualDeviceActivation(customerId, inStockProd.Id, "09B63EXT999X", "51H-999.68", "Chủ xe Hồ sơ cũ", "0909888777",
+                    DateTime.Today.ToString("yyyy-MM-dd"), DateTime.Today.AddYears(1).ToString("yyyy-MM-dd"), null, "XANHGPS", "ACTIVE");
+                var stockAfterExt = db.Products().First(p => p.Id == inStockProd.Id).StockInHand;
+                Assert(extActId > 0 && stockAfterExt == stockBeforeExt && db.Devices().Any(d => d.ActivationId == extActId && d.Imei == "09B63EXT999X"),
+                    $"Khai báo hồ sơ xe cũ ngoài kho phải thành công và không trừ tồn kho (Before={stockBeforeExt}, After={stockAfterExt}).");
+
+                return "Đủ 100% luồng BCTC, Đối soát NCC theo tháng & Khai báo xe có sẵn IMEI chuẩn ERP (0 trừ kho, chặn IN_STOCK/CONSIGNED).";
             });
         }
         finally

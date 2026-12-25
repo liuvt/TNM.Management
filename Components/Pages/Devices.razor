@@ -174,8 +174,8 @@
             <div class="so-modal-header">
                 <div>
                     <div class="eyebrow">KHAI BÁO HỒ SƠ PHƯƠNG TIỆN &amp; THIẾT BỊ</div>
-                    <h2>+ Khai báo Xe / Thiết bị (Hỗ trợ tạo sẵn trước khi có Đơn lắp đặt)</h2>
-                    <p>Chọn <strong>HTX / Đại lý / Khách lẻ</strong> từ danh mục Khách hàng, nhập <strong>Biển số | Số khung | Chủ xe</strong>. Nếu xe chưa đi lắp đặt, chọn chế độ <strong>Khai báo sẵn chờ lắp đặt</strong> (chưa cần mã IMEI).</p>
+                    <h2>+ Khai báo Xe / Thiết bị (Hỗ trợ tạo sẵn chờ lắp hoặc khai báo hồ sơ xe cũ)</h2>
+                    <p>Khai báo <strong>xe chờ lên Đơn lắp đặt</strong> (chưa cần mã IMEI) hoặc <strong>hồ sơ xe cũ / thiết bị ngoài kho đã có sẵn IMEI</strong> để quản lý hạn &amp; lập Đơn gia hạn (<strong>không trừ tồn kho</strong> — xuất kho lắp mới vui lòng tạo Đơn hàng <code>SO7</code> / Nghiệm thu ký gửi <code>KG7</code>).</p>
                 </div>
                 <button type="button" class="btn secondary btn-sm" data-confirm="none" @onclick="CloseCreateDeviceModal">✕ Đóng</button>
             </div>
@@ -184,7 +184,7 @@
                     <label>Chế độ khai báo *
                         <select @bind="createDeviceMode">
                             <option value="PRE_DECLARE">🆕 Khai báo sẵn xe chờ lắp đặt (Chưa gắn IMEI — Tạo đơn lắp sau)</option>
-                            <option value="ACTIVATED">✅ Thiết bị đã lắp đặt / Đang hoạt động (Đã có mã IMEI)</option>
+                            <option value="ACTIVATED">✅ Hồ sơ xe đã lắp đặt / Đang hoạt động (Đã có sẵn IMEI — Không trừ tồn kho)</option>
                         </select>
                     </label>
                     <label>Thuộc HTX / Đại lý / Khách lẻ (Chọn từ Khách hàng) *
@@ -222,11 +222,11 @@
                     <label>Số điện thoại khách hàng / Chủ xe
                         <input @bind="createOwnerPhone" placeholder="VD: 0909123456..." />
                     </label>
-                    <label>Sản phẩm / Dòng thiết bị @(createDeviceMode == "PRE_DECLARE" ? "(Dự kiến lắp)" : "*")
+                    <label>Sản phẩm / Dòng thiết bị (Quản lý theo IMEI) @(createDeviceMode == "PRE_DECLARE" ? "(Dự kiến lắp)" : "*")
                         <select @bind="createProductId" @bind:after="OnCreateProductChanged">
                             @foreach(var pr in hardwareProducts)
                             {
-                                <option value="@pr.Id">@pr.Sku — @pr.Name @(pr.StockInHand > 0 ? $"[Tồn kho: {pr.StockInHand:N0}]" : "")</option>
+                                <option value="@pr.Id">@pr.Sku — @pr.Name @(createDeviceMode == "PRE_DECLARE" && pr.StockInHand > 0 ? $"[Tồn kho: {pr.StockInHand:N0}]" : "")</option>
                             }
                         </select>
                     </label>
@@ -249,23 +249,8 @@
                     </label>
                     @if(createDeviceMode != "PRE_DECLARE")
                     {
-                    <label>Chọn nhanh IMEI từ Tồn kho khả dụng (tùy chọn)
-                        <select @bind="pickedStockImei" @bind:after="OnPickStockImei">
-                            <option value="">— Nhập tay mã IMEI bên cạnh @(availStockImeis.Count > 0 ? $"(hoặc chọn trong {availStockImeis.Count} IMEI tồn kho)" : "(không có IMEI tồn kho SP này)") —</option>
-                            @foreach(var st in availStockImeis)
-                            {
-                                <option value="@st.Imei">@st.Imei (@st.WarehouseName)</option>
-                            }
-                        </select>
-                    </label>
-                    <label>Số IMEI thiết bị *
-                        <input @bind="createImei" list="create-avail-imeis" placeholder="Nhập mã IMEI thiết bị (VD: 0958C6245X)..." />
-                        <datalist id="create-avail-imeis">
-                            @foreach(var st in availStockImeis)
-                            {
-                                <option value="@st.Imei">@st.WarehouseName</option>
-                            }
-                        </datalist>
+                    <label>Số IMEI thiết bị (Hồ sơ xe cũ / ngoài kho — Không trừ tồn kho) *
+                        <input @bind="createImei" placeholder="Nhập mã IMEI thiết bị có sẵn trên xe (VD: 0958C6245X)..." />
                     </label>
                     <label>Ngày kích hoạt *
                         <input type="date" @bind="createActivatedDate" @bind:after="OnCreateActivatedOrDurationChanged" />
@@ -1797,7 +1782,6 @@
  private List<CustomerVm> customers=[];
  private List<ProductVm> hardwareProducts=[];
  private List<long> _dummy=[];
- private List<(long Id, string Imei, string WarehouseName)> availStockImeis=[];
  private List<(string Key, string Name, string Phone)> agencyOwners=[];
 
  private DeviceVm? detailDevice;
@@ -1817,7 +1801,7 @@
  private int createDurationMonths = 12;
  private DateTime createActivatedDate = DateTime.Today;
  private DateTime createExpiresDate = DateTime.Today.AddYears(1);
- private string createDeviceMode = "PRE_DECLARE", createDeviceTypeLabel = "XANHGPS", createImei = "", pickedStockImei = "", createPlate = "", createVin = "", pickedAgencyOwnerKey = "", createOwnerName = "", createOwnerPhone = "", createNotes = "", createDeviceStatus = "ACTIVE", createMessage = "";
+ private string createDeviceMode = "PRE_DECLARE", createDeviceTypeLabel = "XANHGPS", createImei = "", createPlate = "", createVin = "", pickedAgencyOwnerKey = "", createOwnerName = "", createOwnerPhone = "", createNotes = "", createDeviceStatus = "ACTIVE", createMessage = "";
 
  private long editActivationId=1, editDeviceSellerId, currentActorId;
  private long editCustomerId, editPreviewRenewalVnd, editPreviewInstalledVnd, editPreviewStandardVnd, editOldRenewalVnd, editOldInstalledVnd, editOldStandardVnd;
@@ -2276,7 +2260,7 @@
  private void Reload(){
   sellerChoices=Db.SellerChoices();
   customers=Db.Customers().OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase).ToList();
-  hardwareProducts=Db.Products().Where(p => p.IsSerialized || string.Equals(p.Kind, "GOODS", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Sku, StringComparer.OrdinalIgnoreCase).ToList();
+  hardwareProducts=Db.Products().Where(p => p.IsSerialized).OrderBy(p => p.Sku, StringComparer.OrdinalIgnoreCase).ToList();
   cancelReasons=Db.RenewalCancelReasons(includeInactive: true);
   if(showCancelManagementModal){cancelHistoryLogs=Db.CancelledRenewalHistory();}
   devices=Db.Devices();
@@ -2297,7 +2281,6 @@
   }
   else if(createProductId > 0)
   {
-   availStockImeis = Db.AvailableStockImeis(createProductId);
    RefreshCreatePreviewPrice();
   }
   var firstEditable = devices.FirstOrDefault(x => !x.IsPreDeclared);
@@ -2343,7 +2326,6 @@
   RefreshCreatePreviewPrice();
  }
  private void OnCreateProductChanged(){
-  pickedStockImei = "";
   var pr = hardwareProducts.FirstOrDefault(p => p.Id == createProductId);
   if(pr is not null)
   {
@@ -2357,17 +2339,12 @@
     _ => pr.Sku
    };
   }
-  availStockImeis = createProductId > 0 ? Db.AvailableStockImeis(createProductId) : [];
   RefreshCreatePreviewPrice();
  }
  private void RefreshCreatePreviewPrice(){
   createPreviewRenewalVnd = (createCustomerId > 0 && createProductId > 0)
    ? Db.PreviewRenewalPrice(createCustomerId, createProductId)
    : 0;
- }
- private void OnPickStockImei(){
-  if(!string.IsNullOrWhiteSpace(pickedStockImei))
-   createImei = pickedStockImei.Trim();
  }
  private void OnPickAgencyOwner(){
   if(string.IsNullOrWhiteSpace(pickedAgencyOwnerKey)) return;
@@ -2385,6 +2362,8 @@
    Db.ActorId = canUpdateDevice ? await Gate.RequireAsync(Permissions.DevicesView) : await Gate.RequireAsync(Permissions.DevicesRenew);
    var isPre = createDeviceMode == "PRE_DECLARE";
    var normImei = isPre ? "" : (createImei ?? "").Trim();
+   if (!isPre && string.IsNullOrWhiteSpace(normImei))
+    throw new InvalidOperationException("Vui lòng nhập Số IMEI thiết bị khi khai báo hồ sơ xe đã có sẵn IMEI.");
    if (isPre && string.IsNullOrWhiteSpace(createPlate) && string.IsNullOrWhiteSpace(createVin) && string.IsNullOrWhiteSpace(createOwnerName))
     throw new InvalidOperationException("Vui lòng nhập ít nhất Biển số xe, Số khung hoặc Tên chủ xe khi khai báo xe chờ lắp đặt.");
    Db.CreateManualDeviceActivation(
@@ -2403,7 +2382,6 @@
     createNotes);
    var savedPlate = createPlate;
    createImei = "";
-   pickedStockImei = "";
    createPlate = "";
    createVin = "";
    createNotes = "";
@@ -2417,7 +2395,7 @@
    }
    else
    {
-    listMessage = $"Đã thêm thành công thiết bị IMEI {normImei.ToUpperInvariant()} ({createDeviceTypeLabel}) · Hạn: {createActivatedDate:yyyy-MM-dd} → {createExpiresDate:yyyy-MM-dd}.";
+    listMessage = $"Đã khai báo hồ sơ xe cũ / thiết bị ngoài kho IMEI {normImei.ToUpperInvariant()} ({createDeviceTypeLabel}) · Hạn: {createActivatedDate:yyyy-MM-dd} → {createExpiresDate:yyyy-MM-dd} (Không trừ tồn kho).";
    }
   }
   catch (Exception ex)

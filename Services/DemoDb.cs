@@ -4314,10 +4314,19 @@ public sealed class DemoDb
     {
         var normImei = (imei ?? "").Trim().Replace(",", "").Replace(" ", "").ToUpperInvariant();
         var rawStatusUpper = (status ?? "").Trim().ToUpperInvariant();
-        var isPreDeclared = string.IsNullOrWhiteSpace(normImei) || rawStatusUpper == "PENDING_INSTALL";
+        var isPreDeclared = rawStatusUpper == "PENDING_INSTALL" || (string.IsNullOrWhiteSpace(normImei) && string.IsNullOrWhiteSpace(rawStatusUpper));
 
+        if (!isPreDeclared && string.IsNullOrWhiteSpace(normImei))
+            throw new InvalidOperationException("Vui lòng nhập Số IMEI thiết bị khi khai báo thiết bị đã lắp đặt / đang hoạt động.");
         if (!isPreDeclared && normImei.Length > 64)
             throw new InvalidOperationException("Số IMEI thiết bị tối đa 64 ký tự.");
+        if (!isPreDeclared && (normImei.StartsWith("KHO-", StringComparison.OrdinalIgnoreCase)
+            || normImei.StartsWith("CHO-LAP-", StringComparison.OrdinalIgnoreCase)
+            || normImei.StartsWith("SLOT-", StringComparison.OrdinalIgnoreCase)
+            || normImei.StartsWith("TON-", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException("Mã IMEI này đang thuộc Tồn kho / Đơn ký gửi của TNM. Vui lòng tạo Đơn lắp đặt (SO7) hoặc Nghiệm thu Đơn ký gửi (KG7) để trừ kho và ghi nhận doanh thu đúng quy trình.");
+        }
         if (customerId <= 0)
             throw new InvalidOperationException("Vui lòng chọn Đại lý / HTX / Khách hàng từ danh mục.");
         if (productId <= 0)
@@ -4347,6 +4356,8 @@ public sealed class DemoDb
             dbStatus = rawStatusUpper is "DISABLED" or "LOCKED" or "KHOÁ" or "KHÓA" ? "DISABLED" : "ACTIVE";
         }
 
+        const string StockProtectedErrorMsg = "Mã IMEI này đang thuộc Tồn kho / Đơn ký gửi của TNM. Vui lòng tạo Đơn lắp đặt (SO7) hoặc Nghiệm thu Đơn ký gửi (KG7) để trừ kho và ghi nhận doanh thu đúng quy trình.";
+
         var createdId = Tx((c, t) =>
         {
             var cust = QueryTx(c, t, "SELECT id, name FROM customers WHERE id=$id AND deleted_at IS NULL",
@@ -4354,10 +4365,12 @@ public sealed class DemoDb
             if (cust.Id == 0)
                 throw new InvalidOperationException("Không tìm thấy Đại lý / Khách hàng đã chọn.");
 
-            var prod = QueryTx(c, t, "SELECT id, sku, name, COALESCE(base_cost_vnd,0) FROM products WHERE id=$id AND deleted_at IS NULL",
-                r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2), Cost: L(r, 3)), ("$id", productId)).SingleOrDefault();
+            var prod = QueryTx(c, t, "SELECT id, sku, name, COALESCE(base_cost_vnd,0), COALESCE(is_serialized,0) FROM products WHERE id=$id AND deleted_at IS NULL",
+                r => (Id: L(r, 0), Sku: S(r, 1), Name: S(r, 2), Cost: L(r, 3), IsSerialized: L(r, 4) == 1), ("$id", productId)).SingleOrDefault();
             if (prod.Id == 0)
                 throw new InvalidOperationException("Không tìm thấy Sản phẩm thiết bị đã chọn.");
+            if (!prod.IsSerialized)
+                throw new InvalidOperationException($"Sản phẩm '{prod.Sku} — {prod.Name}' không quản lý theo IMEI. Vui lòng chọn sản phẩm thiết bị quản lý theo IMEI.");
 
             if (!isPreDeclared)
             {
@@ -4367,6 +4380,15 @@ public sealed class DemoDb
                     ("$imei", normImei));
                 if (dupAct > 0)
                     throw new InvalidOperationException($"Mã IMEI '{normImei}' đã tồn tại trong danh sách thiết bị đang hoạt động.");
+
+                var onOpenOrder = N(c, t, @"SELECT COUNT(*) FROM v7_order_lines l
+                    JOIN v7_orders o ON o.id=l.order_id
+                    WHERE LOWER(TRIM(COALESCE(l.imei,'')))=LOWER($imei)
+                      AND o.status NOT IN ('COMPLETED','CANCELLED')
+                      AND o.deleted_at IS NULL AND l.deleted_at IS NULL",
+                    ("$imei", normImei));
+                if (onOpenOrder > 0)
+                    throw new InvalidOperationException(StockProtectedErrorMsg);
             }
 
             var resolvedLabel = (deviceTypeLabel ?? "").Trim();
@@ -4395,10 +4417,6 @@ public sealed class DemoDb
             }
             else
             {
-                // Giải phóng các bản ghi stock_units đã xóa mềm mang cùng IMEI (nếu có) để tránh xung đột UNIQUE(imei)
-                Exec(c, t, "UPDATE stock_units SET imei = imei || '#DEL#' || id WHERE LOWER(TRIM(imei))=LOWER($imei) AND deleted_at IS NOT NULL",
-                    ("$imei", normImei));
-
                 var existingUnit = QueryTx(c, t, @"SELECT u.id, u.product_id, u.status, COALESCE(u.warehouse_id, 0), p.sku
                     FROM stock_units u JOIN products p ON p.id=u.product_id
                     WHERE LOWER(TRIM(u.imei))=LOWER($imei) AND u.deleted_at IS NULL
@@ -4408,33 +4426,30 @@ public sealed class DemoDb
 
                 if (existingUnit.Id > 0)
                 {
+                    // Phương án 1 (Chuẩn ERP): Khai báo xe có sẵn IMEI tuyệt đối KHÔNG trừ tồn kho / ký gửi / kỹ thuật giữ / bảo hành
+                    if (!string.Equals(existingUnit.Status, "INSTALLED", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(StockProtectedErrorMsg);
+
                     if (existingUnit.ProdId != prod.Id)
                     {
                         var hasTxLines = N(c, t, "SELECT COUNT(*) FROM inventory_transaction_lines WHERE stock_unit_id=$s AND deleted_at IS NULL", ("$s", existingUnit.Id)) > 0;
                         if (hasTxLines)
-                            throw new InvalidOperationException($"IMEI '{normImei}' đang nằm trong kho thuộc mã sản phẩm '{existingUnit.Sku}'. Vui lòng chọn đúng sản phẩm '{existingUnit.Sku}'.");
+                            throw new InvalidOperationException($"Mã IMEI '{normImei}' đã được ghi nhận thuộc sản phẩm '{existingUnit.Sku}'. Vui lòng chọn đúng sản phẩm '{existingUnit.Sku}'.");
                         Exec(c, t, "UPDATE stock_units SET product_id=$p WHERE id=$id", ("$p", prod.Id), ("$id", existingUnit.Id));
                     }
 
-                    if (existingUnit.Status == "IN_STOCK" && existingUnit.WhId > 0)
-                    {
-                        var txCode = "XK-" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant();
-                        Exec(c, t, @"INSERT INTO inventory_transactions(code,movement_type,warehouse_id,customer_id,actor_user_id,notes)
-                            VALUES($code,'SALE_OUT',$w,$c,$actor,'Xuất kích hoạt thiết bị thủ công')",
-                            ("$code", txCode), ("$w", existingUnit.WhId), ("$c", cust.Id), ("$actor", ActorId > 0 ? ActorId : null));
-                        var txId = N(c, t, "SELECT last_insert_rowid()");
-                        Exec(c, t, "INSERT INTO inventory_transaction_lines(transaction_id,stock_unit_id,product_id,unit_cost_snapshot_vnd) VALUES($t,$s,$p,$cost)",
-                            ("$t", txId), ("$s", existingUnit.Id), ("$p", prod.Id), ("$cost", prod.Cost));
-                    }
-
                     Exec(c, t, @"UPDATE stock_units
-                        SET imei=$imei, status='INSTALLED', warehouse_id=NULL, employee_id=NULL, customer_id=$c, updated_at=datetime('now')
+                        SET imei=$imei, customer_id=$c, updated_at=datetime('now')
                         WHERE id=$id",
                         ("$imei", normImei), ("$c", cust.Id), ("$id", existingUnit.Id));
                     unitId = existingUnit.Id;
                 }
                 else
                 {
+                    // Giải phóng các bản ghi stock_units đã xóa mềm mang cùng IMEI (nếu có) để tránh xung đột UNIQUE(imei)
+                    Exec(c, t, "UPDATE stock_units SET imei = imei || '#DEL#' || id WHERE LOWER(TRIM(imei))=LOWER($imei) AND deleted_at IS NOT NULL",
+                        ("$imei", normImei));
+
                     Exec(c, t, @"INSERT INTO stock_units(product_id,imei,status,warehouse_id,customer_id,employee_id,created_at,updated_at)
                         VALUES($p,$imei,'INSTALLED',NULL,$c,NULL,datetime('now'),datetime('now'))",
                         ("$p", prod.Id), ("$imei", normImei), ("$c", cust.Id));
