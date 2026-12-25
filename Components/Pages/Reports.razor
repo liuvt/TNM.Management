@@ -1815,29 +1815,6 @@ else
             else
             {
                 <div class="sup-fs-subbar">
-                    <div class="sup-fs-kpis">
-                        <div class="rpt-kpi-card">
-                            <span class="rpt-kpi-lbl">TỔNG PHẢI TRẢ LŨY KẾ (@led.AllPayables.Count CT)</span>
-                            <strong class="rpt-kpi-val">@Money(led.TotalPayableVnd)</strong>
-                            <small class="rpt-kpi-sub">Nhập kho: @Money(led.TotalPurchaseVnd) · Gia hạn/Hãng: @Money(led.TotalRenewalAndPartnerVnd)</small>
-                        </div>
-                        <div class="rpt-kpi-card">
-                            <span class="rpt-kpi-lbl">TỔNG ĐÃ CHI TRẢ CÔNG NỢ</span>
-                            <strong class="rpt-kpi-val" style="color:#15803d">@Money(led.TotalPaidDebtVnd)</strong>
-                            <small class="rpt-kpi-sub">NH: @Money(led.PaidBankVnd) · TM: @Money(led.PaidCashVnd)@(led.PaidOffsetOrSettleVnd > 0 ? $" · Cấn trừ/Chốt: {Money(led.PaidOffsetOrSettleVnd)}" : "")</small>
-                        </div>
-                        <div class="rpt-kpi-card accent">
-                            <span class="rpt-kpi-lbl">DƯ NỢ CÒN PHẢI TRẢ HIỆN TẠI</span>
-                            <strong class="rpt-kpi-val" style="color:@(led.TotalRemainingDebtVnd > 0 ? "#b91c1c" : "#15803d")">@Money(led.TotalRemainingDebtVnd)</strong>
-                            <small class="rpt-kpi-sub">@led.AllPayables.Count(x => x.BalanceVnd > 0) chứng từ đang còn dư nợ</small>
-                        </div>
-                        <div class="rpt-kpi-card">
-                            <span class="rpt-kpi-lbl">KỲ THÁNG PHÁT SINH</span>
-                            <strong class="rpt-kpi-val" style="color:#0369a1">@led.Months.Count tháng</strong>
-                            <small class="rpt-kpi-sub">@(led.TotalDirectOutVnd > 0 ? $"Chi trực tiếp ngoài nợ: {Money(led.TotalDirectOutVnd)}" : $"{led.AllPayments.Count} bút toán chi trả")</small>
-                        </div>
-                    </div>
-
                     <div class="sup-fs-filters">
                         <label>
                             <span>Kỳ Tháng đối soát</span>
@@ -1872,6 +1849,29 @@ else
                 </div>
 
                 <div class="sup-fs-body">
+                    <div class="sup-fs-kpis">
+                        <div class="rpt-kpi-card">
+                            <span class="rpt-kpi-lbl">TỔNG PHẢI TRẢ LŨY KẾ (@led.AllPayables.Count CT)</span>
+                            <strong class="rpt-kpi-val">@Money(led.TotalPayableVnd)</strong>
+                            <small class="rpt-kpi-sub">Nhập kho: @Money(led.TotalPurchaseVnd) · Gia hạn/Hãng: @Money(led.TotalRenewalAndPartnerVnd)</small>
+                        </div>
+                        <div class="rpt-kpi-card">
+                            <span class="rpt-kpi-lbl">TỔNG ĐÃ CHI TRẢ CÔNG NỢ</span>
+                            <strong class="rpt-kpi-val" style="color:#15803d">@Money(led.TotalPaidDebtVnd)</strong>
+                            <small class="rpt-kpi-sub">NH: @Money(led.PaidBankVnd) · TM: @Money(led.PaidCashVnd)@(led.PaidOffsetOrSettleVnd > 0 ? $" · Cấn trừ/Chốt: {Money(led.PaidOffsetOrSettleVnd)}" : "")</small>
+                        </div>
+                        <div class="rpt-kpi-card accent">
+                            <span class="rpt-kpi-lbl">DƯ NỢ CÒN PHẢI TRẢ HIỆN TẠI</span>
+                            <strong class="rpt-kpi-val" style="color:@(led.TotalRemainingDebtVnd > 0 ? "#b91c1c" : "#15803d")">@Money(led.TotalRemainingDebtVnd)</strong>
+                            <small class="rpt-kpi-sub">@led.AllPayables.Count(x => x.BalanceVnd > 0) chứng từ đang còn dư nợ</small>
+                        </div>
+                        <div class="rpt-kpi-card">
+                            <span class="rpt-kpi-lbl">KỲ THÁNG PHÁT SINH</span>
+                            <strong class="rpt-kpi-val" style="color:#0369a1">@led.Months.Count tháng</strong>
+                            <small class="rpt-kpi-sub">@(led.TotalDirectOutVnd > 0 ? $"Chi trực tiếp ngoài nợ: {Money(led.TotalDirectOutVnd)}" : $"{led.AllPayments.Count} bút toán chi trả")</small>
+                        </div>
+                    </div>
+
                     @if (led.Months.Count == 0)
                     {
                         <div class="panel" style="text-align:center;padding:40px">
@@ -2032,9 +2032,9 @@ else
                                                                                         <div style="font-size:12.3px;line-height:1.4">
                                                                                             @if (!string.IsNullOrWhiteSpace(ln.ProductSku))
                                                                                             {
-                                                                                                <code style="font-size:11px">@ln.ProductSku</code>
+                                                                                                <code style="font-size:11px;margin-right:5px">@ln.ProductSku</code>
                                                                                             }
-                                                                                            <span> @ln.Description</span>
+                                                                                            <span>@ln.Description</span>
                                                                                             <strong style="color:#0f172a"> · SL: @ln.Quantity.ToString("N0") × @Money(ln.UnitPrice) = @Money(ln.LineTotal)</strong>
                                                                                         </div>
                                                                                     }
@@ -2052,7 +2052,7 @@ else
                                                                             {
                                                                                 <span>@(string.IsNullOrWhiteSpace(doc.Notes) ? "—" : doc.Notes)</span>
                                                                             }
-                                                                            @if (!string.IsNullOrWhiteSpace(doc.Notes) && doc.Lines.Count > 0)
+                                                                            @if (!string.IsNullOrWhiteSpace(doc.Notes) && doc.Lines.Count > 0 && doc.PayableKindCode == "PURCHASE" && !doc.Lines.Any(l => !string.IsNullOrWhiteSpace(l.Description) && string.Equals(l.Description.Trim(), doc.Notes.Trim(), StringComparison.OrdinalIgnoreCase)))
                                                                             {
                                                                                 <div class="muted" style="font-size:11.5px;margin-top:3px">@doc.Notes</div>
                                                                             }
@@ -2573,11 +2573,8 @@ else
 
     .sup-fs-subbar {
         background: #ffffff;
-        padding: 11px 18px 13px;
+        padding: 9px 18px 10px;
         border-bottom: 1px solid #cbd5e1;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
         flex-shrink: 0;
     }
 
@@ -2585,6 +2582,7 @@ else
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
         gap: 10px;
+        margin-bottom: 14px;
     }
 
     .sup-fs-filters {
@@ -2626,12 +2624,15 @@ else
     }
 
     .sup-fs-body {
-        flex: 1;
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
-        padding: 14px 18px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-gutter: stable;
+        padding: 14px 18px 26px;
+        display: block;
     }
 
     .sup-month-overview-card {
@@ -2639,20 +2640,26 @@ else
         border: 1px solid #cbd5e1;
         border-radius: 12px;
         padding: 12px 14px;
+        margin-bottom: 14px;
     }
 
     .sup-month-block {
         background: #ffffff;
         border: 1.5px solid #cbd5e1;
         border-radius: 13px;
-        overflow: hidden;
         box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+        margin-bottom: 16px;
+    }
+
+    .sup-month-block:last-child {
+        margin-bottom: 0;
     }
 
     .sup-month-banner {
         background: linear-gradient(90deg, #0f172a 0%, #134e4a 100%);
         color: #ffffff;
         padding: 10px 15px;
+        border-radius: 11px 11px 0 0;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -2715,13 +2722,21 @@ else
     .sup-subtable-box {
         border: 1px solid #e2e8f0;
         border-radius: 10px;
-        overflow: hidden;
         background: #ffffff;
+    }
+
+    .sup-subtable-box .table-wrap {
+        overflow-x: auto;
+        overflow-y: visible;
+        max-height: none;
+        border: 0;
+        border-radius: 0 0 9px 9px;
     }
 
     .sup-subtable-head {
         background: #eff6ff;
         border-bottom: 1px solid #dbeafe;
+        border-radius: 9px 9px 0 0;
         padding: 8px 12px;
         display: flex;
         justify-content: space-between;
